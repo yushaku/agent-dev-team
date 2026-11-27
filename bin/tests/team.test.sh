@@ -21,6 +21,7 @@ case "$1 $2" in
     echo "{\"ok\":true,\"result\":{\"worktree\":{\"path\":\"$wt\"}}}";;
   "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_test1","objective":"x"}}';;
   "orchestration task-create")
+    [ -n "${FAKE_FAIL_TASK:-}" ] && { echo '{"ok":false,"error":{"code":"consumer_fenced"}}'; exit 1; }
     c=$(grep -c task-create "$FAKE_LOG"); echo "{\"ok\":true,\"result\":{\"taskId\":\"task_$c\",\"status\":\"ready\"}}";;
   "orchestration worker-start")
     [ -n "${FAKE_FAIL_START:-}" ] && { echo '{"ok":false,"error":{"code":"launch_failed"}}'; exit 1; }
@@ -478,6 +479,10 @@ perl -pi -e "s/^partial\. route only/implemented. GET \/health/" "$SR"; touch "$
 (cd "$solo" && "$team" verify >/dev/null)
 : >"$FAKE_LOG"; out=$(cd "$solo" && "$team" submit "$SR")
 check "senior submit implemented completes the Task" 'grep -q -- "task-update --id task_1 --run run_test1 --status completed --result implemented. GET /health" "$FAKE_LOG" && [ "$(jq -r .tasks.task_1.done "$SF/run.json")" = implemented ] && grep -q "Task task_1: completed" <<<"$out"'
+
+# solo --role qc on the senior's feature: a new session takes over the Run first; a refused Task leaves no spec
+: >"$FAKE_LOG"; (cd "$solo" && FAKE_FAIL_TASK=1 "$team" solo api --role qc --goal "QC api" >/dev/null 2>"$tmp/err")
+check "solo on an existing Run calls run-use; a refused task-create removes its spec" '[ $? -ne 0 ] && grep -q "orchestration run-use --id run_test1" "$FAKE_LOG" && [ ! -f "$SF/specs/02-qc.md" ] && grep -q "removed $SF/specs/02-qc.md" "$tmp/err"'
 
 # solo --role qc: tests the current branch, its report has QC sections and verdicts
 qcr="$tmp/qcr"; mkdir -p "$qcr"; git -C "$qcr" init -q -b main && git -C "$qcr" commit -q --allow-empty -m init && git -C "$qcr" switch -q -c fix/login

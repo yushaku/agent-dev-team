@@ -835,6 +835,9 @@ cmd_solo() {
   fi
   if [ -f "$fdir/run.json" ]; then
     cmd_init "$feature" --objective "$goal" >/dev/null
+    # A new session (qc after a senior) must coordinate the Run before task-create; a live coordinator keeps it.
+    "$ORCA" orchestration run-use --id "$(jq -r .run "$fdir/run.json")" --environment "$ORCA_ENV" --json >/dev/null 2>&1 \
+      || echo "team: run-use refused; task-create works only if this session already coordinates the Run" >&2
   else
     [ -n "$base" ] || base=$(cfg '.branches.base // "main"')
     [ -n "$branch" ] || [ "$role" != qc ] || branch=$(git symbolic-ref --short -q HEAD || true)
@@ -883,7 +886,8 @@ cmd_solo() {
       echo "Evidence: ${verify:-acceptance checks named in the report}"
       echo "Output: $report (prefilled; format: $fmt)"
     } >"$spec"
-    local res; res=$(orca_call orchestration task-create --run "$run" --spec-file "$spec" --task-title "$role: ${goal:0:70}")
+    local res; res=$(orca_call orchestration task-create --run "$run" --spec-file "$spec" --task-title "$role: ${goal:0:70}") \
+      || { rm -f "$spec"; die "solo: task-create refused; removed $spec"; }
     task_id=$(jq -r '.taskId // .id // empty' <<<"$res"); [ -n "$task_id" ] || die "solo: receipt has no taskId"
     st=$(jq --arg t "$task_id" --arg s "$spec" --arg r "$role" --arg ti "$role: ${goal:0:70}" \
       '.tasks[$t] = {spec:$s, role:$r, title:$ti, dispatches:[]}' <<<"$st")
