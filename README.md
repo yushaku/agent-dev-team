@@ -69,6 +69,13 @@ done
 
 Codex reads `~/.agents/skills` directly; Claude Code reads `~/.claude/skills`.
 
+OpenCode only, for `/qc`, `/senior-backend` and `/senior-frontend`: it hides user-invoked skills from its skill list, so the slash commands come from `opencode/commands/`. They work in the TUI; `opencode run` passes `/qc ...` to the model as plain text.
+
+```sh
+mkdir -p ~/.config/opencode/commands
+for f in opencode/commands/*.md; do ln -sfn "$PWD/$f" ~/.config/opencode/commands/; done
+```
+
 5. Put the `team` CLI on PATH. Required: the skills call it as `team ...` (`/init-team` runs `team agents`, the Orchestrator runs every step through it), and the dashboard links an Orchestrator session to its Run only from a literal `team` call. Any PATH directory works; `~/.local/bin` is one (add it to PATH in your shell profile if `echo $PATH` lacks it).
 
 ```sh
@@ -115,6 +122,7 @@ Checks are references of `team-reviewer` and `team-builder`, plus the `anti-ai` 
 - `workflow.md`: short overview, decision boundaries and reading index
 - `skills/team-*/`: worker skills (see "Workers and commands" above), each with `references/`
 - `skills/senior-*/`: senior commands; they reuse `skills/team-builder/references/`
+- `opencode/commands/`: OpenCode slash commands that load the user-invoked skills
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
 - `skills/orchestrator/`: the Orchestrator skill; `references/` holds its step files, coding agents and ticket mode; Orca commands come from the version-matched skills
 - `skills/init-team/references/config-schema.md`: project config schema and defaults; platform and model presets live beside it
