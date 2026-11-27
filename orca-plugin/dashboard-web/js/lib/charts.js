@@ -153,6 +153,7 @@ export const ROLE_GROUP = {
   "senior-frontend": "build",
   "anti-ai": "verify",
   reviewer: "verify",
+  qc: "verify",
   security: "verify",
   "perf-a11y": "verify",
   "doc-keeper": "delivery",

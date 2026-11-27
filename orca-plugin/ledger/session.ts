@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { SENIOR, teams } from './metadata.ts';
+import { SOLO, teams } from './metadata.ts';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -93,12 +93,12 @@ export const aliases: Record<string, string> = Object.fromEntries(
   }).flatMap(([role, words]) => words.split(' ').map((w) => [w, role])),
 );
 const roleFile =
-  /(?:roles|checks)\/([a-z0-9-]+)\.md|skills\/(researcher|solution-architect|senior-backend|senior-frontend)\/SKILL\.md|skills\/team-([a-z0-9-]+)\//;
+  /(?:roles|checks)\/([a-z0-9-]+)\.md|skills\/(researcher|solution-architect|senior-backend|senior-frontend|qc)\/SKILL\.md|skills\/team-([a-z0-9-]+)\//;
 export function role(word: string) {
   if (Object.hasOwn(aliases, word)) return aliases[word];
   if (['anti-ai', 'security', 'perf-a11y', 'tech-lead', 'designer'].includes(word)) return word;
   if (!/^[a-z0-9-]+$/.test(word)) return null;
-  const skill = ['orchestrator', 'solution-architect', 'researcher', ...SENIOR].includes(word) ? word : 'team-' + word;
+  const skill = ['orchestrator', 'solution-architect', 'researcher', ...SOLO].includes(word) ? word : 'team-' + word;
   return existsSync(join(teams, 'skills', skill, 'SKILL.md')) ? word : null;
 }
 export function newSession(agent: string, id: string): Session {

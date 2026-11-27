@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './store.ts';
 import { PARSER_VERSION } from './derived.ts';
 import { featureData, featureDir, median, rounds } from './features.ts';
-import { home, checkout, repoOf, roleConfig, SENIOR } from './metadata.ts';
+import { home, checkout, repoOf, roleConfig, SOLO } from './metadata.ts';
 import { aliases, tsOf, type Session } from './session.ts';
 import { readAgents } from './agents.ts';
 import { readSources } from './sources.ts';
@@ -133,8 +133,8 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       s.branch_segments ? s.branch_segments.findLast((x) => x.at === null || x.at <= ts) || { cwd: s.cwd, branch: null } : { cwd: s.cwd, branch: s.branch };
     const rows = new Map<string, Row>(),
       branches = new Map<string, Segment>();
-    // A senior session (team solo) is its Run's coordinator by markers and the worker of its own Task.
-    const senior = s.skills.map((e) => e[0]).find((n) => SENIOR.includes(n));
+    // A team solo session (senior or qc) is its Run's coordinator by markers and the worker of its own Task.
+    const senior = s.skills.map((e) => e[0]).find((n) => SOLO.includes(n));
     for (const call of s.calls.sort((a, b) => (a[0] || 0) - (b[0] || 0))) {
       const [ts, model, eff, fin, cr, cw, out, reason, mid, , ctx = { cwd: s.cwd, branch: s.branch }] = call;
       if (mid) {
