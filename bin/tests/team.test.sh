@@ -466,7 +466,7 @@ check "solo prints the Task and report" '[ "$(jq -r .task <<<"$out")" = task_1 ]
 (cd "$solo" && ORCA_TERMINAL_HANDLE=term_me "$team" solo api --role senior-backend --goal "Add GET /health" >/dev/null 2>"$tmp/err")
 check "solo rerun resumes the open Task" '[ "$(grep -c task-create "$FAKE_LOG")" = 1 ] && grep -q "resuming task_1" "$tmp/err" && [ ! -f "$SF/specs/02-senior-backend.md" ]'
 (cd "$solo" && "$team" solo api --role builder --goal x >/dev/null 2>"$tmp/err")
-check "solo refuses a non-senior role" '[ $? -ne 0 ] && grep -q "role must be senior-backend or senior-frontend" "$tmp/err"'
+check "solo refuses a non-senior role" '[ $? -ne 0 ] && grep -q "role must be senior-backend or senior-frontend or qc" "$tmp/err"'
 SR="$SF/reports/01-senior-backend.md"
 python3 - "$SR" <<'P'
 import sys; p = sys.argv[1]; t = open(p).read().split("\n")
@@ -478,6 +478,20 @@ perl -pi -e "s/^partial\. route only/implemented. GET \/health/" "$SR"; touch "$
 (cd "$solo" && "$team" verify >/dev/null)
 : >"$FAKE_LOG"; out=$(cd "$solo" && "$team" submit "$SR")
 check "senior submit implemented completes the Task" 'grep -q -- "task-update --id task_1 --run run_test1 --status completed --result implemented. GET /health" "$FAKE_LOG" && [ "$(jq -r .tasks.task_1.done "$SF/run.json")" = implemented ] && grep -q "Task task_1: completed" <<<"$out"'
+
+# solo --role qc: tests the current branch, its report has QC sections and verdicts
+qcr="$tmp/qcr"; mkdir -p "$qcr"; git -C "$qcr" init -q -b main && git -C "$qcr" commit -q --allow-empty -m init && git -C "$qcr" switch -q -c fix/login
+QF="$qcr/.team/login"; : >"$FAKE_LOG"
+out=$(cd "$qcr" && ORCA_TERMINAL_HANDLE=term_me "$team" solo login --role qc --goal "QC fix/login" 2>"$tmp/err")
+check "qc solo stays on the current branch and records it" '[ $? -eq 0 ] && [ "$(git -C "$qcr" symbolic-ref --short HEAD)" = fix/login ] && [ "$(jq -r .workspace.branch "$QF/run.json")" = fix/login ]'
+QR=$(jq -r .report <<<"$out")
+check "qc spec and report carry the qc kind and sections" 'grep -q "\"kind\":\"qc\"" "$QF/specs/01-qc.md" && grep -q "^## Human review$" "$QR" && grep -q "ship, fix first, needs human, blocked" "$QR"'
+python3 - "$QR" <<'P'
+import sys; p = sys.argv[1]; t = open(p).read().split("\n")
+open(p, "w").write("\n".join(("fix first. login accepts an empty password" if t[i-1] == "## Result" else "Q1 blocker") if l.startswith("FILL:") else l for i, l in enumerate(t)))
+P
+: >"$FAKE_LOG"; out=$(cd "$qcr" && "$team" submit "$QR")
+check "qc submit fix first completes the Task without a verify log" '[ $? -eq 0 ] && grep -q -- "--status completed --result fix first. login" "$FAKE_LOG" && [ "$(jq -r ".tasks.task_1.done" "$QF/run.json")" = "fix first" ]'
 
 # read, close
 : >"$FAKE_LOG"  # the close checks below count this feature's calls only

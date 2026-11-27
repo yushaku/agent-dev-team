@@ -12,7 +12,8 @@ FILL="FILL:"
 SKELETON="<!-- team skeleton"
 TEAM_BIN="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 ROLES="builder|reviewer|support-engineer"
-SENIOR="senior-backend|senior-frontend"  # PO-invoked roles that work their own Task (team solo)
+SENIOR="senior-backend|senior-frontend"  # PO-invoked builders that work their own Task (team solo)
+SOLO="$SENIOR|qc"                         # every team solo role; qc tests a branch, it does not build one
 
 # Bash clears set -e inside $(...). Functions that run there start with `set -e` again, so a refusal
 # deep inside (say a spec check under `start`) stops the step instead of creating the Task anyway.
@@ -78,12 +79,12 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
       Worker side: commands.verify in the workspace, logged as logs/verify-<sha>.log with the result
       per command (serial: true waits for other verifies). --reuse keeps a green log at the same
       clean HEAD. Uncommitted changes log as -dirty and do not count for submit.
-  solo <feature> --role senior-backend|senior-frontend --goal TEXT [--scope TEXT] [--branch B]
+  solo <feature> --role senior-backend|senior-frontend|qc --goal TEXT [--scope TEXT] [--branch B]
        [--base REF] [--worktree]
-      PO-invoked senior session working its own Task: init (current checkout, switched off the
-      base branch to B, default feat/<feature>; --worktree for a new one), spec, Orca Task,
-      Dispatch to this terminal (dashboard: in progress), prefilled report. Rerun resumes the
-      role's open Task.
+      PO-invoked session working its own Task: init (current checkout, switched off the base
+      branch to B, default feat/<feature>; --worktree for a new one), spec, Orca Task, Dispatch
+      to this terminal (dashboard: in progress), prefilled report. Rerun resumes the role's open
+      Task. qc stays on the current branch and is its default B.
   submit <report> [--summary <text>] [--check] [--from <orca_session_id:...>]
       Worker side: check the prefilled report (FILL lines, verdict word first, Evidence, Reviewer
       Standards/Spec, Builder "implemented" on a clean tree, a green team verify log at HEAD for
@@ -825,7 +826,7 @@ cmd_solo() {
     --role) role=$2; shift 2;; --goal) goal=$2; shift 2;; --scope) scope=$2; shift 2;;
     --branch) branch=$2; shift 2;; --base) base=$2; shift 2;; --worktree) wt=1; shift;;
     *) die "solo: unknown $1";; esac; done
-  [[ "$role" =~ ^($SENIOR)$ ]] || die "solo: --role must be ${SENIOR//|/ or }"
+  [[ "$role" =~ ^($SOLO)$ ]] || die "solo: --role must be ${SOLO//|/ or }"
   [ -n "$goal" ] || die "solo: --goal required"
 
   local fdir ex; fdir=$(feature_dir "$feature")
@@ -836,8 +837,9 @@ cmd_solo() {
     cmd_init "$feature" --objective "$goal" >/dev/null
   else
     [ -n "$base" ] || base=$(cfg '.branches.base // "main"')
+    [ -n "$branch" ] || [ "$role" != qc ] || branch=$(git symbolic-ref --short -q HEAD || true)
     [ -n "$branch" ] || branch="feat/$feature"
-    if [ $wt = 0 ] && [ "$(git symbolic-ref --short -q HEAD || true)" = "$base" ]; then
+    if [ $wt = 0 ] && [ "$role" != qc ] && [ "$(git symbolic-ref --short -q HEAD || true)" = "$base" ]; then
       if git show-ref --verify -q "refs/heads/$branch"; then git switch -q "$branch"; else git switch -q -c "$branch"; fi
       echo "team: switched to $branch (off $base)" >&2
     fi
@@ -866,18 +868,20 @@ cmd_solo() {
     local n; n=$(find "$fdir/specs" -maxdepth 1 -name '[0-9][0-9]-*.md' 2>/dev/null | sed -E 's#.*/([0-9]+)-.*#\1#' | sort -n | tail -1)
     n=$(printf '%02d' $(( 10#${n:-0} + 1 )))
     spec="$fdir/specs/$n-$role.md"; report="$fdir/reports/$n-$role.md"
-    local verify; verify=$(cfg '.commands.verify // [] | if type=="array" then join("; ") else tostring end')
+    local verify kind=build fmt="$SKILLS_DIR/orchestrator/references/reports.md"
+    verify=$(cfg '.commands.verify // [] | if type=="array" then join("; ") else tostring end')
+    [ "$role" != qc ] || { kind=qc; fmt="$SKILLS_DIR/qc/SKILL.md, Report"; verify="reproduced findings and the area coverage"; }
     {
       echo "Role: $role"
       echo "Run: $run"
-      echo 'Measurement: {"kind":"build","round":null,"cause":null}'
+      echo "Measurement: {\"kind\":\"$kind\",\"round\":null,\"cause\":null}"
       echo "Goal: $goal"
       echo "Scope: ${scope:-set by the $role session within the Goal}"
       echo "Spec: none (PO-invoked $role session)"
       echo "Workspace: path:$wpath, branch $wbranch."
       echo "Skills: $SKILLS_DIR/$role/SKILL.md"
       echo "Evidence: ${verify:-acceptance checks named in the report}"
-      echo "Output: $report (prefilled; format: $SKILLS_DIR/orchestrator/references/reports.md)"
+      echo "Output: $report (prefilled; format: $fmt)"
     } >"$spec"
     local res; res=$(orca_call orchestration task-create --run "$run" --spec-file "$spec" --task-title "$role: ${goal:0:70}")
     task_id=$(jq -r '.taskId // .id // empty' <<<"$res"); [ -n "$task_id" ] || die "solo: receipt has no taskId"
@@ -900,11 +904,11 @@ cmd_solo() {
     --arg s "$spec" --arg o "$report" '{feature:$f, run:$r, task:$t, dispatch:$d, workspace:$p, branch:$b, spec:$s, report:$o}'
 }
 
-# solo_finish path role run task verdict-word verdict-line summary: team submit's end for senior roles.
+# solo_finish path role run task verdict-word verdict-line summary: team submit's end for team solo roles.
 solo_finish() {
   local path=$1 role=$2 run=$3 task=$4 ok=$5 verdict=$6 summary=$7 status fdir feature
   # Orca refuses blocked while the self-Dispatch is active: partial and blocked keep the Task in progress.
-  case $ok in implemented) status=completed;; failed) status=failed;; *) status="in progress";; esac
+  case $ok in implemented|ship|"fix first"|"needs human") status=completed;; failed) status=failed;; *) status="in progress";; esac
   fdir=$(dirname "$(dirname "$path")"); feature=$(basename "$fdir")
   local body; body=${summary:-$(section "$path" Result | tr '\n' ' ' | sed -E 's/  +/ /g' | cut -c1-600)}
   [ "$status" = "in progress" ] \
@@ -938,6 +942,7 @@ report_written() { [ -f "$1" ] && ! grep -q "^$SKELETON" "$1"; }
 verdicts_of() {
   case $1 in
     builder|senior-*) echo "implemented|partial|blocked|failed";;
+    qc) echo "ship|fix first|needs human|blocked";;
     reviewer) echo "pass|changes requested|blocked|inconclusive";;
     support-engineer) echo "confirmed|not reproduced|needs clarification|blocked";;
   esac
@@ -962,12 +967,14 @@ write_skeleton() {
     case $role in
       builder|senior-*) echo "FILL: verdict word first ($v), then the behavior delivered and criteria left unmet.";;
       reviewer) echo "FILL: verdict word first ($v), then the reviewed base...HEAD.";;
+      qc) echo "FILL: verdict word first ($v), then the tested base...HEAD and the build it ran on.";;
       *) echo "FILL: verdict word first ($v), then the answer to the investigation question.";;
     esac
     echo "## Evidence"
     case $role in
       builder|senior-*) echo "FILL: each acceptance criterion with its check and result; failing-before and passing-after output; the team verify lines (run it after the final commit); other raw logs under logs/.";;
       reviewer) echo "FILL: team verify --reuse lines; acceptance evidence inspected; targeted checks run.";;
+      qc) echo "FILL: coverage: each area applies or skip (with files or reason); each check pass, fail or not checked, with its evidence.";;
       *) echo "FILL: requirements summary (at most 10 lines); reproduction and impact; confirmed cause or labelled hypotheses; affected path:line.";;
     esac
     case $role in
@@ -976,6 +983,10 @@ write_skeleton() {
         echo "FILL: findings S1.. (Must fix or Should fix, file:line, impact, evidence; tags mechanical/recurring), or \"No findings.\" Re-review: each prior ID resolved or not."
         echo "## Spec"
         echo "FILL: findings P1.. quoting the violated ticket/spec line, or \"No findings.\"";;
+      qc)
+        echo "## Findings"
+        echo "FILL: Q1.. blockers first: area, severity, steps, expected/actual, evidence, cause file:line, proposed fix and test; suspects marked; or \"No findings.\""
+        echo "## Human review"; echo "FILL: at most five diff spots where human judgment adds the most, each with the reason.";;
       builder|senior-*)
         echo "## Findings"; echo "OPTIONAL: fix rounds: each finding ID with its fix commit or evidence-based rejection."
         echo "## Changed paths"; echo "OPTIONAL: paths changed."
@@ -1004,7 +1015,7 @@ cmd_submit() {
   role=$(spec_line "$path" Role); run=$(spec_line "$path" Run); task=$(spec_line "$path" Task)
   dispatch=$(spec_line "$path" Dispatch); ws=$(spec_line "$path" Workspace | sed -E 's/ \(branch .*//')
   local as=$role; [[ "$role" =~ ^($SENIOR)$ ]] && as=builder # senior roles pass the Builder's checks
-  case $as in builder|reviewer|support-engineer) ;; *) die "submit: Role: must be builder, reviewer, support-engineer, ${SENIOR//|/ or }";; esac
+  case $as in builder|reviewer|support-engineer|qc) ;; *) die "submit: Role: must be builder, reviewer, support-engineer, ${SOLO//|/ or }";; esac
   [ $check = 1 ] || { [ -n "$run" ] && [ -n "$task" ] && [ -n "$dispatch" ]; } \
     || die "submit: Run, Task and Dispatch lines are required to send worker_done (--check validates only)"
 
@@ -1018,8 +1029,9 @@ cmd_submit() {
   shopt -u nocasematch
   [ -n "$ok" ] || errs+=("## Result must start with the verdict word ($(sed 's/|/, /g' <<<"$word")), found: \"${verdict:0:60}\"")
   [ -n "$(section "$path" Evidence | grep -v '^OPTIONAL:' | tr -d '[:space:]')" ] || errs+=("## Evidence is empty")
-  if [ "$role" = reviewer ]; then
-    for w in Standards Spec; do
+  if [ "$role" = reviewer ] || [ "$role" = qc ]; then
+    local need="Standards Spec"; [ "$role" = reviewer ] || need=Findings
+    for w in $need; do
       [ -n "$(section "$path" "$w" | tr -d '[:space:]')" ] || errs+=("## $w is missing or empty (write \"No findings.\" for a clean axis)"); done
   fi
 
@@ -1057,7 +1069,7 @@ cmd_submit() {
     }' "$path" >"$tmpf" && cat "$tmpf" >"$path" && rm -f "$tmpf"
   echo "report ok: $role, $ok, $rev"
   [ $check = 0 ] || return 0
-  if [ "$as" != "$role" ]; then solo_finish "$path" "$role" "$run" "$task" "$ok" "$verdict" "$summary"; return; fi
+  if [[ "$role" =~ ^($SOLO)$ ]]; then solo_finish "$path" "$role" "$run" "$task" "$ok" "$verdict" "$summary"; return; fi
 
   local outcome=succeeded; case $ok in blocked|failed) outcome=failed;; esac
   if [ -z "$from" ]; then
