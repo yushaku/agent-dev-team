@@ -10,4 +10,4 @@ Skills: `web-design-guidelines` (interface guideline audit), `accessibility` (WC
 - **Feedback:** each action shows progress and result; error messages say what to do next; destructive actions confirm or undo.
 - **Consistency:** design tokens and existing components; copy matches the product's terms.
 
-Evidence: screenshots per state and viewport in `.team/qc/work/shots/`.
+Evidence: screenshots per state and viewport in `.team/<feature>/qc/shots/`.
