@@ -713,7 +713,9 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
       if (c?.type !== 'tool' || !c.name) continue;
       const input = c.state?.input || {},
         at = sec(c.time?.completed ?? c.time?.created ?? p.time_created);
-      if (c.name === 'skill' && typeof input.name === 'string') s.skills.push([input.name, at]);
+      // OpenCode 2 names the skill in input.id; older builds used input.name.
+      const skill = input.name ?? input.id;
+      if (c.name === 'skill' && typeof skill === 'string') s.skills.push([skill, at]);
       tool(s, c.name, input, at);
       const out = c.state?.status === 'completed' ? (c.state.output ?? (c.state.content || []).map((x: TextPart) => x?.text || '').join('\n')) : '';
       if (typeof out === 'string' && out) teamRuns(s, JSON.stringify(out), at);

@@ -322,6 +322,16 @@ test('OpenCode sessions come from its SQLite tables and follow rows updated in p
     now - 2500,
     JSON.stringify({ type: 'tool', name: 'skill', state: { status: 'completed', input: { name: 'tdd' } } }),
   );
+  db.prepare('INSERT INTO session_part VALUES(?,?,?,?,?,?,?,?)').run(
+    'a1',
+    'ses',
+    1,
+    'tool',
+    'c2',
+    now - 2400,
+    now - 2400,
+    JSON.stringify({ type: 'tool', name: 'skill', state: { status: 'completed', input: { id: 'qc' } } }),
+  );
   ingestFile(store, 'opencode', path);
   const refresh = projections(store);
   refresh();
@@ -352,7 +362,8 @@ test('OpenCode sessions come from its SQLite tables and follow rows updated in p
   assert.equal(parsed.role_line, 'builder');
   assert.deepEqual(
     parsed.skills.map((x: [string]) => x[0]),
-    ['tdd'],
+    ['tdd', 'qc'],
+    'OpenCode 2 names the skill in input.id',
   );
   assert.deepEqual(parsed.calls.at(-1).slice(1, 9), ['p/m', 'high', 10, 5, 0, 4, 1, 'oc:a1']);
 });
