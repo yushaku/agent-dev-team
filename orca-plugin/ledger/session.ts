@@ -275,6 +275,8 @@ function tool(s: Session, name: string, args: unknown, ts: Time) {
       .pop()
       ?.replace(/^[/ ]+|[/ ]+$/g, '');
     if (skill) s.skills.push([skill, ts]);
+  } else if (name === 'activate_skill' && typeof a?.name === 'string') {
+    s.skills.push([a.name, ts]);
   } else if (s.agent !== 'hermes' && (s.agent !== 'claude' || ['Read', 'Bash'].includes(name))) {
     const raw = typeof args === 'string' ? args : JSON.stringify(args);
     for (const re of [/\/skills\/([\w.-]+)\/SKILL\.md/g, /orca skills get ([\w.-]+)/g]) for (const m of raw.matchAll(re)) s.skills.push([m[1], ts]);
@@ -352,6 +354,7 @@ function branch(s: Session, ts: Time, cwd: string | null | undefined, branch: st
 }
 export function parseFile(agent: string, path: string, text: string) {
   const s = newSession(agent, basename(path).replace(/\.jsonl?$/, ''));
+  if (agent === 'commandcode') s.agent = 'command-code';
   let first = '',
     ctx: Context = { cwd: null, branch: null },
     turn = [null, null],
@@ -590,6 +593,49 @@ export function parseFile(agent: string, path: string, text: string) {
           if (!first && !/^(<|# AGENTS.md)/.test(txt.trimStart())) first = txt;
         } else if (['custom_tool_call', 'function_call', 'local_shell_call'].includes(p.type) && p.name !== 'apply_patch')
           tool(s, p.name, p.input || p.arguments || p.action || '', ts);
+      }
+    } else if (agent === 'commandcode') {
+      if (t === 'session') {
+        s.id = d.id || s.id;
+        s.cwd = d.cwd ?? null;
+        s.originator ??= 'command-code';
+        ctx = branch(s, ts, s.cwd, null, 'session');
+        continue;
+      }
+      if (t !== 'message') continue;
+      bounds(s, ts);
+      s.cwd ||= d.cwd ?? null;
+      const m = d.message || {},
+        content = Array.isArray(m.content) ? m.content : [],
+        txt = content
+          .filter((c: TextPart) => c?.type === 'text')
+          .map((c: TextPart) => c.text || '')
+          .join(' ');
+      if (m.role === 'user') {
+        if (!first && !txt.trimStart().startsWith('<')) first = txt;
+        tasks(s, txt, ts);
+        if (content.some((c: { type?: string }) => c?.type === 'tool_result')) teamRuns(s, line, ts);
+      } else if (m.role === 'assistant') {
+        const u = d.usage;
+        if (u) {
+          const cr = u.cacheReadTokens || 0;
+          const mid = s.id + ':' + d.id;
+          if (!records.has(mid))
+            records.set(mid, [
+              ts,
+              d.model || '?',
+              null,
+              Math.max(0, (u.inputTokens || 0) - cr),
+              cr,
+              u.cacheWriteTokens || 0,
+              u.outputTokens || 0,
+              0,
+              mid,
+              0,
+              ctx,
+            ]);
+        }
+        for (const c of content) if (c?.type === 'tool_use') tool(s, c.name, c.input || {}, ts);
       }
     }
   }

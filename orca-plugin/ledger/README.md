@@ -17,6 +17,7 @@ Run the tests as the plugin README says ("Verify").
 | AGENT_LEDGER_HERMES | ~/.hermes/state.db | sessions, messages, system_prompts and session_model_usage |
 | AGENT_LEDGER_RTK | ~/Library/Application Support/rtk/history.db | commands |
 | AGENT_LEDGER_OPENCODE | ~/.local/share/opencode/opencode.db | session_v2, session_message and session_part (tool parts only) |
+| AGENT_LEDGER_COMMANDCODE | ~/.commandcode/projects | Recursive *.jsonl (each <id>.jsonl, not its .checkpoints.jsonl) |
 | AGENT_LEDGER_ORCA | orca on PATH | CLI executable |
 
 Use absolute paths for overrides. Choose a private output directory outside
