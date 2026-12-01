@@ -44,7 +44,20 @@ export const jcode: AgentAdapter = {
         const u = m.token_usage;
         if (u && Object.keys(u).length)
           s.spans.push(
-            span(ts, d.model || '?', null, [u.input_tokens || 0, u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0, u.output_tokens || 0, 0], null, 'call'),
+            span(
+              ts,
+              d.model || '?',
+              null,
+              {
+                fresh: u.input_tokens || 0,
+                cacheRead: u.cache_read_input_tokens || 0,
+                cacheWrite: u.cache_creation_input_tokens || 0,
+                output: u.output_tokens || 0,
+                reasoning: 0,
+              },
+              null,
+              'call',
+            ),
           );
         for (const c of m.content || []) if (c?.type === 'tool_use') tool(s, c.name, c.input || {}, ts);
       }

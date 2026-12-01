@@ -16,7 +16,15 @@ export const SOURCE_NOTES: Record<string, string> = {
 };
 
 /** `files` counts archived log files, and only for sources that are files (a database or Orca's saved CLI answers are not files): null otherwise. `present` says the ledger has archived anything from the source. */
-export type SourceInfo = { kind: string; /** The public id its usage is shown under (the kind for a source that is not an Agent). */ id: string; /** The Agent's declared series colour, if any. */ colour: string | null; path: string; files: number | null; present: boolean; note: string };
+export type SourceInfo = {
+  kind: string /** The public id its usage is shown under (the kind for a source that is not an Agent). */;
+  id: string /** The Agent's declared series colour, if any. */;
+  colour: string | null;
+  path: string;
+  files: number | null;
+  present: boolean;
+  note: string;
+};
 
 /** The roots this ledger reads, as resolved by the pass that last ran, so the dashboard shows what ingest used. */
 export function recordRoots(store: Store, env: NodeJS.ProcessEnv = process.env) {

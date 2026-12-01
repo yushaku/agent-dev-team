@@ -1,6 +1,22 @@
 import type { AgentAdapter } from '../adapter.ts';
 import { basename } from 'node:path';
-import { type Context, type Session, type Span, type TextPart, type Time, applyTool, bounds, branch, finish, json, newSession, span, standardTools, tasks, teamRuns, tsOf } from '../session.ts';
+import {
+  type Context,
+  type Session,
+  type Span,
+  type TextPart,
+  type Time,
+  applyTool,
+  bounds,
+  branch,
+  finish,
+  json,
+  newSession,
+  span,
+  standardTools,
+  tasks,
+  tsOf,
+} from '../session.ts';
 
 const tool = (s: Session, name: string, args: unknown, ts: Time) => applyTool(s, standardTools(name, args), ts);
 
@@ -40,7 +56,7 @@ export const commandCode: AgentAdapter = {
       if (m.role === 'user') {
         if (!first && !txt.trimStart().startsWith('<')) first = txt;
         tasks(s, txt, ts);
-        if (content.some((c: { type?: string }) => c?.type === 'tool_result')) teamRuns(s, line, ts);
+        if (content.some((c: { type?: string }) => c?.type === 'tool_result')) applyTool(s, [{ kind: 'result', text: line }], ts);
       } else if (m.role === 'assistant') {
         const u = d.usage;
         if (u) {
@@ -49,7 +65,21 @@ export const commandCode: AgentAdapter = {
           if (!records.has(mid))
             records.set(
               mid,
-              span(ts, d.model || '?', null, [Math.max(0, (u.inputTokens || 0) - cr), cr, u.cacheWriteTokens || 0, u.outputTokens || 0, 0], mid, 'call', ctx),
+              span(
+                ts,
+                d.model || '?',
+                null,
+                {
+                  fresh: Math.max(0, (u.inputTokens || 0) - cr),
+                  cacheRead: cr,
+                  cacheWrite: u.cacheWriteTokens || 0,
+                  output: u.outputTokens || 0,
+                  reasoning: 0,
+                },
+                mid,
+                'call',
+                ctx,
+              ),
             );
         }
         for (const c of content) if (c?.type === 'tool_use') tool(s, c.name, c.input || {}, ts);

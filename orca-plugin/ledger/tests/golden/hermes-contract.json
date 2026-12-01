@@ -39,7 +39,6 @@
   "title": "hello",
   "dispatcher": false,
   "runs": [],
-  "aggregate": true,
   "search": [],
   "discussion_read": null,
   "spans": [

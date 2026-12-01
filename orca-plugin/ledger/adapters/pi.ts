@@ -1,6 +1,24 @@
 import type { AgentAdapter } from '../adapter.ts';
 import { basename } from 'node:path';
-import { type Context, type Session, type Span, type TextPart, type Time, applyTool, bounds, branch, command, finish, json, newSession, span, shellWords, standardTools, tasks, teamRuns, tsOf } from '../session.ts';
+import {
+  type Context,
+  type Session,
+  type Span,
+  type TextPart,
+  type Time,
+  applyTool,
+  bounds,
+  branch,
+  command,
+  finish,
+  json,
+  newSession,
+  span,
+  shellWords,
+  standardTools,
+  tasks,
+  tsOf,
+} from '../session.ts';
 
 const tool = (s: Session, name: string, args: unknown, ts: Time) => applyTool(s, standardTools(name, args), ts);
 
@@ -21,7 +39,8 @@ export const pi: AgentAdapter = {
     const piRunCreates = new Set<string>();
     const createsRun = (args: unknown) =>
       shellWords(command(args), true).some(
-        (argv) => argv.some((word, i) => basename(word) === 'orca' && argv[i + 1] === 'orchestration' && argv[i + 2] === 'run-create') && !argv.includes('--help'),
+        (argv) =>
+          argv.some((word, i) => basename(word) === 'orca' && argv[i + 1] === 'orchestration' && argv[i + 2] === 'run-create') && !argv.includes('--help'),
       );
     for (const line of text.split('\n')) {
       const d = json(line);
@@ -63,15 +82,12 @@ export const pi: AgentAdapter = {
           tool(s, c.name, args, ts);
           if (c.status === 'ok' && createsRun(args)) created = true;
         }
-        if (!m.isError) teamRuns(s, line, ts);
+        if (!m.isError) applyTool(s, [{ kind: 'result', text: line }], ts);
         if (created && !m.isError)
           for (const line of txt.split('\n')) {
             const receipt = json(line),
               run = receipt?.ok === true ? receipt.result?.runId || receipt.result?.run?.id : null;
-            if (typeof run === 'string' && /^run_[0-9a-z]+$/.test(run)) {
-              s.dispatcher = true;
-              if (s.runs?.at(-1)?.[0] !== run) (s.runs ??= []).push([run, ts]);
-            }
+            if (typeof run === 'string' && /^run_[0-9a-z]+$/.test(run)) applyTool(s, [{ kind: 'run', id: run }], ts);
           }
       }
       const usage = t === 'message' && m.role === 'assistant' ? m.usage : ['usage', 'compaction', 'branch_summary'].includes(t) ? d.usage : null;
@@ -85,7 +101,13 @@ export const pi: AgentAdapter = {
             ts,
             model ? (provider ? provider + '/' + model : model) : turn[0] || '?',
             m.thinkingLevel ?? turn[1],
-            [usage.input || 0, usage.cacheRead || 0, usage.cacheWrite || 0, usage.output || 0, usage.reasoning || 0],
+            {
+              fresh: usage.input || 0,
+              cacheRead: usage.cacheRead || 0,
+              cacheWrite: usage.cacheWrite || 0,
+              output: usage.output || 0,
+              reasoning: usage.reasoning || 0,
+            },
             key,
             'call',
             ctx,

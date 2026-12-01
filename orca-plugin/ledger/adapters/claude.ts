@@ -2,7 +2,25 @@ import type { AgentAdapter } from '../adapter.ts';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { type Context, type Session, type Span, type Time, type ToolEvent, type TextPart, applyTool, bounds, branch, finish, hook, json, newSession, span, standardTools, tasks, teamRuns, tsOf } from '../session.ts';
+import {
+  type Context,
+  type Session,
+  type Span,
+  type Time,
+  type ToolEvent,
+  type TextPart,
+  applyTool,
+  bounds,
+  branch,
+  finish,
+  hook,
+  json,
+  newSession,
+  span,
+  standardTools,
+  tasks,
+  tsOf,
+} from '../session.ts';
 
 /** Claude names its skill tool `Skill`, and only its Read and Bash calls can name a skill by path. */
 const tools = (name: string, args: unknown): ToolEvent[] => {
@@ -59,14 +77,14 @@ export const claude: AgentAdapter = {
                 .join(' ');
         if (!first && !d.isMeta && !txt.trimStart().startsWith('<')) first = txt;
         tasks(s, txt, ts);
-        if (Array.isArray(content) && content.some((c: { type?: string }) => c?.type === 'tool_result')) teamRuns(s, line, ts);
+        if (Array.isArray(content) && content.some((c: { type?: string }) => c?.type === 'tool_result')) applyTool(s, [{ kind: 'result', text: line }], ts);
         for (const [, raw] of txt.matchAll(/<command-name>\/([^<\s]+)<\/command-name>/g)) {
           const name = raw.split(':').at(-1);
           if (
             raw.includes(':') ||
             [process.env.AGENT_SKILLS_DIR || join(homedir(), '.agents/skills'), join(homedir(), '.claude/skills')].some((dir) => existsSync(join(dir, name)))
           )
-            s.skills.push([name, ts]);
+            applyTool(s, [{ kind: 'skill', name }], ts);
         }
       } else {
         const u = m.usage;
@@ -77,13 +95,13 @@ export const claude: AgentAdapter = {
               ts,
               m.model,
               d.effort || d.perTurnEffort || null,
-              [
-                u.input_tokens || 0,
-                u.cache_read_input_tokens || 0,
-                u.cache_creation_input_tokens || 0,
-                u.output_tokens || 0,
-                u.output_tokens_details?.thinking_tokens || 0,
-              ],
+              {
+                fresh: u.input_tokens || 0,
+                cacheRead: u.cache_read_input_tokens || 0,
+                cacheWrite: u.cache_creation_input_tokens || 0,
+                output: u.output_tokens || 0,
+                reasoning: u.output_tokens_details?.thinking_tokens || 0,
+              },
               m.id,
               'call',
               ctx,

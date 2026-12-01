@@ -44,14 +44,13 @@ export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
   s.end = r.ended_at || r.started_at;
   s.sid = r.id;
   s.originator = 'hermes:' + (r.source || '?');
-  s.aggregate = true;
   let first = '';
   for (const m of messages) {
     if (m.role === 'user') {
       let txt = (m.content || '').trimStart();
       const match = txt.match(/^\[IMPORTANT: The user has invoked the "([^"]+)" skill/);
       if (match) {
-        s.skills.push([match[1], m.timestamp]);
+        applyTool(s, [{ kind: 'skill', name: match[1] }], m.timestamp);
         txt = txt.split('The user has provided the following instruction alongside the skill invocation:').slice(1).join('');
       }
       if (!first && !/^[<[]/.test(txt)) first = txt;
@@ -60,7 +59,7 @@ export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
       if (Array.isArray(calls)) for (const c of calls) tool(s, c?.function?.name, c?.function?.arguments || '', m.timestamp);
     } else if (m.role === 'tool' && m.tool_name === 'skill_view') {
       const name = json(m.content)?.name;
-      if (name) s.skills.push([name, m.timestamp]);
+      if (name) applyTool(s, [{ kind: 'skill', name }], m.timestamp);
     }
   }
   delete s.tool_count;
@@ -70,7 +69,13 @@ export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
       s.start,
       r.model || 'unknown',
       null,
-      [r.input_tokens || 0, r.cache_read_tokens || 0, r.cache_write_tokens || 0, r.output_tokens || 0, r.reasoning_tokens || 0],
+      {
+        fresh: r.input_tokens || 0,
+        cacheRead: r.cache_read_tokens || 0,
+        cacheWrite: r.cache_write_tokens || 0,
+        output: r.output_tokens || 0,
+        reasoning: r.reasoning_tokens || 0,
+      },
       null,
       'aggregate',
     ),

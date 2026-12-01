@@ -16,10 +16,9 @@ export type Span = {
   kind: 'call' | 'aggregate' | 'residual';
   context?: Context;
 };
-type Tokens = [number, number, number, number, number];
-/** Builds a Span from `[fresh, cacheRead, cacheWrite, output, reasoning]`; `context` is left out when the source has none. */
-export function span(ts: Time, model: string, effort: string | null, [fresh, cacheRead, cacheWrite, output, reasoning]: Tokens, key: string | null, kind: Span['kind'], context?: Context): Span {
-  const s: Span = { ts, model, effort, tokens: { fresh, cacheRead, cacheWrite, output, reasoning }, key, kind };
+/** Builds a Span; `context` is left out when the source has none. */
+export function span(ts: Time, model: string, effort: string | null, tokens: Span['tokens'], key: string | null, kind: Span['kind'], context?: Context): Span {
+  const s: Span = { ts, model, effort, tokens, key, kind };
   if (context) s.context = context;
   return s;
 }
@@ -47,7 +46,6 @@ export interface Session {
   title?: string;
   tool_count?: number;
   discussion_read?: string | null;
-  aggregate?: boolean;
   /** A helper session (an Agent's auto-review, say), not the dispatched worker: counted in usage, never compared with the Task's routing. */
   auxiliary?: boolean;
 }
@@ -232,7 +230,11 @@ export type ToolEvent =
   | { kind: 'skill'; name: string }
   | { kind: 'read'; name: string; path: string; partial: boolean }
   | { kind: 'search'; mode: 'codegraph' | 'grep' | 'find' }
-  | { kind: 'command'; command: string; workdir: string | null; text: string | null };
+  | { kind: 'command'; command: string; workdir: string | null; text: string | null }
+  /** What a tool returned (or any later record of it): Team markers in it name Runs. */
+  | { kind: 'result'; text: string }
+  /** A Run the Agent's own receipt confirmed it created. */
+  | { kind: 'run'; id: string };
 
 /**
  * The events most tool calls carry: a read, a search tool, `activate_skill`, the command line and its working directory.
@@ -253,15 +255,30 @@ export function standardTools(name: string, args: unknown, scan = true): ToolEve
   if (name === 'activate_skill' && typeof a?.name === 'string') events.push({ kind: 'skill', name: a.name });
   else if (scan) {
     const raw = typeof args === 'string' ? args : JSON.stringify(args);
-    for (const re of [/\/skills\/([\w.-]+)\/SKILL\.md/g, /orca skills get ([\w.-]+)/g]) for (const m of raw.matchAll(re)) events.push({ kind: 'skill', name: m[1] });
+    for (const re of [/\/skills\/([\w.-]+)\/SKILL\.md/g, /orca skills get ([\w.-]+)/g])
+      for (const m of raw.matchAll(re)) events.push({ kind: 'skill', name: m[1] });
   }
-  events.push({ kind: 'command', command: command(args), workdir: typeof a?.workdir === 'string' ? a.workdir : null, text: typeof args === 'string' ? args : null });
+  events.push({
+    kind: 'command',
+    command: command(args),
+    workdir: typeof a?.workdir === 'string' ? a.workdir : null,
+    text: typeof args === 'string' ? args : null,
+  });
   return events;
 }
-/** Records one tool call of a Session from its events. */
+/** Records the events of one tool call, or of what it returned, in a Session. */
 export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
-  const commandEvent = events.find((e) => e.kind === 'command'),
-    cmd = commandEvent?.command ?? '';
+  for (const e of events) {
+    if (e.kind === 'skill') s.skills.push([e.name, ts]);
+    else if (e.kind === 'result') teamRuns(s, e.text, ts);
+    else if (e.kind === 'run') {
+      s.dispatcher = true;
+      if (s.runs?.at(-1)?.[0] !== e.id) (s.runs ??= []).push([e.id, ts]);
+    }
+  }
+  const commandEvent = events.find((e) => e.kind === 'command');
+  if (!commandEvent) return;
+  const cmd = commandEvent.command;
   if ((s.tool_count || 0) < 5 && !s.discussion_read) {
     const read = events.find((e) => e.kind === 'read' && e.name === 'Read'),
       m = read?.kind === 'read' && roleFile.exec(read.path);
@@ -289,14 +306,13 @@ export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
       read_part: /(?:^|[;&(\s'"`])(?:head|tail|sed\s+-n)\s+[^|]*[\p{L}\p{N}_/.]+\.[\p{L}\p{N}_]+/u,
     }))
       if (re.test(cmd)) search(kind);
-    const symbol = /(?:^|[;&|(\s'"`])(?:rg|grep)\s/.test(cmd) ? symbolSearch(cmd, s.cwd, commandEvent?.kind === 'command' ? commandEvent.workdir : null) : null;
+    const symbol = /(?:^|[;&|(\s'"`])(?:rg|grep)\s/.test(cmd) ? symbolSearch(cmd, s.cwd, commandEvent.workdir) : null;
     if (symbol) {
       search('rg_symbol');
       if (symbol.indexed) search('rg_symbol_indexed'); // evidence that the worktree had an index when this was parsed
     }
   }
-  for (const e of events) if (e.kind === 'skill') s.skills.push([e.name, ts]);
-  const text = commandEvent?.kind === 'command' ? commandEvent.text : null;
+  const text = commandEvent.text;
   if (teamCall.test(cmd) || (text !== null && teamCall.test(text))) teamCallers.add(s);
   for (const m of cmd.matchAll(
     /(?:^|[;&|(\n]|\bsh\s+-l?c\s+['"])\s*(?:rtk\s+(?:proxy\s+)?)?orca\s+orchestration\s+(worker-start|task-create|dispatch|run-use)\b(?![^;&|\n]*--help)/g,

@@ -74,7 +74,9 @@ test('each source carries the public id and colour its adapter declares', (t) =>
   assert.equal(by.pi.colour, null, 'an Agent without a declared colour is hash-coloured by the frontend');
   assert.deepEqual([by.rtk.id, by.rtk.colour, by.orca.id, by.orca.colour], ['rtk', null, 'orca', null], 'RTK and Orca are not Agents');
   assert.deepEqual(
-    readSources(store.db).filter((s) => s.colour).map((s) => s.id),
+    readSources(store.db)
+      .filter((s) => s.colour)
+      .map((s) => s.id),
     ['claude', 'codex', 'hermes', 'opencode'],
     'the legacy order is the registry order',
   );

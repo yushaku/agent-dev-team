@@ -1,6 +1,23 @@
 import type { AgentAdapter } from '../adapter.ts';
 import { basename } from 'node:path';
-import { type Context, type Session, type Span, type TextPart, type Time, applyTool, bounds, branch, finish, hook, json, newSession, span, standardTools, tasks, teamRuns, tsOf } from '../session.ts';
+import {
+  type Context,
+  type Session,
+  type Span,
+  type TextPart,
+  type Time,
+  applyTool,
+  bounds,
+  branch,
+  finish,
+  hook,
+  json,
+  newSession,
+  span,
+  standardTools,
+  tasks,
+  tsOf,
+} from '../session.ts';
 
 const tool = (s: Session, name: string, args: unknown, ts: Time) => applyTool(s, standardTools(name, args), ts);
 
@@ -22,7 +39,8 @@ export const codex: AgentAdapter = {
       counts: Span[] = [];
     for (const line of text.split('\n')) {
       if (/"(custom_tool_call_output|function_call_output|reasoning|item_completed|world_state)"/.test(line.slice(0, 220))) {
-        if (/"(?:custom_tool_call_output|function_call_output)"/.test(line.slice(0, 220))) teamRuns(s, line, tsOf(line.match(/"timestamp":"([^"]+)"/)?.[1]));
+        if (/"(?:custom_tool_call_output|function_call_output)"/.test(line.slice(0, 220)))
+          applyTool(s, [{ kind: 'result', text: line }], tsOf(line.match(/"timestamp":"([^"]+)"/)?.[1]));
         continue;
       }
       const d = json(line);
@@ -56,7 +74,13 @@ export const codex: AgentAdapter = {
             ts,
             model || '?',
             eff,
-            [Math.max(0, (u.input_tokens || 0) - cached), cached, u.cache_write_input_tokens || 0, u.output_tokens || 0, u.reasoning_output_tokens || 0],
+            {
+              fresh: Math.max(0, (u.input_tokens || 0) - cached),
+              cacheRead: cached,
+              cacheWrite: u.cache_write_input_tokens || 0,
+              output: u.output_tokens || 0,
+              reasoning: u.reasoning_output_tokens || 0,
+            },
             null,
             'call',
             context,

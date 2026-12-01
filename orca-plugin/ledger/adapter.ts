@@ -12,7 +12,7 @@ export type SqliteTable = {
   /** Rows are updated in place: a per-session fingerprint query; a session whose fingerprint changed is rescanned. `requires` lists columns the table must have; `keyed: 'table'` stores the fingerprint under [table, session]. */
   fingerprint?: { sql: string; requires?: string[]; keyed?: 'table' };
 };
-export type FileFilter = { extension: string; /** File names to skip. */ exclude?: RegExp };
+export type FileFilter = { extension: string /** File names to skip. */; exclude?: RegExp };
 export type Capture =
   | ({ strategy: 'jsonl-append' } & FileFilter)
   | ({ strategy: 'json-whole' } & FileFilter)
@@ -21,7 +21,13 @@ export type Capture =
 import type { Session, ToolEvent } from './session.ts';
 
 /** An input the ledger reads: its Source Kind, default root under the home directory (`AGENT_LEDGER_<KIND>` overrides it), Capture Strategy and methodology note. */
-export type Source = { kind: string; root: string; capture: Capture; note: string; /** A source of command rows (RTK) rather than Sessions: the table that holds them. */ commands?: string };
+export type Source = {
+  kind: string;
+  root: string;
+  capture: Capture;
+  note: string /** A source of command rows (RTK) rather than Sessions: the table that holds them. */;
+  commands?: string;
+};
 /** One archived row of a SQLite source: its table, archive item key and the row's columns. */
 export type SourceRow = { table: string; item: string; row: Record<string, unknown> };
 /**

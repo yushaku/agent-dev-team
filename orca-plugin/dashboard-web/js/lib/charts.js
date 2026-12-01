@@ -24,7 +24,9 @@ export function setAgents(data) {
     (r.tasks || []).forEach((t) => addKeys(t.tokens));
   });
   /* Agents that declare a colour (the snapshot's sources, in registry order) come first, in that order. */
-  COLOURS = Object.fromEntries((Array.isArray(data?.sources) ? data.sources : []).filter((x) => x && typeof x.id === "string" && x.colour).map((x) => [x.id, x.colour]));
+  COLOURS = Object.fromEntries(
+    (Array.isArray(data?.sources) ? data.sources : []).filter((x) => x && typeof x.id === "string" && x.colour).map((x) => [x.id, x.colour]),
+  );
   const declared = Object.keys(COLOURS);
   const rank = (a) => (declared.includes(a) ? declared.indexOf(a) : declared.length);
   AGENTS.splice(0, AGENTS.length, ...[...ids].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)));
@@ -117,7 +119,9 @@ const COL_BASE = {
   cw: "var(--p-cw)",
   out: "var(--p-out)",
 };
-export const COL = new Proxy(COL_BASE, { get: (t, k) => (typeof k !== "string" || Object.hasOwn(t, k) ? t[k] : Object.hasOwn(COLOURS, k) ? COLOURS[k] : agentColour(k)) });
+export const COL = new Proxy(COL_BASE, {
+  get: (t, k) => (typeof k !== "string" || Object.hasOwn(t, k) ? t[k] : Object.hasOwn(COLOURS, k) ? COLOURS[k] : agentColour(k)),
+});
 export const PARTS = [
   ["fin", "Input mới"],
   ["cr", "Cache đọc"],

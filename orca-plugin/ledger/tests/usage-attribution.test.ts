@@ -16,13 +16,13 @@ import { Store } from '../store.ts';
 const now = Date.parse('2026-11-13T12:00:00Z') / 1000;
 const iso = (ts: number) => new Date(ts * 1000).toISOString();
 const worktree = '/repo/worktree';
-const span = (ts: number, fresh: number, model = 'test-model') => ({
+const span = (ts: number, fresh: number, model = 'test-model', kind = 'call') => ({
   ts,
   model,
   effort: 'medium',
   tokens: { fresh, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },
   key: null,
-  kind: 'call',
+  kind,
 });
 
 type Task = { id: string; run: string; title?: string; role?: string; routing?: Record<string, unknown>[] };
@@ -66,7 +66,9 @@ async function world(t: import('node:test').TestContext, spec: { runs: string[];
     });
   await projections(store)();
   const source = store.source('codex', '/archive/session');
-  const session = (calls: [number, number][], extra: Record<string, unknown> = {}) => {
+  const session = (calls: [number, number][], options: Record<string, unknown> = {}) => {
+    // `aggregate: true` makes the Spans whole-session totals (the Span kind), as a Hermes session has.
+    const { aggregate, ...extra } = options;
     const id = String(extra.id ?? 'session');
     const row = {
       agent: 'codex',
@@ -85,7 +87,7 @@ async function world(t: import('node:test').TestContext, spec: { runs: string[];
       preview: '',
       role_line: null,
       discussion: null,
-      spans: calls.map(([ts, tokens]) => span(ts, tokens)),
+      spans: calls.map(([ts, tokens]) => span(ts, tokens, 'test-model', aggregate ? 'aggregate' : 'call')),
       ...extra,
     };
     store.db.prepare('INSERT OR REPLACE INTO dashboard_sessions VALUES(?,?,?,?,?)').run(PARSER_VERSION, source, 1, id, JSON.stringify(row));

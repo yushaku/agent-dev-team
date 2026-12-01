@@ -25,14 +25,20 @@ const fake: AgentAdapter = {
   capture: { strategy: 'jsonl-append', extension: '.jsonl' },
   tools: standardTools,
   parse(path, text) {
-    const s = newSession('fake-agent', path.split('/').at(-1)!.replace(/\.jsonl$/, ''));
+    const s = newSession(
+      'fake-agent',
+      path
+        .split('/')
+        .at(-1)!
+        .replace(/\.jsonl$/, ''),
+    );
     for (const line of text.split('\n')) {
       const d = json(line);
       if (!d) continue;
       const ts = tsOf(d.at);
       s.start ??= ts;
       s.end = ts;
-      s.spans.push(span(ts, d.model, null, [d.in, 0, 0, d.out, 0], d.id, 'call'));
+      s.spans.push(span(ts, d.model, null, { fresh: d.in, cacheRead: 0, cacheWrite: 0, output: d.out, reasoning: 0 }, d.id, 'call'));
       for (const t of d.tools || []) applyTool(s, standardTools(t.name, t.args), ts);
     }
     return finish(s, 'fixture prompt');
@@ -54,7 +60,17 @@ function world(t: TestContext) {
   mkdirSync(dir);
   env.AGENT_LEDGER_FAKEAGENT = dir;
   const turns = [
-    { id: 't1', at: stamp(1), model: 'fake-model', in: 100, out: 20, tools: [{ name: 'activate_skill', args: { name: 'tdd' } }, { name: 'Read', args: { path: 'a.ts' } }] },
+    {
+      id: 't1',
+      at: stamp(1),
+      model: 'fake-model',
+      in: 100,
+      out: 20,
+      tools: [
+        { name: 'activate_skill', args: { name: 'tdd' } },
+        { name: 'Read', args: { path: 'a.ts' } },
+      ],
+    },
     { id: 't2', at: stamp(2), model: 'fake-model', in: 50, out: 10 },
   ];
   writeFileSync(join(dir, 's1.jsonl'), turns.map((x) => JSON.stringify(x)).join('\n') + '\n');
@@ -73,7 +89,10 @@ test('a registered fake Agent flows from its files into the snapshot without edi
   assert.deepEqual(Object.keys(session.skills), ['tdd'], 'a skill derived from its Tool Event');
   assert.equal(session.search?.read_full, 1, 'a read derived from its Tool Event');
   const source = data.sources.find((x) => x.kind === 'fakeagent');
-  assert.deepEqual([source?.id, source?.colour, source?.note.startsWith('One JSON line'), source?.files, source?.present], ['fake-agent', 'var(--teal)', true, 1, true]);
+  assert.deepEqual(
+    [source?.id, source?.colour, source?.note.startsWith('One JSON line'), source?.files, source?.present],
+    ['fake-agent', 'var(--teal)', true, 1, true],
+  );
 });
 
 test('removing an adapter drops the Agent from the dashboard and keeps its archive', async (t) => {
@@ -88,8 +107,16 @@ test('removing an adapter drops the Agent from the dashboard and keeps its archi
   SOURCES.splice(SOURCES.indexOf(fake), 1);
   projections(store)();
   const data = build(store, 7, now);
-  assert.equal(data.sessions.some((s) => s.agent === 'fake-agent'), false, 'its sessions are not shown');
-  assert.equal(data.sources.some((x) => x.kind === 'fakeagent'), false, 'its source is not listed');
+  assert.equal(
+    data.sessions.some((s) => s.agent === 'fake-agent'),
+    false,
+    'its sessions are not shown',
+  );
+  assert.equal(
+    data.sources.some((x) => x.kind === 'fakeagent'),
+    false,
+    'its source is not listed',
+  );
   assert.equal(archived(), before, 'the archive keeps its rows');
   // Registering it again rebuilds its history from the archive.
   SOURCES.push(fake);

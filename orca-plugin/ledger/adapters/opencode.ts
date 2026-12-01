@@ -1,5 +1,5 @@
 import type { AgentAdapter } from '../adapter.ts';
-import { type Session, type TextPart, type Time, type ToolEvent, applyTool, bounds, finish, json, newSession, span, standardTools, teamRuns, tasks } from '../session.ts';
+import { type Session, type TextPart, type Time, type ToolEvent, applyTool, bounds, finish, json, newSession, span, standardTools, tasks } from '../session.ts';
 
 export type OpenCodeSession = {
   id: string;
@@ -64,7 +64,16 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
       u.forEach((n, i) => (sum[i] += n));
       if (u.some((n) => n > 0)) {
         const variant = d.model?.variant;
-        s.spans.push(span(ts, modelName(d.model) || '?', variant && variant !== 'default' ? variant : null, [u[0], u[1], u[2], u[3] + u[4], u[4]], 'oc:' + m.id, 'call'));
+        s.spans.push(
+          span(
+            ts,
+            modelName(d.model) || '?',
+            variant && variant !== 'default' ? variant : null,
+            { fresh: u[0], cacheRead: u[1], cacheWrite: u[2], output: u[3] + u[4], reasoning: u[4] },
+            'oc:' + m.id,
+            'call',
+          ),
+        );
       }
     }
     for (const p of (byMessage.get(m.id || '') || []).sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0))) {
@@ -74,13 +83,22 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
         at = sec(c.time?.completed ?? c.time?.created ?? p.time_created);
       tool(s, c.name, input, at);
       const out = c.state?.status === 'completed' ? (c.state.output ?? (c.state.content || []).map((x: TextPart) => x?.text || '').join('\n')) : '';
-      if (typeof out === 'string' && out) teamRuns(s, JSON.stringify(out), at);
+      if (typeof out === 'string' && out) applyTool(s, [{ kind: 'result', text: JSON.stringify(out) }], at);
     }
   }
   const rest = [r.tokens_input, r.tokens_cache_read, r.tokens_cache_write, r.tokens_output, r.tokens_reasoning].map((n, i) => Math.max(0, (n || 0) - sum[i]));
   if (rest.some((n) => n > 0)) {
     const model = json(r.model);
-    s.spans.unshift(span(s.start, modelName(model) || '?', null, [rest[0], rest[1], rest[2], rest[3] + rest[4], rest[4]], 'oc:' + r.id + ':rest', 'residual'));
+    s.spans.unshift(
+      span(
+        s.start,
+        modelName(model) || '?',
+        null,
+        { fresh: rest[0], cacheRead: rest[1], cacheWrite: rest[2], output: rest[3] + rest[4], reasoning: rest[4] },
+        'oc:' + r.id + ':rest',
+        'residual',
+      ),
+    );
   }
   delete s.tool_count;
   s.discussion_read ??= null;
@@ -97,11 +115,17 @@ export const opencode: AgentAdapter = {
     tables: [
       { name: 'session_v2', full: true },
       // Rows are updated in place (an assistant message gets its tokens when it completes, a tool part its result): a session whose row count or latest time_updated changed is rescanned.
-      { name: 'session_message', fingerprint: { sql: 'SELECT session_id,count(*) AS n,max(time_updated) AS updated FROM session_message GROUP BY session_id', keyed: 'table' } },
+      {
+        name: 'session_message',
+        fingerprint: { sql: 'SELECT session_id,count(*) AS n,max(time_updated) AS updated FROM session_message GROUP BY session_id', keyed: 'table' },
+      },
       {
         name: 'session_part',
         where: "type='tool'",
-        fingerprint: { sql: "SELECT session_id,count(*) AS n,max(time_updated) AS updated FROM session_part WHERE type='tool' GROUP BY session_id", keyed: 'table' },
+        fingerprint: {
+          sql: "SELECT session_id,count(*) AS n,max(time_updated) AS updated FROM session_part WHERE type='tool' GROUP BY session_id",
+          keyed: 'table',
+        },
       },
     ],
   },
