@@ -128,6 +128,7 @@ async function load() {
   $("#cli-message").hidden = true;
   try {
     const response = await fetch("/api/cli-tools", { cache: "no-store" });
+    if (response.status === 413) throw new Error("danh sách CLI tools quá lớn để mở trong panel");
     if (!response.ok) throw new Error("HTTP " + response.status);
     const next = await response.json();
     data = next;

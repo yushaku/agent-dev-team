@@ -216,6 +216,9 @@ test("CLI inventory loads independently, retries failures and rescans new comman
     assert.equal(element("#cli-message").hidden, false);
     assert.match(element("#cli-message").textContent, /Không quét được.*503/);
     assert.equal(element("#cli-refresh").disabled, false);
+    globalThis.fetch = async () => ({ ok: false, status: 413 });
+    await element("#cli-refresh").listeners.click();
+    assert.match(element("#cli-message").textContent, /quá lớn/);
     globalThis.fetch = async () => ({ ok: true, json: async () => data });
     await element("#cli-refresh").listeners.click();
     assert.equal(element("#cli-message").hidden, true);

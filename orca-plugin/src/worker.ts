@@ -2,7 +2,7 @@
 // worker reads the in-process dashboard API (ledger-host.ts) and sends back only what the views read, in chunks.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { chunks, prepare, REPLY_LIMIT } from './trim'
-import { dashboardData, run as hostLedger, shutdown, skillDoc } from './ledger-host'
+import { cliTools, dashboardData, run as hostLedger, shutdown, skillDoc } from './ledger-host'
 
 const KEEP_SNAPSHOTS = 3
 /** Unique per worker lifetime, so an id from before a restart can never match a snapshot opened after it. */
@@ -33,6 +33,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         code: 'too_large',
       })
     return doc
+  })
+  orca.panels.handle('cli.tools', async () => {
+    const out = await cliTools()
+    const size = new TextEncoder().encode(JSON.stringify({ output: out })).length
+    if (size > REPLY_LIMIT)
+      throw Object.assign(new Error(`Danh sách CLI tools quá lớn để mở trong panel (${size} byte, tối đa ${REPLY_LIMIT}).`), { code: 'too_large' })
+    return out
   })
   orca.panels.handle('tasks.chunk', async ({ id, index }) => {
     const chunk = snapshots.get(id)?.pieces[index]

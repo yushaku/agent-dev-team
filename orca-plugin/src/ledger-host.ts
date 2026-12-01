@@ -114,6 +114,16 @@ export async function skillDoc(name: string): Promise<Record<string, unknown>> {
   return JSON.parse(body) as Record<string, unknown>
 }
 
+/** The discovered CLI tools for the panel's CLI tools tab (`/api/cli-tools`). */
+export async function cliTools(): Promise<Record<string, unknown>> {
+  const { status, body } = await callApi('/api/cli-tools')
+  if (status !== 200)
+    throw Object.assign(new Error(status ? describeFailure(status, body) : `Dashboard API chưa sẵn sàng (${body}).`), {
+      code: status ? 'http_' + status : 'offline',
+    })
+  return JSON.parse(body) as Record<string, unknown>
+}
+
 /** Activation and shutdown run one after another on this chain, so neither can start while the other drains. */
 let chain: Promise<void> = Promise.resolve()
 let generation = 0

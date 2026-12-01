@@ -160,3 +160,24 @@ test('a skill document over the reply limit is a specific error; one under it go
     await worker.deactivate()
   }
 })
+
+test('the CLI tools tab reads the discovered tools through the worker; too large and API failures are errors', async () => {
+  const worker = await mountWorker(main)
+  try {
+    const tools = { machine: 'local', tools: [{ name: 'rg' }] }
+    setApiRoutes({ '/api/cli-tools': async () => Response.json(tools) })
+    assert.deepEqual(await worker.request('cli.tools', {}), tools)
+    setApiRoutes({ '/api/cli-tools': async () => Response.json({ tools: [{ name: 'ế'.repeat(400_000) }] }) })
+    await assert.rejects(
+      worker.request('cli.tools', {}),
+      (e: unknown) => (e as { code?: string }).code === 'too_large' && /quá lớn/.test(String((e as Error).message)),
+    )
+    setApiRoutes({ '/api/cli-tools': async () => new Response('Dashboard request failed', { status: 500 }) })
+    await assert.rejects(worker.request('cli.tools', {}), (e: unknown) => (e as { code?: string }).code === 'http_500')
+    setApiRoutes()
+    await assert.rejects(worker.request('cli.tools', {}), /chưa sẵn sàng/)
+  } finally {
+    setApiRoutes()
+    await worker.deactivate()
+  }
+})

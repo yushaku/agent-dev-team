@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { describeFailure, health, type Status } from './ledger-host'
+import { cliTools, describeFailure, health, type Status } from './ledger-host'
 
 const base: Status = { host: 'orca-plugin', home: '/h', pid: 1, node: 'v24', startedAt: '2026-01-01T00:00:00Z', lock: 'held', running: false, passes: 1 }
 const pass = (errors: string[]) => ({ reason: 'start', startedAt: '2026-01-01T12:03:00Z', finishedAt: '2026-01-01T12:04:00Z', ms: 900, timings: {}, errors })
@@ -23,4 +23,8 @@ test('a loading API and a failing API are described differently', () => {
   assert.equal(describeFailure(503, '{"error":"x"}'), 'HTTP 503: {"error":"x"}', 'a 503 without the loading flag is a failure')
   assert.equal(describeFailure(500, 'Dashboard request failed'), 'HTTP 500: Dashboard request failed')
   assert.equal(describeFailure(404, ''), 'HTTP 404')
+})
+
+test('cliTools reports an API that is not started as offline', async () => {
+  await assert.rejects(cliTools(), (e: unknown) => (e as { code?: string }).code === 'offline' && /chưa sẵn sàng/.test(String((e as Error).message)))
 })

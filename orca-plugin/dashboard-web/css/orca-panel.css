@@ -141,6 +141,7 @@ html.orca .dash-view > .panel-head .lead {
 #plugin-bar button {
   font: inherit;
 }
-#plugin-bar.empty ~ .dash-view {
+/* The CLI tools list is not snapshot-backed, so a failed snapshot never hides it (its own message explains its failures). */
+#plugin-bar.empty ~ .dash-view:not(#tk-cli-tools) {
   display: none;
 }
