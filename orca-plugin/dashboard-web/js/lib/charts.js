@@ -23,8 +23,10 @@ export function setAgents(data) {
     (r.orchestrator_activity || []).forEach((a) => add(a.agent));
     (r.tasks || []).forEach((t) => addKeys(t.tokens));
   });
-  const legacy = Object.keys(LEGACY_COL);
-  const rank = (a) => (legacy.includes(a) ? legacy.indexOf(a) : legacy.length);
+  /* Agents that declare a colour (the snapshot's sources, in registry order) come first, in that order. */
+  COLOURS = Object.fromEntries((Array.isArray(data?.sources) ? data.sources : []).filter((x) => x && typeof x.id === "string" && x.colour).map((x) => [x.id, x.colour]));
+  const declared = Object.keys(COLOURS);
+  const rank = (a) => (declared.includes(a) ? declared.indexOf(a) : declared.length);
   AGENTS.splice(0, AGENTS.length, ...[...ids].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)));
   LABELS = Object.fromEntries(
     (Array.isArray(data?.agents) ? data.agents : [])
@@ -68,13 +70,8 @@ export const persist = () => {
 };
 
 /* ---------- colours: one meaning each ---------- */
-/* Legacy agents keep the colours the dashboard always had. Membership and order of "legacy" come from this one map. */
-const LEGACY_COL = {
-  claude: "var(--claude)",
-  codex: "var(--codex)",
-  hermes: "var(--hermes)",
-  opencode: "var(--opencode)",
-};
+/* An agent that declares a colour (its adapter, carried in the snapshot's sources) uses it; set by setAgents. */
+let COLOURS = {};
 /* Any other agent gets a colour that depends only on its id (a hash), so it never changes with what else is loaded; two ids may share one.
    Swatches: a hue every 10 degrees (skipping 18 degrees around the legacy mauve, green, blue and peach) in two steps. Each is a light-dark() pair
    whose two lightness values are searched so the fill keeps at least 3:1 against both chart backgrounds of its theme (--mantle and --base in
@@ -115,13 +112,12 @@ const LIGHT_DARK = typeof CSS !== "undefined" && typeof CSS.supports === "functi
 const plain = (swatch) => (LIGHT_DARK ? swatch : /, (hsl\([^)]*\))\)$/.exec(swatch)[1]);
 export const agentColour = (a) => plain(AGENT_SWATCHES[swatchOf(a)]);
 const COL_BASE = {
-  ...LEGACY_COL,
   fin: "var(--p-fin)",
   cr: "var(--p-cr)",
   cw: "var(--p-cw)",
   out: "var(--p-out)",
 };
-export const COL = new Proxy(COL_BASE, { get: (t, k) => (typeof k !== "string" || Object.hasOwn(t, k) ? t[k] : agentColour(k)) });
+export const COL = new Proxy(COL_BASE, { get: (t, k) => (typeof k !== "string" || Object.hasOwn(t, k) ? t[k] : Object.hasOwn(COLOURS, k) ? COLOURS[k] : agentColour(k)) });
 export const PARTS = [
   ["fin", "Input mới"],
   ["cr", "Cache đọc"],

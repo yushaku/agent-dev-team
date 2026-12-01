@@ -1174,10 +1174,12 @@ test("the methodology lists the sources from the snapshot, with the agent's labe
     { kind: "jcode", path: "~/.jcode/sessions", files: 3, present: true, note: "Mỗi phiên là một file JSON" },
     { kind: "hermes", path: "~/<h>/state.db", files: null, present: false, note: "Chỉ có tổng phiên" },
     { kind: "rtk", path: "~/rtk.db", files: null, present: true, note: "Lệnh RTK" },
+    { kind: "commandcode", id: "command-code", path: "~/.commandcode/projects", files: 1, present: true, note: "JSONL" },
   ]);
   const html = element("#src-list").innerHTML;
   assert.match(html, /<dt>JCode<\/dt>.*~\/\.jcode\/sessions.*3 file/s);
   assert.match(html, /<dt>hermes<\/dt>.*&lt;h&gt;.*chưa có dữ liệu/s, "an agent Orca does not list shows its raw id");
+  assert.match(html, /<dt>command-code<\/dt>/, "a source shows under its public id, the one its usage is labelled with");
   assert.match(html, /<dt>RTK<\/dt><dd><code>~\/rtk\.db<\/code><br>/, "a database source claims no file count");
   assert.doesNotMatch(html, /<h>|undefined|NaN/);
   renderMethodology(undefined);

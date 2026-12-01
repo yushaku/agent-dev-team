@@ -90,6 +90,7 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
 export const opencode: AgentAdapter = {
   kind: 'opencode',
   id: 'opencode',
+  colour: 'var(--blue)',
   root: '.local/share/opencode/opencode.db',
   capture: {
     strategy: 'sqlite-tables',

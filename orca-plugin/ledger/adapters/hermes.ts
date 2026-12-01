@@ -81,6 +81,7 @@ export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
 export const hermes: AgentAdapter = {
   kind: 'hermes',
   id: 'hermes',
+  colour: 'var(--peach)',
   root: '.hermes/state.db',
   capture: {
     strategy: 'sqlite-tables',

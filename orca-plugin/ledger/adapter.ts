@@ -30,6 +30,8 @@ export type SourceRow = { table: string; item: string; row: Record<string, unkno
  */
 export type AgentAdapter = Source & {
   id: string;
+  /** The CSS colour of its series in the dashboard; an Agent without one gets a colour hashed from its id. */
+  colour?: string;
   /** Native tool call (name, arguments) → Tool Events. The shared code derives skills, searches, Team markers, Tasks and Runs from them. */
   tools(name: string, args: unknown): ToolEvent[];
   /** A file source: the replayed text of one file → Session. */
