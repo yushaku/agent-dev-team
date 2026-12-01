@@ -3,7 +3,8 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 team="$here/../team"
-tmp=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$tmp"' EXIT
+tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/team-test.XXXXXX")" && pwd -P) && [ -n "$tmp" ] || { echo "team.test: no scratch dir (mktemp failed); refusing to run in the checkout" >&2; exit 2; }
+trap 'rm -rf "$tmp"' EXIT
 fails=0; n=0
 ok() { n=$((n+1)); echo "ok $n - $1"; }
 no() { n=$((n+1)); fails=$((fails+1)); echo "not ok $n - $1"; [ -n "${2:-}" ] && echo "  $2"; }
@@ -39,6 +40,10 @@ case "$1 $2" in
   "orchestration worker-stop") echo '{"ok":true,"result":{"state":"stopped"}}';;
   "orchestration task-update") echo '{"ok":true,"result":{}}';;
   "orchestration dispatch") c=$(grep -c "orchestration dispatch" "$FAKE_LOG"); echo "{\"ok\":true,\"result\":{\"dispatch\":{\"id\":\"ctx_self$c\",\"status\":\"dispatched\"},\"injected\":false}}";;
+  "orchestration gate-create")
+    [ -n "${FAKE_FAIL_GATE:-}" ] && { echo '{"ok":false,"error":{"code":"runtime_unavailable"}}'; exit 1; }
+    c=$(grep -c gate-create "$FAKE_LOG"); echo "{\"ok\":true,\"result\":{\"gate\":{\"id\":\"gate_$c\",\"status\":\"pending\"}}}";;
+  "orchestration gate-resolve") echo '{"ok":true,"result":{"gate":{"status":"resolved"}}}';;
   "orchestration send") echo '{"ok":true,"result":{"id":"msg_1","delivered":true}}';;
   "agent installed") echo '{"ok":true,"result":{"agents":[{"id":"claude","name":"Claude","default":true},{"id":"codex","name":"Codex","default":false},{"id":"hermes","name":"Hermes","default":false},{"id":"ghost","name":"Ghost","default":false}]}}';;
   *) echo '{"ok":false}'; exit 1;;
@@ -106,6 +111,36 @@ check "init marks Run on stderr" 'grep -qx "{\"team\":\"init\",\"run\":\"run_tes
 "$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
 check "init rerun repeats the Claude sandbox warning" 'grep -q "Claude workers cannot write" "$tmp/err"'
 check "init rerun marks Run again (resume)" 'grep -q "\"team\":\"init\",\"run\":\"run_test1\"" "$tmp/err"'
+# rerun links worktree_links added after creation, keeps existing paths, hides them from git status
+echo other >"$repo/.other"
+cp "$repo/.team/config.yaml" "$tmp/config.bak"
+sed -i.bak 's|^worktree_links: \[.env\]|worktree_links: [.env, .other, .missing]|' "$repo/.team/config.yaml"
+"$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
+check "init rerun links a worktree_links entry added later" '[ -L "$tmp/wt/csv/.other" ] && [ "$(readlink "$tmp/wt/csv/.other")" = "$repo/.other" ]'
+check "init rerun hides the new link from git status" '[ -z "$(git -C "$tmp/wt/csv" status --porcelain)" ]'
+echo keep >"$tmp/wt/csv/.other2"; echo new >"$repo/.other2"; sed -i.bak 's|\.missing\]|.missing, .other2]|' "$repo/.team/config.yaml"
+"$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
+check "init rerun leaves existing paths alone" '[ "$(readlink "$tmp/wt/csv/.env")" = "$repo/.env" ] && [ ! -L "$tmp/wt/csv/.other2" ] && [ "$(cat "$tmp/wt/csv/.other2")" = keep ]'
+rm -f "$tmp/wt/csv/.other2"
+echo sp >"$repo/local settings"; sed -i.bak 's|\.other2\]|.other2, "local settings"]|' "$repo/.team/config.yaml"
+"$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
+check "init rerun hides a link whose path has a space" '[ -L "$tmp/wt/csv/local settings" ] && [ -z "$(git -C "$tmp/wt/csv" status --porcelain)" ]'
+rm -f "$tmp/wt/csv/local settings"
+cp "$tmp/config.bak" "$repo/.team/config.yaml"; rm -f "$repo/.team/config.yaml.bak"
+
+# npm cache: a writable default is kept, an unwritable one is replaced, an explicit one is respected
+fn=$(sed -n '/^npm_cache_env()/,/^}/p' "$team")
+mkdir -p "$tmp/ok/.npm" "$tmp/ro/.npm"; chmod 555 "$tmp/ro/.npm"
+got=$(unset npm_config_cache; HOME="$tmp/ok"; eval "$fn"; npm_cache_env)
+check "npm cache: a writable default is kept" '[ -z "$got" ]'
+got=$(unset npm_config_cache; HOME="$tmp/ro"; TMPDIR="$tmp"; eval "$fn"; npm_cache_env)
+check "npm cache: an unwritable default gets a writable one" '[ "$got" = "$tmp/team-npm-cache" ] && [ -w "$got" ]'
+got=$(HOME="$tmp/ro"; npm_config_cache=/x/y; eval "$fn"; npm_cache_env)
+check "npm cache: an explicit npm_config_cache is kept" '[ -z "$got" ]'
+printf 'cache=%s\n' "$tmp/cfgcache" >"$tmp/ro/.npmrc"; mkdir -p "$tmp/cfgcache"
+got=$(unset npm_config_cache; HOME="$tmp/ro"; TMPDIR="$tmp"; eval "$fn"; npm_cache_env "$tmp")
+check "npm cache: a writable cache set in npmrc is kept" '[ -z "$got" ]'
+chmod 755 "$tmp/ro/.npm"
 
 # spec
 s1=$("$team" spec csv builder --catalog claude-work)
@@ -261,6 +296,7 @@ printf '## Result\nchanges requested\n' >"$O/reports/06-reviewer-r2.md"
 check "a third fix round waits for the PO" '[ $? -ne 0 ] && grep -q "two failed fix rounds; ask the PO" "$tmp/err" && [ ! -f "$O/specs/07-builder-r3.md" ]'
 "$team" fix other --round 3 >/dev/null 2>&1
 check "fix --round 3 after PO approval" '[ -f "$O/specs/07-builder-r3.md" ]'
+check "reused fix Dispatch logs agent, model and effort in routing.jsonl" 'jq -s -e "map(select(.dispatch)) | length > 0 and all(.agent and .model and .effort)" "$O/routing.jsonl" >/dev/null'
 
 # review, accept, close --merge (verify commands that run here)
 cp .team/config.yaml "$tmp/cfg2"
@@ -287,8 +323,23 @@ setverify false
 "$team" accept rv >/dev/null 2>"$tmp/err"
 check "accept refuses when verify fails" '[ $? -ne 0 ] && grep -q "verify failed" "$tmp/err" && ! grep -q "Gate 2" "$V/handoff.md"'
 setverify "test -f a.txt"
-out=$("$team" accept rv 2>&1)
+FAKE_FAIL_GATE=1 "$team" accept rv >/dev/null 2>"$tmp/err"
+check "accept fails when Gate 2 cannot open, recording nothing, so a retry can complete" '[ $? -ne 0 ] && ! grep -q "Gate 2" "$V/handoff.md" && [ "$(jq "(.gates // []) | length" "$V/run.json")" = 0 ]'
+echo deliver >"$V/reports/delivery.md"
+out=$("$team" accept rv --material "$V/reports/delivery.md" 2>&1)
 check "accept runs verify, records Gate 2 and sets the board" 'grep -q "verify ok: test -f a.txt" <<<"$out" && grep -q "| pass. clean | .* | Gate 2 (PO)$" "$V/handoff.md" && grep -q "^- Stage: Gate 2 pending" "$V/handoff.md" && grep "worktree set" "$FAKE_LOG" | tail -1 | grep -q in-review'
+check "accept opens Gate 2 as an Orca gate on the review Task with the report as material" 'grep -q "orchestration gate-create --task task_[0-9]* --question \[gate2\] .*(material: .*reports/" "$FAKE_LOG" && jq -e ".gates[0] | .name==\"gate2\" and .status==\"open\"" "$V/run.json" >/dev/null'
+check "accept takes the delivery document as the Gate 2 material" 'jq -e ".gates[0].material == \"$V/reports/delivery.md\"" "$V/run.json" >/dev/null'
+rows=$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")
+"$team" accept rv --material "$V/reports/delivery-revised.md" >/dev/null 2>"$tmp/err"
+check "accept with other material than the open gate2 is refused before writing the handoff" '[ $? -ne 0 ] && grep -q "gate2 is open with material" "$tmp/err" && [ "$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")" = "$rows" ]'
+check "team help lists accept --material" '"$team" help | grep -q -- "accept \[feature\].*--material PATH"'
+"$team" gate rv open gate2 --material "$V/handoff.md" >/dev/null 2>"$tmp/err"
+check "a second open gate2 is refused, so one resolve closes it" '[ $? -ne 0 ] && grep -q "already open" "$tmp/err" && [ "$(jq "[.gates[] | select(.name==\"gate2\")] | length" "$V/run.json")" = 1 ]'
+"$team" gate rv open gate1 --material "$V/handoff.md" --question "Spec ok?" >/dev/null 2>"$tmp/err"
+check "gate open records the gate on the named Task" 'grep -q "gate-create --task task_[0-9]* --question \[gate1\] Spec ok?" "$FAKE_LOG"'
+"$team" gate rv resolve gate1 --answer "yes, build" >/dev/null
+check "gate resolve passes the PO answer and closes it" 'grep -q "gate-resolve --id gate_[0-9]* --resolution yes, build" "$FAKE_LOG" && [ "$("$team" gate rv list | grep -c "^resolved")" = 1 ]'
 setverify true
 echo main >"$repo/b.txt"; git -C "$repo" add b.txt; git -C "$repo" commit -qm "main moves"
 setverify "test -f a.txt && test -f b.txt"

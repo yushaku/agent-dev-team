@@ -188,7 +188,7 @@ export function runData(rows: readonly Record<string, SQLOutputValue>[], now: nu
         question: g.question || '',
         answer,
         kind,
-        stage: tasks.get(g.task_id)?.measurement.kind === 'close' ? 'delivery' : 'other',
+        stage: tasks.get(g.task_id)?.measurement.kind === 'close' || /^\[gate2\]/.test(g.question || '') ? 'delivery' : 'other',
         created: tsOf(g.created_at),
         resolved: tsOf(g.resolved_at),
       };
@@ -272,7 +272,9 @@ export function runData(rows: readonly Record<string, SQLOutputValue>[], now: nu
     for (const d of dispatches) {
       const t = tasks.get(d.task);
       if (t?.run !== rid) continue;
-      Object.assign(t, { agent: d.agent, model: d.model, effort: d.effort });
+      // A reused worker reports an effective agent but null model and effort; fall back to the Routing recorded for this Dispatch per field.
+      const rt = t.routing.find((x) => x.dispatch === d.id) || (t.routing.length === 1 ? t.routing[0] : undefined);
+      Object.assign(t, { agent: d.agent ?? rt?.agent ?? null, model: d.model ?? rt?.model ?? null, effort: d.effort ?? rt?.effort ?? null });
       if (d.from) t.started = Math.min(t.started || d.from, d.from);
       if (d.to) t.ended = Math.max(t.ended || d.to, d.to);
       [t.repo, t.worktree] = d.wt ? repoOf(d.wt) : [null, null];

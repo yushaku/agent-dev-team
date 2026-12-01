@@ -52,9 +52,18 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
   rereview [feature] [--read-as V] [--selection T] [--constraint|--ref|--skill X]...
       After a fix round: scoped re-review of round N on the same Reviewer, with the prior review
       and the fix report as Refs; records the fix as processed in handoff.md.
-  accept [feature] [--read-as V]
+  accept [feature] [--read-as V] [--material PATH]
       After a "pass" review: run commands.verify in the workspace (log in logs/), record the
-      review as processed, set handoff Stage to Gate 2 pending and the board to in-review.
+      review as processed, set handoff Stage to Gate 2 pending and the board to in-review, and
+      open the gate2 Orca gate with the review report as material (--material PATH: the delivery
+      document instead). Refused while a gate2 is open with other material.
+  gate [feature] open <NAME> --material PATH [--question TEXT] [--task ID] [--options JSON]
+  gate [feature] resolve <NAME|gate-id> --answer TEXT
+  gate [feature] list
+      PO gates as Orca decision gates (the dashboard measures gate wait). open creates the gate
+      on --task (default: the latest Task) with the material path in its question and records it
+      in run.json; NAME is gate1, gate2, g-ui, g-pr, g-reply, g-scope or any label. resolve passes
+      the PO's answer and closes the latest open gate of that NAME. accept opens gate2 itself.
   status [feature] [--json]
       Orca Task status joined with Dispatch, report path and report verdict; warns about finished
       reports without a Processed line in handoff.md and a handoff over 40 lines.
@@ -440,15 +449,23 @@ link_into() { # src dest: symlink dest -> src unless dest exists
   mkdir -p "$(dirname "$dest")"; ln -s "$src" "$dest"
 }
 
+# link_worktree <main> <worktree>: .team and worktree_links into the worktree; existing paths stay.
+link_worktree() {
+  local main=$1 w=$2 l
+  link_into "$main/.team" "$w/.team"
+  while IFS= read -r l; do [ -n "$l" ] && link_into "$main/$l" "$w/$l"; done < <(cfg '.worktree_links // [] | .[]')
+  exclude_links "$w"
+}
+
 # exclude_links <worktree>: hide the links init makes from git status. A ".team/" ignore line matches a
 # directory, not the symlink, and an untracked link would block `git worktree remove`.
 exclude_links() {
   local w=$1 ex l; ex="$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
-  for l in .team $(cfg '.worktree_links // [] | .[]'); do
-    [ -L "$w/$l" ] || continue
+  while IFS= read -r l; do
+    [ -n "$l" ] && [ -L "$w/$l" ] || continue
     git -C "$w" check-ignore -q "$l" 2>/dev/null && continue
     mkdir -p "$(dirname "$ex")"; echo "/$l" >>"$ex"
-  done
+  done < <(echo .team; cfg '.worktree_links // [] | .[]')
 }
 
 # claude_write_check <main>: warn when Claude Code's sandbox would refuse worker writes to <main>/.team
@@ -509,6 +526,8 @@ cmd_init() {
   local main fdir state; main=$(main_checkout); fdir="$main/.team/$feature"; state="$fdir/run.json"
   if [ -f "$state" ]; then
     echo "team: reusing $state" >&2; mark init "$(jq -r .run "$state")"
+    local rw; rw=$(jq -r '.workspace.path // empty' "$state") # worktree_links added since creation
+    [ -z "$rw" ] || [ "$rw" = "$main" ] || [ ! -d "$rw" ] || link_worktree "$main" "$rw"
     [ "$(cfg '[.models.catalog // {} | .[] | select(type=="object" and .agent=="claude" and .enabled != false)] | length')" = 0 ] \
       || claude_write_check "$main"
     jq . "$state"; return 0
@@ -530,9 +549,7 @@ cmd_init() {
 
   mkdir -p "$fdir"/{specs,reports,logs,issues,inputs}
   if [ "$wpath" != "$main" ]; then
-    link_into "$main/.team" "$wpath/.team"
-    local l; while IFS= read -r l; do [ -n "$l" ] && link_into "$main/$l" "$wpath/$l"; done < <(cfg '.worktree_links // [] | .[]')
-    exclude_links "$wpath"
+    link_worktree "$main" "$wpath"
   fi
 
   local run run_id
@@ -1242,9 +1259,21 @@ read_verdict() {
   else die "--read-as must be \"$2\""; fi
 }
 
+# npm_cache_env [dir]: print a writable npm cache path when the default one is not (sandboxed workers get
+# EPERM on ~/.npm); print nothing when the user's cache works or npm_config_cache is already set.
+npm_cache_env() {
+  [ -z "${npm_config_cache:-}" ] || return 0
+  local d; d=$(cd "${1:-.}" 2>/dev/null && npm config get cache 2>/dev/null) || d=""
+  [ -n "$d" ] && [ "$d" != undefined ] || d=$HOME/.npm
+  mkdir -p "$d" 2>/dev/null && { : >"$d/.team-w.$$" && rm -f "$d/.team-w.$$"; } 2>/dev/null && return 0
+  local alt="${TMPDIR:-/tmp}/team-npm-cache"
+  mkdir -p "$alt" && echo "$alt"
+}
+
 # run_verify dir log: commands.verify in dir, all output to log; prints one line per command.
 run_verify() {
-  local dir=$1 log=$2 c ok=0 n=0
+  local dir=$1 log=$2 c ok=0 n=0 nc
+  nc=$(npm_cache_env "$dir" || true); [ -z "$nc" ] || { export npm_config_cache=$nc; echo "verify: default npm cache not writable, using $nc"; }
   : >"$log"
   while IFS= read -r c; do
     [ -n "$c" ] || continue; n=$((n+1))
@@ -1286,17 +1315,76 @@ cmd_review() {
 
 cmd_accept() {
   local feature=$1; shift
-  local read_as=""
-  while [ $# -gt 0 ]; do case $1 in --read-as) read_as=$2; shift 2;; *) die "accept: unknown $1";; esac; done
+  local read_as="" material=""
+  while [ $# -gt 0 ]; do case $1 in --read-as) read_as=$2; shift 2;; --material) material=$2; shift 2;; *) die "accept: unknown $1";; esac; done
   local st rv spec report verdict fdir
   rv=$(round_source "$feature" reviewer builder); st=$(load_state "$feature"); fdir=$(feature_dir "$feature")
   spec=$(jq -r --arg t "$rv" '.tasks[$t].spec' <<<"$st")
   report=$(round_report "$spec" reviewer); verdict=$(read_verdict "$report" pass "$read_as" "accept: review $rv")
   run_verify "$(jq -r .workspace.path <<<"$st")" "$fdir/logs/accept-verify.log" \
     || die "accept: verify failed at $(git -C "$(jq -r .workspace.path <<<"$st")" rev-parse --short HEAD); not at Gate 2"
+  local og; og=$(jq -r --arg t "$rv" '[(.gates // [])[] | select(.name=="gate2" and .status=="open")] | last | if . then "\(.task)\t\(.material)" else empty end' <<<"$(load_state "$feature")")
+  if [ -n "$og" ]; then
+    [ "${og%%$'\t'*}" = "$rv" ] && { [ -z "$material" ] || [ "$material" = "${og#*$'\t'}" ]; } \
+      || die "accept: gate2 is open with material ${og#*$'\t'} on ${og%%$'\t'*}; resolve it (team gate $feature resolve gate2 --answer ...) before accepting with other material"
+  else
+    gate_open "$feature" gate2 "$rv" "${material:-$report}" "Gate 2: accept this delivery? Evidence, merge risks and leftovers are in the material" \
+      || die "accept: Gate 2 not opened; nothing recorded, rerun team accept"
+  fi
   processed "$feature" "$rv" "$report" "$verdict" "Gate 2 (PO)"
   perl -i -pe 's/^- Stage: .*/- Stage: Gate 2 pending (board in-review)./' "$fdir/handoff.md"
   cmd_board "$feature" in-review
+}
+
+# gate_open feature name task material question [options]: Orca gate on the Task, recorded in run.json.
+gate_open() {
+  set -e
+  local feature=$1 name=$2 task=$3 material=$4 question=$5 options=${6:-} st res id args
+  st=$(load_state "$feature")
+  args=(orchestration gate-create --task "$task" --question "[$name] $question (material: $material)")
+  [ -z "$options" ] || args+=(--options "$options")
+  res=$(orca_call "${args[@]}")
+  id=$(jq -r '.gate.id // .gateId // .id // empty' <<<"$res")
+  [ -n "$id" ] || { echo "$res" >&2; die "gate: receipt has no gate id"; }
+  save_state "$feature" "$(jq --arg n "$name" --arg i "$id" --arg t "$task" --arg m "$material" --arg c "$(date -u +%FT%TZ)" \
+    '.gates = ((.gates // []) + [{name:$n, id:$i, task:$t, material:$m, opened:$c, status:"open"}])' <<<"$st")"
+  echo "gate $name opened: $id on $task (material $material)"
+}
+
+cmd_gate() {
+  local feature=$1 sub=${2:-}; [ -n "$sub" ] || die "gate: open|resolve|list required"; shift 2
+  local st; st=$(load_state "$feature")
+  case $sub in
+    open)
+      local name=${1:-}; [ -n "$name" ] || die "gate open: NAME required (gate1, gate2, ...)"; shift
+      local material="" question="" task="" options=""
+      while [ $# -gt 0 ]; do case $1 in
+        --material) material=$2; shift 2;; --question) question=$2; shift 2;;
+        --task) task=$2; shift 2;; --options) options=$2; shift 2;;
+        *) die "gate open: unknown $1";; esac; done
+      [ -n "$material" ] || die "gate open: --material PATH required (the document the PO decides on)"
+      [ -n "$task" ] || task=$(jq -r '.tasks | keys_unsorted | last // empty' <<<"$st")
+      [ -n "$task" ] || die "gate open: no Task in run.json; pass --task"
+      jq -e --arg t "$task" '.tasks[$t]' <<<"$st" >/dev/null || die "gate open: $task not in run.json"
+      [ -n "$question" ] || question="PO decision for $name"
+      jq -e --arg n "$name" '[(.gates // [])[] | select(.name==$n and .status=="open")] | length > 0' <<<"$st" >/dev/null \
+        && die "gate open: $name is already open; resolve it first (team gate $feature resolve $name --answer ...)"
+      gate_open "$feature" "$name" "$task" "$material" "$question" "$options";;
+    resolve)
+      local key=${1:-}; [ -n "$key" ] || die "gate resolve: NAME or gate id required"; shift
+      local answer=""
+      while [ $# -gt 0 ]; do case $1 in --answer) answer=$2; shift 2;; *) die "gate resolve: unknown $1";; esac; done
+      [ -n "$answer" ] || die "gate resolve: --answer TEXT required (the PO's answer)"
+      local id; id=$(jq -r --arg k "$key" '[(.gates // [])[] | select(.status=="open" and (.name==$k or .id==$k))] | last.id // empty' <<<"$st")
+      [ -n "$id" ] || die "gate resolve: no open gate $key in run.json (team gate list)"
+      orca_call orchestration gate-resolve --id "$id" --resolution "$answer" >/dev/null
+      save_state "$feature" "$(jq --arg i "$id" --arg c "$(date -u +%FT%TZ)" \
+        '.gates |= map(if .id==$i then . + {status:"resolved", resolved:$c} else . end)' <<<"$st")"
+      echo "gate $key resolved: $id";;
+    list)
+      jq -r '(.gates // [])[] | "\(.status)\t\(.name)\t\(.id)\t\(.task)\t\(.material)"' <<<"$st";;
+    *) die "gate: unknown $sub (open|resolve|list)";;
+  esac
 }
 
 cmd_fix() {
@@ -1483,7 +1571,7 @@ need node; load_cfg
 case $cmd in
   init) cmd_init "$@";;
   solo) cmd_solo "$@";;
-  spec|task|dispatch|start|review|fix|rereview|accept|status|board|read|close|verify|retry|pr-preflight)
+  spec|task|dispatch|start|review|fix|rereview|accept|gate|status|board|read|close|verify|retry|pr-preflight)
     if [ -n "${1:-}" ] && [ -f "$(state_file "$1")" ]; then feature=$1; shift; else feature=$(infer_feature); fi
     "cmd_${cmd//-/_}" "$feature" "$@";;
   *) usage >&2; exit 2;;

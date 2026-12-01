@@ -21,6 +21,7 @@ description: "Use only when an Orchestrator Task assigns the Reviewer role or th
   - Builder `Ask first` changes without a recorded answer.
   - Any `AGENTS.md`/`CLAUDE.md` change.
   - Ticket criteria lacking tests/acceptance evidence, including a useless sole test; allow pending `human_only` checks per delivery rules.
+  - Criterion proven only by grep/search, or `[Builder]` criterion left unproven. `[Orchestrator]`/`[PO]` criteria are checked by their owner, not blamed on the Builder.
   - Recurring mechanical findings: Builder adds lint/CI enforcement in this Run, not skill/`AGENTS.md` rules.
 - **Useless tests:** expected values mirror implementation, mocks supply the asserted value, or assertions pass with behavior removed. Should fix unless they leave a criterion uncovered.
 - **Spec:** quote the violated ticket/spec line. Changed test assertions/expectations without changed requirements are a `spec gap`.
