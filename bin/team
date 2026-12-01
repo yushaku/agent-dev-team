@@ -440,15 +440,23 @@ link_into() { # src dest: symlink dest -> src unless dest exists
   mkdir -p "$(dirname "$dest")"; ln -s "$src" "$dest"
 }
 
+# link_worktree <main> <worktree>: .team and worktree_links into the worktree; existing paths stay.
+link_worktree() {
+  local main=$1 w=$2 l
+  link_into "$main/.team" "$w/.team"
+  while IFS= read -r l; do [ -n "$l" ] && link_into "$main/$l" "$w/$l"; done < <(cfg '.worktree_links // [] | .[]')
+  exclude_links "$w"
+}
+
 # exclude_links <worktree>: hide the links init makes from git status. A ".team/" ignore line matches a
 # directory, not the symlink, and an untracked link would block `git worktree remove`.
 exclude_links() {
   local w=$1 ex l; ex="$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
-  for l in .team $(cfg '.worktree_links // [] | .[]'); do
-    [ -L "$w/$l" ] || continue
+  while IFS= read -r l; do
+    [ -n "$l" ] && [ -L "$w/$l" ] || continue
     git -C "$w" check-ignore -q "$l" 2>/dev/null && continue
     mkdir -p "$(dirname "$ex")"; echo "/$l" >>"$ex"
-  done
+  done < <(echo .team; cfg '.worktree_links // [] | .[]')
 }
 
 # claude_write_check <main>: warn when Claude Code's sandbox would refuse worker writes to <main>/.team
@@ -509,6 +517,8 @@ cmd_init() {
   local main fdir state; main=$(main_checkout); fdir="$main/.team/$feature"; state="$fdir/run.json"
   if [ -f "$state" ]; then
     echo "team: reusing $state" >&2; mark init "$(jq -r .run "$state")"
+    local rw; rw=$(jq -r '.workspace.path // empty' "$state") # worktree_links added since creation
+    [ -z "$rw" ] || [ "$rw" = "$main" ] || [ ! -d "$rw" ] || link_worktree "$main" "$rw"
     [ "$(cfg '[.models.catalog // {} | .[] | select(type=="object" and .agent=="claude" and .enabled != false)] | length')" = 0 ] \
       || claude_write_check "$main"
     jq . "$state"; return 0
@@ -530,9 +540,7 @@ cmd_init() {
 
   mkdir -p "$fdir"/{specs,reports,logs,issues,inputs}
   if [ "$wpath" != "$main" ]; then
-    link_into "$main/.team" "$wpath/.team"
-    local l; while IFS= read -r l; do [ -n "$l" ] && link_into "$main/$l" "$wpath/$l"; done < <(cfg '.worktree_links // [] | .[]')
-    exclude_links "$wpath"
+    link_worktree "$main" "$wpath"
   fi
 
   local run run_id
@@ -1242,9 +1250,21 @@ read_verdict() {
   else die "--read-as must be \"$2\""; fi
 }
 
+# npm_cache_env [dir]: print a writable npm cache path when the default one is not (sandboxed workers get
+# EPERM on ~/.npm); print nothing when the user's cache works or npm_config_cache is already set.
+npm_cache_env() {
+  [ -z "${npm_config_cache:-}" ] || return 0
+  local d; d=$(cd "${1:-.}" 2>/dev/null && npm config get cache 2>/dev/null) || d=""
+  [ -n "$d" ] && [ "$d" != undefined ] || d=$HOME/.npm
+  mkdir -p "$d" 2>/dev/null && { : >"$d/.team-w.$$" && rm -f "$d/.team-w.$$"; } 2>/dev/null && return 0
+  local alt="${TMPDIR:-/tmp}/team-npm-cache"
+  mkdir -p "$alt" && echo "$alt"
+}
+
 # run_verify dir log: commands.verify in dir, all output to log; prints one line per command.
 run_verify() {
-  local dir=$1 log=$2 c ok=0 n=0
+  local dir=$1 log=$2 c ok=0 n=0 nc
+  nc=$(npm_cache_env "$dir" || true); [ -z "$nc" ] || { export npm_config_cache=$nc; echo "verify: default npm cache not writable, using $nc"; }
   : >"$log"
   while IFS= read -r c; do
     [ -n "$c" ] || continue; n=$((n+1))

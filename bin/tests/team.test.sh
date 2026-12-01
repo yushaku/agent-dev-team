@@ -3,7 +3,8 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 team="$here/../team"
-tmp=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$tmp"' EXIT
+tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/team-test.XXXXXX")" && pwd -P) && [ -n "$tmp" ] || { echo "team.test: no scratch dir (mktemp failed); refusing to run in the checkout" >&2; exit 2; }
+trap 'rm -rf "$tmp"' EXIT
 fails=0; n=0
 ok() { n=$((n+1)); echo "ok $n - $1"; }
 no() { n=$((n+1)); fails=$((fails+1)); echo "not ok $n - $1"; [ -n "${2:-}" ] && echo "  $2"; }
@@ -106,7 +107,37 @@ check "init marks Run on stderr" 'grep -qx "{\"team\":\"init\",\"run\":\"run_tes
 "$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
 check "init rerun repeats the Claude sandbox warning" 'grep -q "Claude workers cannot write" "$tmp/err"'
 check "init rerun marks Run again (resume)" 'grep -q "\"team\":\"init\",\"run\":\"run_test1\"" "$tmp/err"'
+# rerun links worktree_links added after creation, keeps existing paths, hides them from git status
+echo other >"$repo/.other"
+cp "$repo/.team/config.yaml" "$tmp/config.bak"
+sed -i.bak 's|^worktree_links: \[.env\]|worktree_links: [.env, .other, .missing]|' "$repo/.team/config.yaml"
+"$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
+check "init rerun links a worktree_links entry added later" '[ -L "$tmp/wt/csv/.other" ] && [ "$(readlink "$tmp/wt/csv/.other")" = "$repo/.other" ]'
+check "init rerun hides the new link from git status" '[ -z "$(git -C "$tmp/wt/csv" status --porcelain)" ]'
+echo keep >"$tmp/wt/csv/.other2"; echo new >"$repo/.other2"; sed -i.bak 's|\.missing\]|.missing, .other2]|' "$repo/.team/config.yaml"
+"$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
+check "init rerun leaves existing paths alone" '[ "$(readlink "$tmp/wt/csv/.env")" = "$repo/.env" ] && [ ! -L "$tmp/wt/csv/.other2" ] && [ "$(cat "$tmp/wt/csv/.other2")" = keep ]'
+rm -f "$tmp/wt/csv/.other2"
+cp "$tmp/config.bak" "$repo/.team/config.yaml"; rm -f "$repo/.team/config.yaml.bak"
 
+echo sp >"$repo/local settings"; sed -i.bak 's|\.other2\]|.other2, "local settings"]|' "$repo/.team/config.yaml"
+"$team" init csv --objective "CSV export" 2>"$tmp/err" >/dev/null
+check "init rerun hides a link whose path has a space" '[ -L "$tmp/wt/csv/local settings" ] && [ -z "$(git -C "$tmp/wt/csv" status --porcelain)" ]'
+rm -f "$tmp/wt/csv/local settings"
+# npm cache: a writable default is kept, an unwritable one is replaced, an explicit one is respected
+fn=$(sed -n '/^npm_cache_env()/,/^}/p' "$team")
+mkdir -p "$tmp/ok/.npm" "$tmp/ro/.npm"; chmod 555 "$tmp/ro/.npm"
+got=$(unset npm_config_cache; HOME="$tmp/ok"; eval "$fn"; npm_cache_env)
+check "npm cache: a writable default is kept" '[ -z "$got" ]'
+got=$(unset npm_config_cache; HOME="$tmp/ro"; TMPDIR="$tmp"; eval "$fn"; npm_cache_env)
+check "npm cache: an unwritable default gets a writable one" '[ "$got" = "$tmp/team-npm-cache" ] && [ -w "$got" ]'
+got=$(HOME="$tmp/ro"; npm_config_cache=/x/y; eval "$fn"; npm_cache_env)
+check "npm cache: an explicit npm_config_cache is kept" '[ -z "$got" ]'
+chmod 755 "$tmp/ro/.npm"
+
+printf 'cache=%s\n' "$tmp/cfgcache" >"$tmp/ro/.npmrc"; mkdir -p "$tmp/cfgcache"
+got=$(unset npm_config_cache; HOME="$tmp/ro"; TMPDIR="$tmp"; eval "$fn"; npm_cache_env "$tmp")
+check "npm cache: a writable cache set in npmrc is kept" '[ -z "$got" ]'
 # spec
 s1=$("$team" spec csv builder --catalog claude-work)
 check "spec numbers from 01" '[ "$s1" = "$F/specs/01-builder.md" ]'
