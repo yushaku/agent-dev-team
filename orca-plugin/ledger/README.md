@@ -103,6 +103,22 @@ listener returns HTTP 503 with `{"loading":true}`.
 
 The parsers' expected output for the fixtures is frozen in `tests/golden/` (recorded once from the retired Python dashboard; see `tests/golden.ts`), and `tests/fixtures.test.ts` compares each fixture's projection with it.
 
+## Adding an Agent
+
+Each Agent the ledger reads is one Agent Adapter (`adapters/<agent>.ts`) listed in `registry.ts`. Nothing else names an Agent.
+
+1. Write `adapters/<agent>.ts` exporting an `AgentAdapter` (`adapter.ts`):
+   - `kind`: the Source Kind, the key in the archive (`sources.kind`) and in `AGENT_LEDGER_<KIND>`, which overrides `root`.
+   - `id`: the public id its usage is shown under (Sessions' `agent`, methodology entry, charts).
+   - `root`: the default location under the home directory. `note`: the one-line token-accounting note for the methodology.
+   - `capture`: a shared Capture Strategy and its parameters: `jsonl-append` or `json-whole` (`extension`, optional `exclude`), or `sqlite-tables` (`tables`: `full`, `optional`, `where`, `lookBack`, `fingerprint`). Cursor, generation, checksum and archive keys stay in `files.ts`.
+   - `tools(name, args)`: translates a native tool call into Tool Events (`standardTools` covers read, search tools, `activate_skill`, the command line and skill paths). Skills, searches, Team markers, Tasks and Runs are derived from them in `session.ts`.
+   - `parse(path, text)` for a file source: the replayed text → `Session` with named Spans (`span()`, kind `call`, `aggregate` or `residual`). A SQLite source gives `rows` instead: the tables of a session's own row and child rows, and a `parse(rows)` from all current rows of one session.
+   - optional: `colour` (a CSS colour for its series; without one the frontend hashes the id), `inherits` (replay: the file has no session id, so it takes the previous generation's), `merge` (replay: merging two generations of a file; the default unions JSONL lines), `skillRoot` (a directory under the home directory with skill documents only this Agent has).
+2. Add one import and one entry in `SOURCES` in `registry.ts` (its position is the ingest order). That single entry drives discovery, capture, replay, projection and the methodology list.
+
+To remove an Agent, delete its adapter file and those registry lines. Its archive stays: projection skips sources of an unregistered kind, and the dashboard stops listing it; re-adding the adapter rebuilds its history from the archive. `tests/adapter-contract.test.ts` registers a fake Agent the same way and shows what reaches the snapshot.
+
 ## Reading the archive
 
 Keep `ledger.sqlite` and `archive.sqlite` together. Writes to both use one

@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { golden as frozen } from './golden.ts';
 import { type TestContext, test } from 'node:test';
 import { Worker } from 'node:worker_threads';
+import { build } from '../dashboard.ts';
 import { PARSER_VERSION, projectionStatus, projections } from '../derived.ts';
 import { ingestFile } from '../files.ts';
 import { Store } from '../store.ts';
@@ -104,7 +105,7 @@ test('SQLite inode replacement retains disjoint sessions and commands and applie
   replace(rtk, rs + command + "UPDATE commands SET saved_tokens=6; INSERT INTO commands VALUES('2026-11-03','ls','/a',19,10,9,2);");
   refresh();
   assert.deepEqual(
-    sessions().map((s) => [s.id, s.calls[0][3]]),
+    sessions().map((s) => [s.id, s.spans[0].tokens.fresh]),
     [
       ['fresh', 14],
       ['old', 13],
@@ -188,7 +189,7 @@ test('a malformed Codex record keeps its last good session while other files adv
   refresh();
   assert.deepEqual(projectionStatus(store), { errors: 1, lag: 0 });
   assert.deepEqual(
-    sessions().map((s) => [s.id, s.calls.length]),
+    sessions().map((s) => [s.id, s.spans.length]),
     [
       ['a', 1],
       ['b', 1],
@@ -206,7 +207,7 @@ test('a malformed Codex record keeps its last good session while other files adv
   assert.deepEqual(
     sessions()
       .find((s) => s.id === 'a')
-      .calls.map((c: unknown[]) => c[3]),
+      .spans.map((c: { tokens: { fresh: number } }) => c.tokens.fresh),
     [1, 3],
   );
 });
@@ -254,7 +255,7 @@ test('a reader sees committed rows while a writer waits to commit an archive tra
     release(gate);
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
-    assert.equal(sessions()[0].calls.length, 1);
+    assert.equal(sessions()[0].spans.length, 1);
   } finally {
     store.db.exec('COMMIT');
   }
@@ -262,7 +263,7 @@ test('a reader sees committed rows while a writer waits to commit an archive tra
   assert.equal(projectionStatus(store).lag, 1);
   refresh();
   assert.deepEqual(
-    sessions()[0].calls.map((call: unknown[]) => call[3]),
+    sessions()[0].spans.map((span: { tokens: { fresh: number } }) => span.tokens.fresh),
     [1, 2],
   );
 });
@@ -298,4 +299,54 @@ test('two workers racing a projection cursor each commit a source once', async (
   );
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM writes').get()?.n, 3);
   assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
+});
+
+test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 with an equal snapshot', (t) => {
+  const text = meta('legacy') + usage(1) + usage(2);
+  const ingest = (store: Store, root: string) => {
+    writeFileSync(join(root, 'rollout.jsonl'), text);
+    ingestFile(store, 'codex', join(root, 'rollout.jsonl'));
+  };
+  const now = Date.parse('2026-11-02T00:00:00Z') / 1000;
+  const fresh = scratch(t);
+  ingest(fresh.store, fresh.root);
+  projections(fresh.store)();
+  const expected = { ...build(fresh.store, 30, now), build_ms: 0 };
+  assert.equal(fresh.sessions()[0].spans.length, 2);
+  assert.ok(JSON.stringify(expected).includes('legacy'));
+
+  const { root, store, sessions } = scratch(t);
+  ingest(store, root);
+  // The version 13 projection, as the old parser left it: each usage as a positional tuple under `calls`.
+  projections(store, 13)();
+  const tuple = (x: { ts: number; model: string; effort: string | null; tokens: Record<string, number>; key: string | null; context?: unknown }) => {
+    const { fresh, cacheRead, cacheWrite, output, reasoning } = x.tokens;
+    return [x.ts, x.model, x.effort, fresh, cacheRead, cacheWrite, output, reasoning, x.key, 0, x.context];
+  };
+  for (const row of store.db.prepare('SELECT source,generation,sid,data FROM dashboard_sessions WHERE version=13').all()) {
+    const { spans, ...legacy } = JSON.parse(String(row.data));
+    store.db
+      .prepare('UPDATE dashboard_sessions SET data=? WHERE version=13 AND source=? AND generation=? AND sid=?')
+      .run(JSON.stringify({ ...legacy, calls: spans.map(tuple) }), row.source, row.generation, row.sid);
+  }
+  assert.equal(sessions().length, 0, 'nothing is projected at version 14 yet');
+  projections(store)();
+  assert.equal(PARSER_VERSION, 14);
+  assert.ok(sessions().every((s) => Array.isArray(s.spans) && !('calls' in s)));
+  assert.deepEqual({ ...build(store, 30, now), build_ms: 0 }, expected); // build_ms is a timing, not data
+});
+
+test('a source kind no adapter registers is skipped at projection and its archive is kept', (t) => {
+  const { store, sessions } = scratch(t);
+  const gone = store.source('copilot', '/old/events.jsonl'),
+    kept = store.source('codex', 'ok.jsonl');
+  store.record(gone, 1, '0', Buffer.from(meta('removed') + usage(1)));
+  store.record(kept, 1, '0', Buffer.from(meta('ok') + usage(1)));
+  projections(store)();
+  assert.deepEqual(
+    sessions().map((s) => s.id),
+    ['ok'],
+  );
+  assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM versions WHERE source=?').get(gone)?.n, 1, 'the archived rows stay');
 });

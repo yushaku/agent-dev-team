@@ -135,8 +135,9 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       branches = new Map<string, Segment>();
     // A team solo session (senior or qc) is its Run's coordinator by markers and the worker of its own Task.
     const senior = s.skills.map((e) => e[0]).find((n) => SOLO.includes(n));
-    for (const call of s.calls.sort((a, b) => (a[0] || 0) - (b[0] || 0))) {
-      const [ts, model, eff, fin, cr, cw, out, reason, mid, , ctx = { cwd: s.cwd, branch: s.branch }] = call;
+    for (const call of s.spans.sort((a, b) => (a.ts || 0) - (b.ts || 0))) {
+      const { ts, model, effort: eff, key: mid, context: ctx = { cwd: s.cwd, branch: s.branch } } = call,
+        { fresh: fin, cacheRead: cr, cacheWrite: cw, output: out, reasoning: reason } = call.tokens;
       if (mid) {
         const key = JSON.stringify([s.agent, mid]);
         if (seen.has(key)) continue;
@@ -151,8 +152,10 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       let t: RunTask | null | undefined,
         rid: string | null | undefined = null,
         source = 'unassigned';
-      if (s.aggregate) {
-        // Aggregate (Hermes) sessions always carry a runs list.
+      // A whole-session total (an `aggregate` Span) is a single figure: it has no calls, per-call context or routing.
+      const aggregate = call.kind === 'aggregate';
+      if (aggregate) {
+        // Aggregate sessions always carry a runs list.
         const tids = new Set(s.tasks.map((e) => e[0])),
           rids = new Set((s.runs || []).map((e) => e[0]));
         if (tids.size === 1 && !rids.size) t = tasks.get([...tids][0]);
@@ -196,11 +199,11 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       if (ts < start) continue;
       attribution.total += tot;
       attribution[r ? 'assigned' : 'unassigned'] += tot;
-      if (s.aggregate) attribution.aggregate += tot;
+      if (aggregate) attribution.aggregate += tot;
       if (source === 'dispatch_window') attribution.inferred += tot;
       if (r) inc(r.window_tokens, s.agent, tot);
       const matches =
-        t && !s.aggregate && !s.auxiliary
+        t && !aggregate && !s.auxiliary
           ? t.routing.filter(
               (a) =>
                 a.dispatch &&
@@ -231,7 +234,7 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
           task_title: t?.title ?? null,
           run_id: rid ?? null,
           attribution: source,
-          aggregate: !!s.aggregate,
+          aggregate,
           routing,
           calls: 0,
           fin: 0,
@@ -265,8 +268,8 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
           branch: ctx.branch,
           run_id: rid ?? null,
           role,
-          start: (call.length > 10 ? ts : s.start) ?? ts,
-          end: (call.length > 10 ? ts : s.end) ?? ts,
+          start: (call.context ? ts : s.start) ?? ts,
+          end: (call.context ? ts : s.end) ?? ts,
           total: 0,
           skills: dict(),
           hooks: dict(),
@@ -285,7 +288,7 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       row.cw += cw;
       row.out += out;
       row.reason += reason;
-      if (!s.aggregate) row.ctx.push(fin + cr + cw);
+      if (!aggregate) row.ctx.push(fin + cr + cw);
       const day = date(ts),
         hour = day + ' ' + String(new Date(ts * 1000).getHours()).padStart(2, '0');
       for (const values of [(row.days[day] ??= [0, 0, 0, 0]), (row.hours[hour] ??= [0, 0, 0, 0])]) [fin, cr, cw, out].forEach((n, i) => (values[i] += n));
@@ -336,7 +339,7 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
         ctx_max: r.ctx.length ? r.ctx.reduce((a, b) => Math.max(a, b)) : null,
         total: r.fin + r.cr + r.cw + r.out,
       });
-      if (s.aggregate) row.calls = null;
+      if (row.aggregate) row.calls = null;
       sessions.push(row);
     }
   }

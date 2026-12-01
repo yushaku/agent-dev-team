@@ -19,109 +19,121 @@
    "at": null
   }
  ],
- "calls": [
-  [
-   1793494801,
-   "?",
-   null,
-   1,
-   0,
-   0,
-   0,
-   0,
-   null,
-   0,
-   {
+ "spans": [
+  {
+   "ts": 1793494801,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 1,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": null,
     "branch": null,
     "branch_source": "unavailable"
    }
-  ],
-  [
-   1793494802,
-   "?",
-   null,
-   2,
-   0,
-   0,
-   0,
-   0,
-   null,
-   0,
-   {
+  },
+  {
+   "ts": 1793494802,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 2,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": null,
     "branch": null,
     "branch_source": "unavailable"
    }
-  ],
-  [
-   1793494802,
-   "?",
-   null,
-   2,
-   0,
-   0,
-   0,
-   0,
-   null,
-   0,
-   {
+  },
+  {
+   "ts": 1793494802,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 2,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": null,
     "branch": null,
     "branch_source": "unavailable"
    }
-  ],
-  [
-   1793494803,
-   "?",
-   null,
-   3,
-   0,
-   0,
-   0,
-   0,
-   null,
-   0,
-   {
+  },
+  {
+   "ts": 1793494803,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 3,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": null,
     "branch": null,
     "branch_source": "unavailable"
    }
-  ],
-  [
-   1793494804,
-   "?",
-   null,
-   4,
-   0,
-   0,
-   0,
-   0,
-   null,
-   0,
-   {
+  },
+  {
+   "ts": 1793494804,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 4,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": null,
     "branch": null,
     "branch_source": "unavailable"
    }
-  ],
-  [
-   1793494805,
-   "?",
-   null,
-   5,
-   0,
-   0,
-   0,
-   0,
-   null,
-   0,
-   {
+  },
+  {
+   "ts": 1793494805,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 5,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": null,
     "branch": null,
     "branch_source": "unavailable"
    }
-  ]
+  }
  ],
  "preview": "",
  "role_line": null,

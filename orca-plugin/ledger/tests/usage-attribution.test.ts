@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { build } from '../dashboard.ts';
 import { summary } from '../insights.ts';
-import { parseFile } from '../session.ts';
+import { parseFile } from '../registry.ts';
 import { PARSER_VERSION, projections } from '../derived.ts';
 import { Store } from '../store.ts';
 
@@ -16,6 +16,14 @@ import { Store } from '../store.ts';
 const now = Date.parse('2026-11-13T12:00:00Z') / 1000;
 const iso = (ts: number) => new Date(ts * 1000).toISOString();
 const worktree = '/repo/worktree';
+const span = (ts: number, fresh: number, model = 'test-model', kind = 'call') => ({
+  ts,
+  model,
+  effort: 'medium',
+  tokens: { fresh, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },
+  key: null,
+  kind,
+});
 
 type Task = { id: string; run: string; title?: string; role?: string; routing?: Record<string, unknown>[] };
 type Dispatch = { id: string; task: string; from: number; to?: number; wt?: string; agent?: string };
@@ -58,7 +66,9 @@ async function world(t: import('node:test').TestContext, spec: { runs: string[];
     });
   await projections(store)();
   const source = store.source('codex', '/archive/session');
-  const session = (calls: [number, number][], extra: Record<string, unknown> = {}) => {
+  const session = (calls: [number, number][], options: Record<string, unknown> = {}) => {
+    // `aggregate: true` makes the Spans whole-session totals (the Span kind), as a Hermes session has.
+    const { aggregate, ...extra } = options;
     const id = String(extra.id ?? 'session');
     const row = {
       agent: 'codex',
@@ -77,7 +87,7 @@ async function world(t: import('node:test').TestContext, spec: { runs: string[];
       preview: '',
       role_line: null,
       discussion: null,
-      calls: calls.map(([ts, tokens]) => [ts, 'test-model', 'medium', tokens, 0, 0, 0, 0, null]),
+      spans: calls.map(([ts, tokens]) => span(ts, tokens, 'test-model', aggregate ? 'aggregate' : 'call')),
       ...extra,
     };
     store.db.prepare('INSERT OR REPLACE INTO dashboard_sessions VALUES(?,?,?,?,?)').run(PARSER_VERSION, source, 1, id, JSON.stringify(row));
@@ -295,22 +305,12 @@ test('only a genuinely mismatched worker raises the routing alert; the guardian 
   const base = now - 100;
   const routing = { tier: 'work', catalog: 'my-code', agent: 'codex', model: 'test-model', effort: 'medium', dispatch: 'd1' };
   const spec = { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a', routing: [routing] }], dispatches: [{ id: 'd1', task: 'a', from: base - 1, to: base + 1 }] };
-  const call = (tokens: number, model: string): [number, string, string, number, number, number, number, number, null] => [
-    base,
-    model,
-    'medium',
-    tokens,
-    0,
-    0,
-    0,
-    0,
-    null,
-  ];
+  const call = (tokens: number, model: string) => span(base, tokens, model);
   const alerts = (w: Awaited<ReturnType<typeof world>>) => summary(w.data(), new URLSearchParams()).issues.filter((i) => i.id.startsWith('routing:'));
 
   const both = await world(t, spec);
-  both.session([[base, 10]], { id: 'guardian', tasks: [['a', base]], auxiliary: true, calls: [call(25, 'codex-auto-review')] });
-  both.session([[base, 10]], { id: 'worker', tasks: [['a', base]], calls: [call(10, 'other-model')] });
+  both.session([[base, 10]], { id: 'guardian', tasks: [['a', base]], auxiliary: true, spans: [call(25, 'codex-auto-review')] });
+  both.session([[base, 10]], { id: 'worker', tasks: [['a', base]], spans: [call(10, 'other-model')] });
   const issues = alerts(both);
   assert.equal(issues.length, 1, 'the real mismatch raises one alert');
   assert.match(issues[0].evidence, /worker/);
@@ -322,8 +322,8 @@ test('only a genuinely mismatched worker raises the routing alert; the guardian 
   assert.equal(g.routing, null, 'an auxiliary session is not compared with the dispatch routing');
 
   const alone = await world(t, spec);
-  alone.session([[base, 10]], { id: 'guardian', tasks: [['a', base]], auxiliary: true, calls: [call(25, 'codex-auto-review')] });
-  alone.session([[base, 10]], { id: 'worker', tasks: [['a', base]], calls: [call(10, 'test-model')] });
+  alone.session([[base, 10]], { id: 'guardian', tasks: [['a', base]], auxiliary: true, spans: [call(25, 'codex-auto-review')] });
+  alone.session([[base, 10]], { id: 'worker', tasks: [['a', base]], spans: [call(10, 'test-model')] });
   assert.deepEqual(alerts(alone), [], 'a guardian alone raises nothing');
 });
 

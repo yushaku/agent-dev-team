@@ -6,10 +6,19 @@ import { test } from 'node:test'
 globalThis.document = { querySelector: () => null, addEventListener() {} }
 globalThis.window = { addEventListener() {} }
 const { hBars } = await import('../dashboard-web/js/lib/charts.js')
+// The snapshot's sources, as the registry declares them: claude, codex, hermes and opencode carry the colours the dashboard always had.
+const sources = [
+  { kind: 'claude', id: 'claude', colour: 'var(--mauve)' },
+  { kind: 'codex', id: 'codex', colour: 'var(--green)' },
+  { kind: 'jcode', id: 'jcode', colour: null },
+  { kind: 'hermes', id: 'hermes', colour: 'var(--peach)' },
+  { kind: 'opencode', id: 'opencode', colour: 'var(--blue)' },
+]
 
 test('dashboard agent series come from the data, unknown agents included', async () => {
   const { AG, AGENTS, COL, zeroAg, agentLegend, setAgents, state } = await import('../dashboard-web/js/lib/charts.js')
   setAgents({
+    sources,
     sessions: [{ agent: 'codex' }, { agent: 'jcode' }, { agent: 'claude' }],
     orca: {
       runs: [
@@ -39,9 +48,10 @@ test('dashboard agent series come from the data, unknown agents included', async
   assert.equal(AG.claude, 'Claude Code')
   assert.equal(AG.pi, 'Pi')
   assert.deepEqual(AGENTS, ['claude', 'pi'], 'an installed agent without usage is not an agent in the charts')
-  setAgents({ sessions: [{ agent: 'claude' }, { agent: 'pi' }], agents: 'broken' })
+  setAgents({ sources, sessions: [{ agent: 'claude' }, { agent: 'pi' }], agents: 'broken' })
   assert.equal(AG.pi, 'pi', 'labels follow the snapshot; none means raw ids')
-  assert.equal(COL.claude, 'var(--claude)')
+  assert.equal(COL.claude, 'var(--mauve)', 'a declared colour is used as is')
+  assert.equal(COL.opencode, 'var(--blue)')
   assert.equal(COL.jcode, COL.jcode, 'stable')
   assert.match(COL.jcode, /^(hsl|light-dark)\(/)
   assert.notEqual(COL.jcode, COL.pi)
@@ -250,7 +260,8 @@ test('where light-dark() is unsupported an agent colour is the plain dark half; 
     assert.match(plain, /^hsl\(\d+ 65% \d+%\)$/, 'a colour every browser parses')
     assert.equal(pair.endsWith(', ' + plain + ')'), true, 'the fallback is the dark half of the same swatch')
     assert.equal(legacy.COL.pi, plain)
-    assert.equal(legacy.COL.claude, 'var(--claude)', 'legacy colours are untouched')
+    legacy.setAgents({ sources, sessions: [{ agent: 'claude' }] })
+    assert.equal(legacy.COL.claude, 'var(--mauve)', 'a declared colour is untouched')
   } finally {
     globalThis.CSS = keep
   }

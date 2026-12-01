@@ -57,75 +57,83 @@
    1794528003
   ]
  ],
- "calls": [
-  [
-   1794528001,
-   "test",
-   null,
-   100,
-   20,
-   5,
-   10,
-   0,
-   "m1",
-   0,
-   {
+ "spans": [
+  {
+   "ts": 1794528001,
+   "model": "test",
+   "effort": null,
+   "tokens": {
+    "fresh": 100,
+    "cacheRead": 20,
+    "cacheWrite": 5,
+    "output": 10,
+    "reasoning": 0
+   },
+   "key": "m1",
+   "kind": "call",
+   "context": {
     "cwd": "/repo/main",
     "branch": "main",
     "branch_source": "message_context"
    }
-  ],
-  [
-   1794528004,
-   "test",
-   null,
-   200,
-   30,
-   10,
-   25,
-   0,
-   "m2",
-   0,
-   {
+  },
+  {
+   "ts": 1794528004,
+   "model": "test",
+   "effort": null,
+   "tokens": {
+    "fresh": 200,
+    "cacheRead": 30,
+    "cacheWrite": 10,
+    "output": 25,
+    "reasoning": 0
+   },
+   "key": "m2",
+   "kind": "call",
+   "context": {
     "cwd": "/repo/main",
     "branch": "feat/switch",
     "branch_source": "message_context"
    }
-  ],
-  [
-   1794528006,
-   "test",
-   null,
-   50,
-   0,
-   0,
-   5,
-   0,
-   "m3",
-   0,
-   {
+  },
+  {
+   "ts": 1794528006,
+   "model": "test",
+   "effort": null,
+   "tokens": {
+    "fresh": 50,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 5,
+    "reasoning": 0
+   },
+   "key": "m3",
+   "kind": "call",
+   "context": {
     "cwd": "/repo/second",
     "branch": "feat/second",
     "branch_source": "message_context"
    }
-  ],
-  [
-   1794528008,
-   "test",
-   null,
-   10,
-   0,
-   0,
-   1,
-   0,
-   "m4",
-   0,
-   {
+  },
+  {
+   "ts": 1794528008,
+   "model": "test",
+   "effort": null,
+   "tokens": {
+    "fresh": 10,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 1,
+    "reasoning": 0
+   },
+   "key": "m4",
+   "kind": "call",
+   "context": {
     "cwd": "/repo/main",
     "branch": "main",
     "branch_source": "message_context"
    }
-  ]
+  }
  ],
  "subagent": false,
  "id": "claude-switch",

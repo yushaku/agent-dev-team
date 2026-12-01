@@ -19,24 +19,26 @@
    "at": 1794589200.012345
   }
  ],
- "calls": [
-  [
-   1794589203.012345,
-   "example-model",
-   "high",
-   9,
-   3,
-   0,
-   4,
-   2,
-   null,
-   0,
-   {
+ "spans": [
+  {
+   "ts": 1794589203.012345,
+   "model": "example-model",
+   "effort": "high",
+   "tokens": {
+    "fresh": 9,
+    "cacheRead": 3,
+    "cacheWrite": 0,
+    "output": 4,
+    "reasoning": 2
+   },
+   "key": null,
+   "kind": "call",
+   "context": {
     "cwd": "/example/project",
     "branch": "main",
     "branch_source": "session"
    }
-  ]
+  }
  ],
  "preview": "",
  "role_line": null,

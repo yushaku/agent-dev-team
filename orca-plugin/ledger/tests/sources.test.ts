@@ -62,3 +62,22 @@ test('databases and Orca answers have no file count', (t) => {
   assert.equal(by.orca.files, null);
   assert.equal(by.orca.present, true);
 });
+
+test('each source carries the public id and colour its adapter declares', (t) => {
+  const { store } = scratch(t);
+  const by = Object.fromEntries(readSources(store.db).map((s) => [s.kind, s]));
+  assert.equal(by.commandcode.id, 'command-code', 'the methodology entry matches the usage label');
+  assert.equal(by.claude.colour, 'var(--mauve)');
+  assert.equal(by.codex.colour, 'var(--green)');
+  assert.equal(by.hermes.colour, 'var(--peach)');
+  assert.equal(by.opencode.colour, 'var(--blue)');
+  assert.equal(by.pi.colour, null, 'an Agent without a declared colour is hash-coloured by the frontend');
+  assert.deepEqual([by.rtk.id, by.rtk.colour, by.orca.id, by.orca.colour], ['rtk', null, 'orca', null], 'RTK and Orca are not Agents');
+  assert.deepEqual(
+    readSources(store.db)
+      .filter((s) => s.colour)
+      .map((s) => s.id),
+    ['claude', 'codex', 'hermes', 'opencode'],
+    'the legacy order is the registry order',
+  );
+});

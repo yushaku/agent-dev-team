@@ -11,7 +11,7 @@ export function renderMethodology(sources) {
   }
   box.innerHTML = `<dl class="kv">${sources
     .map((s) => {
-      const label = AUXILIARY[s.kind] || AG[s.kind];
+      const label = AUXILIARY[s.kind] || AG[s.id ?? s.kind];
       const seen = s.files != null ? (s.files ? `${esc(s.files)} file đã đọc` : "chưa có dữ liệu") : s.present ? "" : "chưa có dữ liệu";
       const files = seen ? ` <span class="muted small">(${seen})</span>` : "";
       return `<dt>${esc(label)}</dt><dd><code>${esc(s.path)}</code>${files}<br>${esc(s.note)}</dd>`;

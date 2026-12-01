@@ -1,7 +1,7 @@
 import './team-env.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseFile } from '../session.ts';
+import { parseFile } from '../registry.ts';
 
 // bin/team runs the orca commands for the coordinator and prints one marker line per Run-scoped step.
 // The coordinator session attaches to that Run only from a tool result, after it called `team init|task|dispatch|start|review|fix|rereview`.

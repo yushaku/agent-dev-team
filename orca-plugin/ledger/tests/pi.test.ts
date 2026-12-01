@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { parseFile } from '../session.ts';
+import { parseFile } from '../registry.ts';
 import { Store } from '../store.ts';
 import { projections } from '../derived.ts';
 import { files, ingestFile } from '../files.ts';
@@ -64,12 +64,13 @@ test('Pi counts assistant and auxiliary usage, keeps provider/model and tracks R
   const s = parseFile('pi', '/logs/pi.jsonl', text(rows));
   assert.equal(s.id, 'pi-session');
   assert.equal(s.cwd, '/repo/bisou');
-  assert.equal(s.calls.length, 5);
-  assert.deepEqual(s.calls[0].slice(1, 8), ['anthropic/claude-test', 'medium', 2, 3, 4, 5, 1]);
-  assert.equal(s.calls[3][1], 'openai/gpt-test');
-  assert.equal(s.calls[3][2], 'high');
+  assert.equal(s.spans.length, 5);
+  const { model, effort, tokens } = s.spans[0];
+  assert.deepEqual([model, effort, tokens], ['anthropic/claude-test', 'medium', { fresh: 2, cacheRead: 3, cacheWrite: 4, output: 5, reasoning: 1 }]);
+  assert.equal(s.spans[3].model, 'openai/gpt-test');
+  assert.equal(s.spans[3].effort, 'high');
   assert.equal(
-    s.calls.reduce((n, c) => n + c[3] + c[4] + c[5] + c[6], 0),
+    s.spans.reduce((n, c) => n + c.tokens.fresh + c.tokens.cacheRead + c.tokens.cacheWrite + c.tokens.output, 0),
     44,
   );
   assert.deepEqual(
