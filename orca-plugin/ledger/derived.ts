@@ -108,7 +108,7 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
     // sources.kind and sources.path are TEXT NOT NULL.
     const kind = job.kind as string,
       path = job.path as string;
-    // Sources this version no longer reads (an archived GitHub Copilot session, say) stay archived but are not projected.
+    // Sources this version no longer reads (a removed Agent's session, say) stay archived but are not projected.
     if (kind !== 'orca' && !sourceOf(kind)) return;
     const src = sourceOf(kind);
     if (src?.capture.strategy === 'sqlite-tables') {

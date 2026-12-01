@@ -249,7 +249,7 @@ export const r1 = (n) => Math.round(n * 10) / 10;
 export const SPLIT_TOTAL = 20e6,
   SPLIT_CTX = 150e3;
 export function splitWhy(s) {
-  // Hermes stores one aggregate call, so ctx_* only counts when calls > 1
+  // An aggregate session stores one call, so ctx_* only counts when calls > 1
   const r = [];
   if (s.total >= SPLIT_TOTAL) r.push(`Tốn ${+(s.total / 1e6).toFixed(1)}M token`);
   if (s.calls > 1 && s.ctx_med >= SPLIT_CTX) r.push(`Context trung vị ${Math.round(s.ctx_med / 1e3)}k`);

@@ -48,10 +48,9 @@ export interface Session {
   tool_count?: number;
   discussion_read?: string | null;
   aggregate?: boolean;
-  /** A Codex helper session (guardian auto-review), not the dispatched worker: counted in usage, never compared with the Task's routing. */
+  /** A helper session (an Agent's auto-review, say), not the dispatched worker: counted in usage, never compared with the Task's routing. */
   auxiliary?: boolean;
 }
-/** A Hermes `sessions` row, as the ledger archives it. */
 export type TextPart = { type?: string; text?: string };
 
 export const tsOf = (s?: string | null): Time => {

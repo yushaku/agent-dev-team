@@ -153,7 +153,7 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
         rid: string | null | undefined = null,
         source = 'unassigned';
       if (s.aggregate) {
-        // Aggregate (Hermes) sessions always carry a runs list.
+        // Aggregate sessions always carry a runs list.
         const tids = new Set(s.tasks.map((e) => e[0])),
           rids = new Set((s.runs || []).map((e) => e[0]));
         if (tids.size === 1 && !rids.size) t = tasks.get([...tids][0]);
