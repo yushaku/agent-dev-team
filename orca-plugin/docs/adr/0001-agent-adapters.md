@@ -1,5 +1,7 @@
 # Agents are Agent Adapters in an explicit registry, emitting named Spans
 
+Status: accepted (PO approved at Gate 1, 2026-12-01).
+
 Per-agent behaviour used to be spread as if/else across sources, capture, replay, parsing, metadata and the frontend colour map. Each Agent is now one Agent Adapter listed in an explicit Adapter Registry; it selects a shared Capture Strategy and emits Sessions of named Spans and Tool Events, so adding or removing an Agent touches only its adapter and one registry line.
 
 ## Considered Options
