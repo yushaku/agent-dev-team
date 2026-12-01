@@ -26,7 +26,10 @@ export function* files(root: string, kind: string, onError: (dir: string, error:
     const path = join(root, entry.name);
     if (entry.isDirectory()) {
       if (kind !== 'jcode') yield* files(path, kind, onError);
-    } else if (entry.isFile() && entry.name.endsWith(kind === 'jcode' ? '.json' : '.jsonl')) yield path;
+    } else if (entry.isFile() && entry.name.endsWith(kind === 'jcode' ? '.json' : '.jsonl')) {
+      if (kind === 'commandcode' && /\.checkpoints\.jsonl$/.test(entry.name)) continue;
+      yield path;
+    }
   }
 }
 

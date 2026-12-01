@@ -12,6 +12,7 @@ export const SOURCE_PATHS = {
   hermes: '.hermes/state.db',
   rtk: 'Library/Application Support/rtk/history.db',
   opencode: '.local/share/opencode/opencode.db',
+  commandcode: '.commandcode/projects',
 };
 export const rootOf = (kind: keyof typeof SOURCE_PATHS, env: NodeJS.ProcessEnv = process.env) =>
   resolve(env['AGENT_LEDGER_' + kind.toUpperCase()] || join(homedir(), SOURCE_PATHS[kind]));
@@ -29,12 +30,14 @@ export const SOURCE_NOTES: Record<string, string> = {
   opencode:
     'SQLite đọc chỉ (schema session_v2): mỗi tin nhắn assistant trong session_message là một lượt gọi (input không gồm cache, cache đọc, cache ghi, output; reasoning cộng vào output). Phần chênh giữa tổng của session_v2 và tổng các tin nhắn (vd. lượt đặt tiêu đề) thành một lượt gọi lúc bắt đầu phiên. Tool lấy từ session_part loại tool.',
   rtk: 'SQLite đọc chỉ: mỗi lệnh RTK là một bản ghi commands (token gốc, token tiết kiệm, thời gian chạy, dự án).',
+  commandcode:
+    'JSONL mỗi phiên một file trong projects/<slug>/; mỗi tin nhắn assistant có usage (inputTokens đã gồm cache đọc, cache ghi, output) là một lượt gọi, đếm theo id tin nhắn nên phần lịch sử được replay không đếm hai lần. Repo lấy từ cwd của phiên; file không ghi nhánh nên phần lớn phiên không thuộc tính theo feature.',
   orca: 'orca orchestration run-list, task-list, gate-list, worker-list, worker-show, inbox --json --full, làm mới ở nền. Orca không chạy thì các tab khác vẫn hoạt động.',
 };
 
 /** `files` counts archived log files, and only for sources that are files (a database or Orca's saved CLI answers are not files): null otherwise. `present` says the ledger has archived anything from the source. */
 export type SourceInfo = { kind: string; path: string; files: number | null; present: boolean; note: string };
-const FILE_KINDS = new Set(['claude', 'codex', 'jcode', 'pi']);
+const FILE_KINDS = new Set(['claude', 'codex', 'jcode', 'pi', 'commandcode']);
 
 /** The roots this ledger reads, as resolved by the pass that last ran, so the dashboard shows what ingest used. */
 export function recordRoots(store: Store, env: NodeJS.ProcessEnv = process.env) {
