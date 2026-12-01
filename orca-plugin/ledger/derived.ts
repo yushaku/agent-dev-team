@@ -1,7 +1,7 @@
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import type { Store } from './store.ts';
 import { type HermesMessage, type HermesSession, type OpenCodeRow, type OpenCodeSession, parseFile, parseHermes, parseOpenCode } from './session.ts';
-import { SOURCE_PATHS } from './sources.ts';
+import { sourceOf } from './registry.ts';
 import { basename } from 'node:path';
 
 export const PARSER_VERSION = 14;
@@ -161,8 +161,8 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
     const kind = job.kind as string,
       path = job.path as string;
     // Sources this version no longer reads (an archived GitHub Copilot session, say) stay archived but are not projected.
-    if (kind !== 'orca' && !Object.hasOwn(SOURCE_PATHS, kind)) return;
-    if (kind === 'hermes' || kind === 'rtk' || kind === 'opencode') {
+    if (kind !== 'orca' && !sourceOf(kind)) return;
+    if (sourceOf(kind)?.capture.strategy === 'sqlite-tables') {
       const dirty = new Set<string>();
       for (const { item, hash, bytes } of rows.iterate(source, generation, last, source, generation)) {
         const table = String(item).split('/')[0];

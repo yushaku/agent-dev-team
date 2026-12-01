@@ -1,0 +1,16 @@
+// The explicit list of what the ledger reads. Add an Agent: one adapter file and one line here; remove it: the reverse.
+// Its archive stays when an adapter goes; projection skips sources of an unregistered kind.
+import type { AgentAdapter, Source } from './adapter.ts';
+import { claude } from './adapters/claude.ts';
+import { codex } from './adapters/codex.ts';
+import { commandCode } from './adapters/command-code.ts';
+import { hermes } from './adapters/hermes.ts';
+import { jcode } from './adapters/jcode.ts';
+import { opencode } from './adapters/opencode.ts';
+import { pi } from './adapters/pi.ts';
+import { rtk } from './adapters/rtk.ts';
+
+export const ADAPTERS: AgentAdapter[] = [claude, codex, jcode, pi, hermes, opencode, commandCode];
+/** Every source the ledger ingests, in ingest order: the Agents plus RTK. */
+export const SOURCES: Source[] = [claude, codex, jcode, pi, hermes, rtk, opencode, commandCode];
+export const sourceOf = (kind: string) => SOURCES.find((s) => s.kind === kind);

@@ -3,21 +3,22 @@ import type { Store } from './store.ts';
 import { files, ingestFile, missing } from './files.ts';
 import { snapshot } from './orca.ts';
 import { inventoryOf } from './agents.ts';
-import { SOURCE_PATHS, recordRoots, rootOf } from './sources.ts';
+import { SOURCES } from './registry.ts';
+import { recordRoots, rootOf } from './sources.ts';
 
 export async function cycle(store: Store, env = process.env, timings?: Record<string, number>) {
   const errors: string[] = [];
   try {
     recordRoots(store, env);
   } catch {}
-  for (const kind of Object.keys(SOURCE_PATHS) as (keyof typeof SOURCE_PATHS)[]) {
+  for (const { kind, capture } of SOURCES) {
     const started = performance.now();
     const root = rootOf(kind, env);
     const seen = new Set<string>();
     const unreadable: string[] = [];
     try {
       store.db.exec('BEGIN IMMEDIATE');
-      for (const path of kind === 'hermes' || kind === 'rtk' || kind === 'opencode'
+      for (const path of capture.strategy === 'sqlite-tables'
         ? [root]
         : files(root, kind, (dir, error) => {
             unreadable.push(dir + sep);

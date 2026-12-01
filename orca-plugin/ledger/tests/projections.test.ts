@@ -335,3 +335,18 @@ test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 w
   assert.ok(sessions().every((s) => Array.isArray(s.spans) && !('calls' in s)));
   assert.deepEqual({ ...build(store, 30, now), build_ms: 0 }, expected); // build_ms is a timing, not data
 });
+
+test('a source kind no adapter registers is skipped at projection and its archive is kept', (t) => {
+  const { store, sessions } = scratch(t);
+  const gone = store.source('copilot', '/old/events.jsonl'),
+    kept = store.source('codex', 'ok.jsonl');
+  store.record(gone, 1, '0', Buffer.from(meta('removed') + usage(1)));
+  store.record(kept, 1, '0', Buffer.from(meta('ok') + usage(1)));
+  projections(store)();
+  assert.deepEqual(
+    sessions().map((s) => s.id),
+    ['ok'],
+  );
+  assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM versions WHERE source=?').get(gone)?.n, 1, 'the archived rows stay');
+});
