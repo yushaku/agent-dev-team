@@ -850,7 +850,7 @@ cmd_solo() {
     local iargs=(--objective "$goal" --branch "$branch" --base "$base"); [ $wt = 1 ] || iargs+=(--here)
     cmd_init "$feature" "${iargs[@]}" >/dev/null
     if [ $had = 0 ]; then
-      local tmpf; tmpf=$(mktemp)
+      local tmpf; tmpf=$(mktemp "$fdir/handoff.md.XXXXXX")
       sed -e "s/^- Next: .*/- Next: $role works the Task itself (team solo), then team submit./" \
         -e "s/^- Skills: .*/- Skills: $role./" "$fdir/handoff.md" >"$tmpf" && cat "$tmpf" >"$fdir/handoff.md"; rm -f "$tmpf"
     fi
@@ -1057,7 +1057,7 @@ cmd_submit() {
   fi
 
   # Record the revision, drop the skeleton marker, OPTIONAL hints and the sections they leave empty.
-  local tmpf; tmpf=$(mktemp)
+  local tmpf; tmpf=$(mktemp "$path.XXXXXX")
   awk -v rev="$rev" -v sk="$SKELETON" '
     index($0, sk) == 1 { next }
     /^Revision:/ { lines[++n] = "Revision: " rev; next }
