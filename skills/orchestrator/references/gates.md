@@ -11,6 +11,7 @@
 | G-Scope | Scope or estimate commitment | Scope, exclusions, estimate |
 
 - Attach the material to the blocked work's Orca gate; skip placeholder documents.
+- Open and resolve gates with `team gate open <gate1|g-ui|g-pr|g-reply|g-scope> --material PATH [--question T] [--task ID]` and `team gate resolve <name> --answer "<PO answer>"` (`team gate list` shows them); `team accept` opens `gate2` itself. The dashboard measures gate wait from these Orca gates.
 - Only PO answers resolve a gate; silence is no approval. Reuse explicit earlier answers and ask only open decisions. Build starts after both Gate 1 steps. An explicit merge request for the delivered branch is Gate 2 approval.
 - Agents choose implementation details inside approved requirements. Changed scope or behavior and accepted risk go to the PO; optional suggestions wait.
 - Answer worker questions with Orca `ask`/`reply` (peer exchanges: `reports.md` "Worker communication"). Relay a PO choice as its option text and resulting rule, not just its number.

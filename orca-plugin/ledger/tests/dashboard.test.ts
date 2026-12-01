@@ -198,6 +198,32 @@ test('archived Orca requests and agent run match Python JSON and Markdown', (t) 
   assert.equal(markdown(r), expected[2]);
 });
 
+test('a Gate 2 opened by team accept on a review Task is a delivery gate', (t) => {
+  const { store } = scratch(t);
+  const date = '2026-11-13T00:00:00Z',
+    now = Date.parse(date) / 1000 + 600;
+  const calls = {
+    'run-list': { runs: [{ id: 'run_a', created_at: date, objective: 'sample' }] },
+    'task-list': {
+      tasks: [
+        { id: 'task_r', task_title: 'reviewer: one', status: 'completed', created_at: date, spec: 'Measurement: {"kind":"review","round":null,"cause":null}' },
+      ],
+    },
+    'worker-list': { workers: [] },
+    'gate-list': {
+      gates: [{ id: 'g', task_id: 'task_r', question: '[gate2] Gate 2: accept this delivery? (material: r.md)', status: 'pending', created_at: date }],
+    },
+    inbox: { messages: [] },
+  };
+  for (const [cmd, data] of Object.entries(calls)) {
+    const args = cmd === 'run-list' ? ['--page', '0'] : ['--run', 'run_a'];
+    store.record(store.source('orca', JSON.stringify([cmd, ...args])), 1, 'result', Buffer.from(JSON.stringify(data)));
+  }
+  projections(store)();
+  const r = runDetail(build(store, 7, now), 'run_a');
+  assert.ok(r);
+  assert.equal(r.gates[0].stage, 'delivery');
+});
 test('SQLite row corrections update only the affected session and RTK commands match Python', (t) => {
   const { store, root } = scratch(t),
     refresh = projections(store);

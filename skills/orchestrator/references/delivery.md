@@ -26,6 +26,7 @@ Feature commits stay off the default branch, merge commits stay unsquashed. An o
 
 ## Merge and cleanup
 
+- **Gate 2 command:** `team accept` opens the `gate2` Orca gate on the review Task with the review report as material (`--material PATH` for a different delivery document; there is one `gate2`, a second `team gate open gate2` is refused); when the PO answers, `team gate resolve gate2 --answer "<answer>"` before `team close`.
 - **Merge on request:** an explicit PO "merge X" is Gate 2 approval and overrides `human_only` for that branch. `team close --merge` makes a merge commit on the base branch and runs verify there; a conflict or failed verify stops before anything closes. Report the pushed range and migrations.
 - **Parallel branches:** integrate child or Run branches only while no Reviewer reads the target. Conflicts go to a fast Builder in a child worktree: dry-run `git merge-tree --write-tree --name-only`, resolve there, fast-forward, rerun `team verify`. Leftover Should fix items join the feature fix round. The PO tests and merges the feature once.
 - **Carry-over:** at merge, open Should fix items go to `.team/carry-over.md` as numbered `file:line` entries with their fix. Later Runs act on them for blockers or PO requests; remove resolved items after merge.

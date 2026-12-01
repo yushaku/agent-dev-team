@@ -38,3 +38,17 @@ test('Run coordinator handles and Run mail share the Orchestrator identity', () 
     assert.equal(events.get('missing')?.from, 'Không rõ');
   }
 });
+
+test('a Dispatch on a reused worker takes agent, model and effort from its Routing', () => {
+  const date = '2026-11-25T04:02:39Z';
+  const routing = { tier: 'work', catalog: 'claude-work', agent: 'claude', model: 'sonnet', effort: 'medium', dispatch: 'ctx_r' };
+  const rows = [
+    { path: ['run-list'], data: { runs: [{ id: 'run_a', created_at: date }] } },
+    { path: ['task-list', '--run', 'run_a'], data: { tasks: [{ id: 't1', title: 'builder', spec: `Role: builder\nRouting: ${JSON.stringify(routing)}` }] } },
+    { path: ['gate-list', '--run', 'run_a'], data: { gates: [] } },
+    { path: ['worker-list', '--run', 'run_a'], data: { workers: [] } },
+    { path: ['worker-show', '--id', 'ctx_r'], data: { dispatch: { taskId: 't1' }, worker: {} } },
+  ].map(({ path, data }) => ({ path: JSON.stringify(path), data: JSON.stringify(data) }));
+  const task = runData(rows, Date.parse(date) / 1000, 1).runs[0].tasks[0];
+  assert.deepEqual([task.agent, task.model, task.effort], ['claude', 'sonnet', 'medium']);
+});
