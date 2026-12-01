@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { build } from '../dashboard.ts';
 import { summary } from '../insights.ts';
-import { parseFile } from '../session.ts';
+import { parseFile } from '../registry.ts';
 import { PARSER_VERSION, projections } from '../derived.ts';
 import { Store } from '../store.ts';
 

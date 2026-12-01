@@ -4,6 +4,7 @@ import { projections, projectionStatus } from './derived.ts';
 import { build } from './dashboard.ts';
 import { runDetail, summary, markdown } from './insights.ts';
 import { skillDoc } from './metadata.ts';
+import { skillRoots } from './registry.ts';
 import { GitMetrics } from './git-metrics.ts';
 
 const store = new Store(workerData.home);
@@ -50,7 +51,7 @@ const json = 'application/json',
 async function answer(url: string) {
   const { pathname, searchParams: q } = new URL(url, 'http://localhost');
   if (pathname === '/api/team/skill') {
-    const doc = skillDoc(q.get('name') || '');
+    const doc = skillDoc(q.get('name') || '', skillRoots());
     return doc ? [200, json, JSON.stringify(doc)] : [400, plain + '; charset=utf-8', 'bad name'];
   }
   if (pathname === '/api/cli-tools') return [200, json, await cliTools()];

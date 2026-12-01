@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { parseFile } from '../session.ts';
+import { parseFile } from '../registry.ts';
 import { Store } from '../store.ts';
 import { projections } from '../derived.ts';
 import { files, ingestFile } from '../files.ts';

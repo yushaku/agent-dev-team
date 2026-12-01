@@ -114,7 +114,8 @@ function listed(name: string) {
     .split('\n')
     .some((line) => line.match(/^([a-z0-9][a-z0-9-]*):/)?.[1] === name);
 }
-export function skillDoc(name: string): TeamSkill | null {
+/** `skillRoots` are extra directories under the home directory (an Agent's own skills, shown as `label`) searched when no other lookup finds the skill. */
+export function skillDoc(name: string, skillRoots: { path: string; label: string }[] = []): TeamSkill | null {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) return null;
   const path = join(skills, name, 'SKILL.md');
   let body = read(path),
@@ -155,16 +156,16 @@ export function skillDoc(name: string): TeamSkill | null {
       body = orcaSkill(name);
       if (body) where = 'orca skills get ' + name;
     } else {
-      const stack = [join(home, '.hermes/skills')];
+      const stack = skillRoots.map((root) => ({ dir: join(home, root.path), label: root.label }));
       while (stack.length) {
-        const p = stack.pop()!;
+        const { dir: p, label } = stack.pop()!;
         if (basename(p) === name && read(join(p, 'SKILL.md'))) {
-          source = 'chỉ ở Hermes';
+          source = 'chỉ ở ' + label;
           where = '~/' + relative(home, join(p, 'SKILL.md'));
           break;
         }
         try {
-          for (const e of readdirSync(p, { withFileTypes: true })) if (e.isDirectory()) stack.push(join(p, e.name));
+          for (const e of readdirSync(p, { withFileTypes: true })) if (e.isDirectory()) stack.push({ dir: join(p, e.name), label });
         } catch {}
       }
     }

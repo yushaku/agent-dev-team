@@ -14,3 +14,13 @@ export const ADAPTERS: AgentAdapter[] = [claude, codex, jcode, pi, hermes, openc
 /** Every source the ledger ingests, in ingest order: the Agents plus RTK. */
 export const SOURCES: Source[] = [claude, codex, jcode, pi, hermes, rtk, opencode, commandCode];
 export const sourceOf = (kind: string) => SOURCES.find((s) => s.kind === kind);
+export const adapterOf = (kind: string) => ADAPTERS.find((a) => a.kind === kind);
+/** The extra directories (under the home directory) that hold skill documents only some Agent has. */
+export const skillRoots = () => ADAPTERS.flatMap((a) => (a.skillRoot ? [a.skillRoot] : []));
+
+/** Replayed text of one file of a registered Agent → Session. */
+export function parseFile(kind: string, path: string, text: string) {
+  const adapter = adapterOf(kind);
+  if (!adapter?.parse) throw Error('no file parser for source kind ' + kind);
+  return adapter.parse(path, text);
+}

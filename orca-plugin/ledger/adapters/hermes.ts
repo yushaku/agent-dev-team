@@ -1,4 +1,82 @@
 import type { AgentAdapter } from '../adapter.ts';
+import { type Session, type Time, applyTool, finish, json, newSession, span, standardTools } from '../session.ts';
+
+export type HermesSession = {
+  id: string;
+  title?: string | null;
+  cwd?: string | null;
+  git_branch?: string | null;
+  started_at: number;
+  ended_at?: number | null;
+  source?: string | null;
+  model?: string | null;
+  input_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cache_write_tokens?: number | null;
+  output_tokens?: number | null;
+  reasoning_tokens?: number | null;
+};
+/** A Hermes `messages` row, as the ledger archives it. */
+export type HermesMessage = {
+  id?: unknown;
+  role?: string | null;
+  content?: string | null;
+  timestamp: number;
+  tool_calls?: string | null;
+  tool_name?: string | null;
+  active?: number | null;
+};
+/** Hermes names no skill in a tool call's arguments, so none is looked for there; its `skill_view` results name them instead. */
+const tools = (name: string, args: unknown) => standardTools(name, args, false);
+const tool = (s: Session, name: string, args: unknown, ts: Time) => applyTool(s, tools(name, args), ts);
+
+/** One Hermes session from its `sessions` row and active `messages`: the lifetime totals are one `aggregate` Span at the session start. */
+export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
+  const s = newSession('hermes', r.id);
+  delete s.hooks;
+  s.title = r.title || '';
+  s.tool_count = 0;
+  s.runs = [];
+  s.search = [];
+  s.cwd = r.cwd ?? null;
+  s.branch = r.git_branch ?? null;
+  s.start = r.started_at;
+  s.end = r.ended_at || r.started_at;
+  s.sid = r.id;
+  s.originator = 'hermes:' + (r.source || '?');
+  s.aggregate = true;
+  let first = '';
+  for (const m of messages) {
+    if (m.role === 'user') {
+      let txt = (m.content || '').trimStart();
+      const match = txt.match(/^\[IMPORTANT: The user has invoked the "([^"]+)" skill/);
+      if (match) {
+        s.skills.push([match[1], m.timestamp]);
+        txt = txt.split('The user has provided the following instruction alongside the skill invocation:').slice(1).join('');
+      }
+      if (!first && !/^[<[]/.test(txt)) first = txt;
+    } else if (m.role === 'assistant') {
+      const calls = json(m.tool_calls);
+      if (Array.isArray(calls)) for (const c of calls) tool(s, c?.function?.name, c?.function?.arguments || '', m.timestamp);
+    } else if (m.role === 'tool' && m.tool_name === 'skill_view') {
+      const name = json(m.content)?.name;
+      if (name) s.skills.push([name, m.timestamp]);
+    }
+  }
+  delete s.tool_count;
+  s.discussion_read ??= null;
+  s.spans = [
+    span(
+      s.start,
+      r.model || 'unknown',
+      null,
+      [r.input_tokens || 0, r.cache_read_tokens || 0, r.cache_write_tokens || 0, r.output_tokens || 0, r.reasoning_tokens || 0],
+      null,
+      'aggregate',
+    ),
+  ];
+  return finish(s, first);
+}
 
 export const hermes: AgentAdapter = {
   kind: 'hermes',
@@ -22,4 +100,21 @@ export const hermes: AgentAdapter = {
     ],
   },
   note: 'SQLite đọc chỉ: một hàng sessions mỗi phiên với token tổng hợp, xếp vào ngày bắt đầu phiên. Không có số lượt gọi hay context mỗi lượt, nên không phân bổ khi phiên chứa nhiều Run hoặc Task.',
+  tools,
+  skillRoot: { path: '.hermes/skills', label: 'Hermes' },
+  rows: {
+    head: ['sessions'],
+    children: ['messages'],
+    parse(rows) {
+      let session: HermesSession | undefined;
+      const messages = new Map<unknown, HermesMessage>();
+      for (const { item, row } of rows) {
+        if (item.startsWith('sessions/')) session = row as HermesSession;
+        else messages.set((row as HermesMessage).id ?? item, row as HermesMessage);
+      }
+      if (!session || session.started_at == null) return null;
+      const active = [...messages.values()].filter((r) => r.active === 1).sort((a, b) => a.timestamp - b.timestamp);
+      return parseHermes(session, active);
+    },
+  },
 };
