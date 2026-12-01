@@ -12,18 +12,21 @@
  "tasks": [],
  "dispatcher": false,
  "title": "",
- "calls": [
-  [
-   1794564000,
-   "?",
-   null,
-   6,
-   0,
-   0,
-   0,
-   0,
-   null
-  ]
+ "spans": [
+  {
+   "ts": 1794564000,
+   "model": "?",
+   "effort": null,
+   "tokens": {
+    "fresh": 6,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": 0
+   },
+   "key": null,
+   "kind": "call"
+  }
  ],
  "preview": "",
  "role_line": null,

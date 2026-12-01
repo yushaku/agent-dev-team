@@ -42,18 +42,21 @@
   "aggregate": true,
   "search": [],
   "discussion_read": null,
-  "calls": [
-   [
-    100,
-    "model",
-    null,
-    5,
-    2,
-    1,
-    7,
-    3,
-    null
-   ]
+  "spans": [
+   {
+    "ts": 100,
+    "model": "model",
+    "effort": null,
+    "tokens": {
+     "fresh": 5,
+     "cacheRead": 2,
+     "cacheWrite": 1,
+     "output": 7,
+     "reasoning": 3
+    },
+    "key": null,
+    "kind": "aggregate"
+   }
   ],
   "preview": "hello",
   "role_line": null,

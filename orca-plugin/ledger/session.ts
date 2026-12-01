@@ -5,8 +5,24 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 export type Time = number | null;
 type Event = [string, Time];
-type Context = { cwd: string | null; branch: string | null; branch_source?: string };
-export type Call = [Time, string, string | null, number, number, number, number, number, string | null, number?, Context?];
+export type Context = { cwd: string | null; branch: string | null; branch_source?: string };
+/** One unit of token usage: `output` includes reasoning where the source reports it that way, `reasoning` is its detail and is never added again. */
+export type Span = {
+  ts: Time;
+  model: string;
+  effort: string | null;
+  tokens: { fresh: number; cacheRead: number; cacheWrite: number; output: number; reasoning: number };
+  key: string | null;
+  kind: 'call' | 'aggregate' | 'residual';
+  context?: Context;
+};
+type Tokens = [number, number, number, number, number];
+/** Builds a Span from `[fresh, cacheRead, cacheWrite, output, reasoning]`; `context` is left out when the source has none. */
+function span(ts: Time, model: string, effort: string | null, [fresh, cacheRead, cacheWrite, output, reasoning]: Tokens, key: string | null, kind: Span['kind'], context?: Context): Span {
+  const s: Span = { ts, model, effort, tokens: { fresh, cacheRead, cacheWrite, output, reasoning }, key, kind };
+  if (context) s.context = context;
+  return s;
+}
 export interface Session {
   agent: string;
   id: string;
@@ -18,7 +34,7 @@ export interface Session {
   skills: Event[];
   tasks: Event[];
   subagent: boolean;
-  calls: Call[];
+  spans: Span[];
   preview: string;
   role_line: string | null;
   discussion: string | null;
@@ -115,7 +131,7 @@ export function newSession(agent: string, id: string): Session {
     hooks: {},
     dispatcher: false,
     subagent: false,
-    calls: [],
+    spans: [],
     preview: '',
     role_line: null,
     discussion: null,
@@ -360,8 +376,8 @@ export function parseFile(agent: string, path: string, text: string) {
     turn = [null, null],
     lastTotal = null;
   const turns = new Map(),
-    records = new Map<string, Call>(),
-    counts: Call[] = [];
+    records = new Map<string, Span>(),
+    counts: Span[] = [];
   const piRunCreates = new Set<string>();
   const createsRun = (args: unknown) =>
     shellWords(command(args), true).some(
@@ -400,17 +416,9 @@ export function parseFile(agent: string, path: string, text: string) {
       } else if (m.role === 'assistant') {
         const u = m.token_usage;
         if (u && Object.keys(u).length)
-          s.calls.push([
-            ts,
-            d.model || '?',
-            null,
-            u.input_tokens || 0,
-            u.cache_read_input_tokens || 0,
-            u.cache_creation_input_tokens || 0,
-            u.output_tokens || 0,
-            0,
-            null,
-          ]);
+          s.spans.push(
+            span(ts, d.model || '?', null, [u.input_tokens || 0, u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0, u.output_tokens || 0, 0], null, 'call'),
+          );
         for (const c of m.content || []) if (c?.type === 'tool_use') tool(s, c.name, c.input || {}, ts);
       }
     }
@@ -484,19 +492,18 @@ export function parseFile(agent: string, path: string, text: string) {
         const provider = m.provider || d.provider,
           model = m.model || d.model,
           key = 'pi:' + (d.id ? d.id + ':' + d.timestamp : s.id + ':' + d.timestamp);
-        records.set(key, [
-          ts,
-          model ? (provider ? provider + '/' + model : model) : turn[0] || '?',
-          m.thinkingLevel ?? turn[1],
-          usage.input || 0,
-          usage.cacheRead || 0,
-          usage.cacheWrite || 0,
-          usage.output || 0,
-          usage.reasoning || 0,
+        records.set(
           key,
-          0,
-          ctx,
-        ]);
+          span(
+            ts,
+            model ? (provider ? provider + '/' + model : model) : turn[0] || '?',
+            m.thinkingLevel ?? turn[1],
+            [usage.input || 0, usage.cacheRead || 0, usage.cacheWrite || 0, usage.output || 0, usage.reasoning || 0],
+            key,
+            'call',
+            ctx,
+          ),
+        );
       }
     } else if (agent === 'claude') {
       if (d.attachment?.type === 'hook_success') {
@@ -534,19 +541,24 @@ export function parseFile(agent: string, path: string, text: string) {
       } else {
         const u = m.usage;
         if (u && m.id && m.model && m.model !== '<synthetic>')
-          records.set(m.id, [
-            ts,
-            m.model,
-            d.effort || d.perTurnEffort || null,
-            u.input_tokens || 0,
-            u.cache_read_input_tokens || 0,
-            u.cache_creation_input_tokens || 0,
-            u.output_tokens || 0,
-            u.output_tokens_details?.thinking_tokens || 0,
+          records.set(
             m.id,
-            0,
-            ctx,
-          ]);
+            span(
+              ts,
+              m.model,
+              d.effort || d.perTurnEffort || null,
+              [
+                u.input_tokens || 0,
+                u.cache_read_input_tokens || 0,
+                u.cache_creation_input_tokens || 0,
+                u.output_tokens || 0,
+                u.output_tokens_details?.thinking_tokens || 0,
+              ],
+              m.id,
+              'call',
+              ctx,
+            ),
+          );
         if (Array.isArray(content)) for (const c of content) if (c?.type === 'tool_use') tool(s, c.name, c.input || {}, ts);
       }
     } else if (agent === 'codex') {
@@ -572,19 +584,17 @@ export function parseFile(agent: string, path: string, text: string) {
         if (!record) lastTotal = total;
         const [[model, eff], context] = (record && turns.get(p.turn_id)) || [turn, ctx];
         const cached = u.cached_input_tokens || 0;
-        (record ? s.calls : counts).push([
-          ts,
-          model || '?',
-          eff,
-          Math.max(0, (u.input_tokens || 0) - cached),
-          cached,
-          u.cache_write_input_tokens || 0,
-          u.output_tokens || 0,
-          u.reasoning_output_tokens || 0,
-          null,
-          0,
-          context,
-        ]);
+        (record ? s.spans : counts).push(
+          span(
+            ts,
+            model || '?',
+            eff,
+            [Math.max(0, (u.input_tokens || 0) - cached), cached, u.cache_write_input_tokens || 0, u.output_tokens || 0, u.reasoning_output_tokens || 0],
+            null,
+            'call',
+            context,
+          ),
+        );
       } else if (t === 'response_item') {
         if (p.type === 'message' && p.role === 'developer') for (const c of p.content || []) hook(s, c?.text, ts);
         if (p.type === 'message' && p.role === 'user') {
@@ -621,19 +631,10 @@ export function parseFile(agent: string, path: string, text: string) {
           const cr = u.cacheReadTokens || 0;
           const mid = s.id + ':' + d.id;
           if (!records.has(mid))
-            records.set(mid, [
-              ts,
-              d.model || '?',
-              null,
-              Math.max(0, (u.inputTokens || 0) - cr),
-              cr,
-              u.cacheWriteTokens || 0,
-              u.outputTokens || 0,
-              0,
+            records.set(
               mid,
-              0,
-              ctx,
-            ]);
+              span(ts, d.model || '?', null, [Math.max(0, (u.inputTokens || 0) - cr), cr, u.cacheWriteTokens || 0, u.outputTokens || 0, 0], mid, 'call', ctx),
+            );
         }
         for (const c of content) if (c?.type === 'tool_use') tool(s, c.name, c.input || {}, ts);
       }
@@ -641,8 +642,8 @@ export function parseFile(agent: string, path: string, text: string) {
   }
   if (agent === 'claude') s.id = s.subagent ? (s.sid || '?') + ':' + s.id : s.sid || s.id;
   if (agent === 'codex') {
-    if (!s.calls.length) s.calls = counts;
-  } else s.calls = Array.from(records.values()).sort((a, b) => (a[0] || 0) - (b[0] || 0));
+    if (!s.spans.length) s.spans = counts;
+  } else s.spans = Array.from(records.values()).sort((a, b) => (a.ts || 0) - (b.ts || 0));
   return finish(s, first);
 }
 export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
@@ -679,18 +680,15 @@ export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
   }
   delete s.tool_count;
   s.discussion_read ??= null;
-  s.calls = [
-    [
+  s.spans = [
+    span(
       s.start,
       r.model || 'unknown',
       null,
-      r.input_tokens || 0,
-      r.cache_read_tokens || 0,
-      r.cache_write_tokens || 0,
-      r.output_tokens || 0,
-      r.reasoning_tokens || 0,
+      [r.input_tokens || 0, r.cache_read_tokens || 0, r.cache_write_tokens || 0, r.output_tokens || 0, r.reasoning_tokens || 0],
       null,
-    ],
+      'aggregate',
+    ),
   ];
   return finish(s, first);
 }
@@ -751,7 +749,7 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
       u.forEach((n, i) => (sum[i] += n));
       if (u.some((n) => n > 0)) {
         const variant = d.model?.variant;
-        s.calls.push([ts, modelName(d.model) || '?', variant && variant !== 'default' ? variant : null, u[0], u[1], u[2], u[3] + u[4], u[4], 'oc:' + m.id]);
+        s.spans.push(span(ts, modelName(d.model) || '?', variant && variant !== 'default' ? variant : null, [u[0], u[1], u[2], u[3] + u[4], u[4]], 'oc:' + m.id, 'call'));
       }
     }
     for (const p of (byMessage.get(m.id || '') || []).sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0))) {
@@ -770,7 +768,7 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
   const rest = [r.tokens_input, r.tokens_cache_read, r.tokens_cache_write, r.tokens_output, r.tokens_reasoning].map((n, i) => Math.max(0, (n || 0) - sum[i]));
   if (rest.some((n) => n > 0)) {
     const model = json(r.model);
-    s.calls.unshift([s.start, modelName(model) || '?', null, rest[0], rest[1], rest[2], rest[3] + rest[4], rest[4], 'oc:' + r.id + ':rest']);
+    s.spans.unshift(span(s.start, modelName(model) || '?', null, [rest[0], rest[1], rest[2], rest[3] + rest[4], rest[4]], 'oc:' + r.id + ':rest', 'residual'));
   }
   delete s.tool_count;
   s.discussion_read ??= null;

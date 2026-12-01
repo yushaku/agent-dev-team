@@ -54,11 +54,14 @@ test('Command Code counts one call per assistant message, input minus cache, and
   assert.equal(s.id, 'cc-session');
   assert.equal(s.cwd, '/repo/team');
   assert.equal(s.start, Date.parse(at(1)) / 1000);
-  assert.equal(s.calls.length, 2, 'one per distinct assistant message id');
-  assert.deepEqual(s.calls[0].slice(1, 8), ['deepseek/deepseek-v4.1-flash', null, 60, 40, 5, 10, 0]);
-  assert.equal(s.calls[0][8], 'cc-session:a1', 'the call id is scoped to its session');
+  assert.equal(s.spans.length, 2, 'one per distinct assistant message id');
+  assert.deepEqual(
+    { model: s.spans[0].model, effort: s.spans[0].effort, tokens: s.spans[0].tokens },
+    { model: 'deepseek/deepseek-v4.1-flash', effort: null, tokens: { fresh: 60, cacheRead: 40, cacheWrite: 5, output: 10, reasoning: 0 } },
+  );
+  assert.equal(s.spans[0].key, 'cc-session:a1', 'the call id is scoped to its session');
   assert.equal(
-    s.calls.reduce((n, c) => n + c[3] + c[4] + c[5] + c[6], 0),
+    s.spans.reduce((n, c) => n + c.tokens.fresh + c.tokens.cacheRead + c.tokens.cacheWrite + c.tokens.output, 0),
     255,
   );
   assert.equal(s.role_line, 'builder');

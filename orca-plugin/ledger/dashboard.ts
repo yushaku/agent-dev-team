@@ -135,8 +135,9 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       branches = new Map<string, Segment>();
     // A team solo session (senior or qc) is its Run's coordinator by markers and the worker of its own Task.
     const senior = s.skills.map((e) => e[0]).find((n) => SOLO.includes(n));
-    for (const call of s.calls.sort((a, b) => (a[0] || 0) - (b[0] || 0))) {
-      const [ts, model, eff, fin, cr, cw, out, reason, mid, , ctx = { cwd: s.cwd, branch: s.branch }] = call;
+    for (const call of s.spans.sort((a, b) => (a.ts || 0) - (b.ts || 0))) {
+      const { ts, model, effort: eff, key: mid, context: ctx = { cwd: s.cwd, branch: s.branch } } = call,
+        { fresh: fin, cacheRead: cr, cacheWrite: cw, output: out, reasoning: reason } = call.tokens;
       if (mid) {
         const key = JSON.stringify([s.agent, mid]);
         if (seen.has(key)) continue;
@@ -265,8 +266,8 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
           branch: ctx.branch,
           run_id: rid ?? null,
           role,
-          start: (call.length > 10 ? ts : s.start) ?? ts,
-          end: (call.length > 10 ? ts : s.end) ?? ts,
+          start: (call.context ? ts : s.start) ?? ts,
+          end: (call.context ? ts : s.end) ?? ts,
           total: 0,
           skills: dict(),
           hooks: dict(),

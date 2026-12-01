@@ -69,7 +69,7 @@ test('archived sessions and snapshots match Python across branch changes, append
   const all = () => store.db.prepare('SELECT data FROM dashboard_sessions WHERE version=? ORDER BY source').all(PARSER_VERSION);
   const before = all();
   assert.equal(before.length, 2);
-  assert.equal(JSON.parse(String(before[1].data)).calls.at(-1)[3], 19);
+  assert.equal(JSON.parse(String(before[1].data)).spans.at(-1).tokens.fresh, 19);
   store.db.exec('UPDATE dashboard_cursor SET version=0; UPDATE dashboard_sessions SET version=0');
   refresh();
   assert.deepEqual(all(), before);
@@ -365,7 +365,14 @@ test('OpenCode sessions come from its SQLite tables and follow rows updated in p
     ['tdd', 'qc'],
     'OpenCode 2 names the skill in input.id',
   );
-  assert.deepEqual(parsed.calls.at(-1).slice(1, 9), ['p/m', 'high', 10, 5, 0, 4, 1, 'oc:a1']);
+  assert.deepEqual(parsed.spans.at(-1), {
+    ts: parsed.spans.at(-1).ts,
+    model: 'p/m',
+    effort: 'high',
+    tokens: { fresh: 10, cacheRead: 5, cacheWrite: 0, output: 4, reasoning: 1 },
+    key: 'oc:a1',
+    kind: 'call',
+  });
 });
 
 test('query worker follows appended history without HTTP requests', async (t) => {
@@ -380,7 +387,7 @@ test('query worker follows appended history without HTTP requests', async (t) =>
     while (Date.now() < until) {
       if (store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='dashboard_sessions'").get()) {
         const row = store.db.prepare('SELECT data FROM dashboard_sessions WHERE version=?').get(PARSER_VERSION);
-        if (row && JSON.parse(String(row.data)).calls.length === count) return;
+        if (row && JSON.parse(String(row.data)).spans.length === count) return;
       }
       await new Promise((done) => setTimeout(done, 25));
     }
