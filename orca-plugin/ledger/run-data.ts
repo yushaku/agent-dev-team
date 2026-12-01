@@ -17,13 +17,7 @@ type Routing = RunTask['routing'][number];
 /** A task as runData builds it; the dashboard adds `tokens`. */
 export type OrcaTask = Omit<RunTask, 'tokens'> & Partial<Pick<RunTask, 'tokens'>>;
 type Enrichment =
-  | 'tokens'
-  | 'window_tokens'
-  | 'orchestrator_by_agent'
-  | 'orchestrator_tokens'
-  | 'worker_tokens'
-  | 'orchestrator_activity'
-  | 'fix_tokens_by_cause';
+  'tokens' | 'window_tokens' | 'orchestrator_by_agent' | 'orchestrator_tokens' | 'worker_tokens' | 'orchestrator_activity' | 'fix_tokens_by_cause';
 /** A run as runData builds it; the dashboard adds the token fields. */
 export type OrcaRun = Omit<DashboardRun, Enrichment | 'tasks'> & Partial<Pick<DashboardRun, Enrichment>> & { tasks: OrcaTask[] };
 export type OrcaDispatch = {

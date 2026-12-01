@@ -1,0 +1,28 @@
+{
+  "tabWidth": 2,
+  "printWidth": 160,
+  "singleQuote": true,
+  "semi": true,
+  "overrides": [
+    {
+      "files": ["dashboard-web/**"],
+      "options": {
+        "singleQuote": false
+      }
+    },
+    {
+      "files": ["src/**", "tests/**", "dashboard-web/js/orca-*.js"],
+      "options": {
+        "singleQuote": true,
+        "semi": false
+      }
+    },
+    {
+      "files": ["tests/frontend.impl.mjs"],
+      "options": {
+        "singleQuote": false,
+        "semi": true
+      }
+    }
+  ]
+}

@@ -171,8 +171,10 @@ export async function snapshot(store: Store, binary: string, errors: string[]) {
           next = upcoming ?? now + (terminal ? 1440 : 60) * minute;
         }
         store.db
-          .prepare(`INSERT OR REPLACE INTO orca_runs
-          (id,entry_hash,terminal,paths,last_polled_at,settled_since,next_poll_at) VALUES(?,?,?,?,?,?,?)`)
+          .prepare(
+            `INSERT OR REPLACE INTO orca_runs
+          (id,entry_hash,terminal,paths,last_polled_at,settled_since,next_poll_at) VALUES(?,?,?,?,?,?,?)`,
+          )
           .run(id, entry, Number(terminal), JSON.stringify(cache), now, since, next);
       }
       for (const id of failed) store.db.prepare('DELETE FROM orca_runs WHERE id=?').run(id);

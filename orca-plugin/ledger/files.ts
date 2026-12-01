@@ -147,8 +147,10 @@ export function ingestFile(store: Store, kind: string, path: string) {
       if (!checksum) {
         // Old ledgers already contain the committed bytes needed for this first comparison.
         const tails = store.db
-          .prepare(`SELECT substr(bytes,-64) AS tail FROM versions JOIN archive.blobs USING(hash)
-          WHERE source=? AND generation=? ORDER BY CAST(item AS INTEGER) DESC LIMIT 64`)
+          .prepare(
+            `SELECT substr(bytes,-64) AS tail FROM versions JOIN archive.blobs USING(hash)
+          WHERE source=? AND generation=? ORDER BY CAST(item AS INTEGER) DESC LIMIT 64`,
+          )
           .all(id, cursor.generation);
         checksum = hash(Buffer.concat(tails.reverse().map((r) => Buffer.from(r.tail as Uint8Array))).subarray(-64));
       }

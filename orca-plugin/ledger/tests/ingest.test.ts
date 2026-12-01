@@ -71,9 +71,11 @@ echo "{\\"id\\":$$,\\"result\\":$result}"
     },
     history(kind: string) {
       return store.db
-        .prepare(`SELECT generation,item,bytes FROM ingest_log
+        .prepare(
+          `SELECT generation,item,bytes FROM ingest_log
         JOIN sources ON sources.id=ingest_log.source JOIN archive.blobs USING(hash)
-        WHERE kind=? ORDER BY ingest_log.id`)
+        WHERE kind=? ORDER BY ingest_log.id`,
+        )
         .all(kind)
         .map((r) => ({
           gen: r.generation,

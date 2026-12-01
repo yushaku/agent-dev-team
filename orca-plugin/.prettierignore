@@ -1,0 +1,7 @@
+node_modules/
+.orca/
+dashboard-web/vendor/
+ledger/tests/golden/
+ledger/tests/fixtures/
+*.md
+pnpm-lock.yaml

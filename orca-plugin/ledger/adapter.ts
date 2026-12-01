@@ -14,9 +14,7 @@ export type SqliteTable = {
 };
 export type FileFilter = { extension: string /** File names to skip. */; exclude?: RegExp };
 export type Capture =
-  | ({ strategy: 'jsonl-append' } & FileFilter)
-  | ({ strategy: 'json-whole' } & FileFilter)
-  | { strategy: 'sqlite-tables'; tables: SqliteTable[] };
+  ({ strategy: 'jsonl-append' } & FileFilter) | ({ strategy: 'json-whole' } & FileFilter) | { strategy: 'sqlite-tables'; tables: SqliteTable[] };
 
 import type { Session, ToolEvent } from './session.ts';
 

@@ -32,8 +32,8 @@ export const pi: AgentAdapter = {
   parse(path, text) {
     const s = newSession('pi', basename(path).replace(/\.jsonl?$/, ''));
     let first = '',
-      ctx: Context = { cwd: null, branch: null },
-      turn: (string | null)[] = [null, null];
+      ctx: Context = { cwd: null, branch: null };
+    const turn: (string | null)[] = [null, null];
     const records = new Map<string, Span>();
     // A Run counts when its `orca orchestration run-create` call (also nested in a tool result) came back with a receipt.
     const piRunCreates = new Set<string>();

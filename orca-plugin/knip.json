@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/worker.ts",
+    "src/protocol.ts",
+    "src/ledger-host.ts",
+    "ledger/daemon.ts",
+    "ledger/run-report.ts",
+    "ledger/api-worker.ts",
+    "ledger/cli-worker.ts",
+    "dashboard-web/js/main.js",
+    "**/*.test.{ts,mjs}",
+    "tests/frontend.impl.mjs",
+    "ledger/tests/*-child.ts",
+    "scripts/*.mjs",
+    "ledger/api.ts",
+    "ledger/ingest.ts"
+  ],
+  "project": ["src/**", "ledger/**", "dashboard-web/js/**", "tests/**", "scripts/**", "*.config.mjs"],
+  "ignore": ["ledger/tests/fixtures/**", "ledger/tests/golden/**", ".orca/**", "dashboard-web/vendor/**"],
+  "ignoreBinaries": ["orca"],
+  "ignoreUnresolved": ["orca", "orca/worker", "orca/testing", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing"],
+  "ignoreDependencies": ["orca"]
+}

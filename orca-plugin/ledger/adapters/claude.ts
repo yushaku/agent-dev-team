@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
-  type Context,
   type Session,
   type Span,
   type Time,
@@ -46,8 +45,7 @@ export const claude: AgentAdapter = {
     const s = newSession('claude', basename(path).replace(/\.jsonl?$/, ''));
     s.sid = null;
     s.subagent = path.includes('/subagents/');
-    let first = '',
-      ctx: Context = { cwd: null, branch: null };
+    let first = '';
     const records = new Map<string, Span>();
     for (const line of text.split('\n')) {
       const d = json(line);
@@ -64,7 +62,7 @@ export const claude: AgentAdapter = {
       s.cwd ||= d.cwd ?? null;
       s.branch ||= d.gitBranch ?? null;
       s.originator ||= d.entrypoint ?? null;
-      ctx = branch(s, ts, d.cwd, d.gitBranch);
+      const ctx = branch(s, ts, d.cwd, d.gitBranch);
       const m = d.message || {},
         content = m.content;
       if (t === 'user') {

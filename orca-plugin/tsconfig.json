@@ -4,7 +4,8 @@
     "noEmit": true,
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "typeRoots": [".orca/types", "node_modules/@types"],
-    "types": ["orca", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing", "node"]
+    "types": ["orca", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing", "node"],
+    "strict": true
   },
   "include": ["src", "ledger"]
 }

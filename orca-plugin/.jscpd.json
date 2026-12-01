@@ -1,0 +1,9 @@
+{
+  "threshold": 0,
+  "minLines": 10,
+  "minTokens": 80,
+  "format": ["typescript", "javascript"],
+  "ignore": ["**/node_modules/**", "**/.orca/**", "**/vendor/**", "**/fixtures/**", "**/golden/**"],
+  "reporters": ["console"],
+  "absolute": false
+}

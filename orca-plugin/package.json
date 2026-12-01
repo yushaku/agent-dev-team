@@ -4,13 +4,33 @@
   "description": "Dev tools only (format, lint, typecheck). The plugin has no runtime dependencies.",
   "type": "module",
   "scripts": {
-    "lint": "biome ci --error-on-warnings .",
-    "format": "biome check --write .",
-    "typecheck": "orca plugin types . > /dev/null && tsc -p ."
+    "lint": "orca plugin types . > /dev/null && eslint . --max-warnings 0",
+    "lint:fix": "orca plugin types . > /dev/null && eslint . --fix --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "orca plugin types . > /dev/null && tsc -p .",
+    "check:loosening": "node scripts/check-loosening.mjs",
+    "check:unused": "knip",
+    "check:duplicates": "jscpd --config .jscpd.json src ledger dashboard-web/js tests scripts",
+    "test:quality": "node --test scripts/*.check.mjs",
+    "check": "pnpm check:loosening && pnpm lint && pnpm typecheck && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm test:quality"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@eslint/js": "10.0.1",
     "@types/node": "24.19.2",
-    "typescript": "5.9.3"
-  }
+    "eslint": "10.16.0",
+    "eslint-import-resolver-typescript": "4.4.5",
+    "eslint-plugin-boundaries": "7.4.5",
+    "eslint-plugin-import-x": "4.18.1",
+    "eslint-plugin-sonarjs": "4.2.3",
+    "eslint-plugin-unicorn": "80.0.0",
+    "eslint-plugin-unused-imports": "4.4.1",
+    "globals": "17.14.0",
+    "jscpd": "5.4.3",
+    "knip": "6.49.0",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  },
+  "packageManager": "pnpm@11.9.0"
 }
