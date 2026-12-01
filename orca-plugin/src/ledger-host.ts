@@ -1,3 +1,5 @@
+import { sequence } from '../ledger/iteration.ts'
+import { required, object, parse } from '../ledger/json.ts'
 // Hosts the ledger in the plugin worker: ingest (one pass now, one every 60 s, one soon after agent or
 // workspace events) and the in-process dashboard API the panel's requests read. It opens no port (ADR 0002).
 //
@@ -20,7 +22,7 @@ type Api = {
   events: { on(event: string, handler: () => void): unknown }
 }
 type Closing = { close(): Promise<void> }
-type Handler = (req: { method?: string; headers?: Record<string, string | undefined> }, url: URL) => unknown | Promise<unknown>
+type Handler = (req: { method?: string; headers?: Record<string, string | undefined> }, url: URL) => unknown
 
 const here = (path: string) => new URL(path, import.meta.url)
 const importFile = (file: string): Promise<unknown> => import(/* @vite-ignore */ here('../ledger/' + file).href)
@@ -49,45 +51,56 @@ export const setDataSource = (fn?: (days: number) => Promise<Record<string, unkn
 export function describeFailure(status: number, body: string): string {
   let loading = false
   try {
-    loading = status === 503 && JSON.parse(body)?.loading === true
+    loading = status === 503 && object(parse(body)).loading === true
   } catch {
     /* plain text: a failure, not loading */
   }
-  if (loading) return 'HTTP 503, đang tải'
+  if (loading) {
+    return 'HTTP 503, đang tải'
+  }
   const text = body.trim().replace(/\s+/g, ' ').slice(0, 120)
-  return `HTTP ${status}${text ? `: ${text}` : ''}`
+  return `HTTP ${String(status)}${text ? `: ${text}` : ''}`
 }
 
 /** One GET of the in-process API (no network hop): the status and the body text. */
 async function callApi(pathWithQuery: string): Promise<{ status: number; body: string }> {
   const route = apiRoutes?.[pathWithQuery.split('?')[0]]
-  if (!route) return { status: 0, body: apiError ?? 'chưa khởi động' }
+  if (!route) {
+    return { status: 0, body: apiError ?? 'chưa khởi động' }
+  }
   const res = (await route({ method: 'GET', headers: { host: '127.0.0.1' } }, new URL('http://127.0.0.1' + pathWithQuery))) as Response
   return { status: res.status, body: await res.text() }
 }
 
 /** The dashboard snapshot for the panels, read from the in-process API. */
 export async function dashboardData(days: number): Promise<Record<string, unknown>> {
-  if (override) return override(days)
-  const { status, body } = await callApi(`/api/data?days=${days}`)
-  if (status !== 200) throw Object.assign(new Error(`Dashboard API chưa sẵn sàng (${status ? describeFailure(status, body) : body}).`), { code: 'offline' })
+  if (override) {
+    return override(days)
+  }
+  const { status, body } = await callApi(`/api/data?days=${String(days)}`)
+  if (status !== 200) {
+    throw Object.assign(new Error(`Dashboard API chưa sẵn sàng (${status ? describeFailure(status, body) : body}).`), { code: 'offline' })
+  }
   return JSON.parse(body) as Record<string, unknown>
 }
 
 /** A skill's document for the panel's skill sheet (`/api/team/skill?name=`); a refusal keeps its HTTP status in the error code. */
 export async function skillDoc(name: string): Promise<Record<string, unknown>> {
   const { status, body } = await callApi('/api/team/skill?name=' + encodeURIComponent(name))
-  if (status !== 200) throw Object.assign(new Error(status ? body : `Dashboard API chưa sẵn sàng (${body}).`), { code: status ? 'http_' + status : 'offline' })
+  if (status !== 200) {
+    throw Object.assign(new Error(status ? body : `Dashboard API chưa sẵn sàng (${body}).`), { code: status ? 'http_' + String(status) : 'offline' })
+  }
   return JSON.parse(body) as Record<string, unknown>
 }
 
 /** The discovered CLI tools for the panel's CLI tools tab (`/api/cli-tools`). */
 export async function cliTools(): Promise<Record<string, unknown>> {
   const { status, body } = await callApi('/api/cli-tools')
-  if (status !== 200)
+  if (status !== 200) {
     throw Object.assign(new Error(status ? describeFailure(status, body) : `Dashboard API chưa sẵn sàng (${body}).`), {
-      code: status ? 'http_' + status : 'offline',
+      code: status ? 'http_' + String(status) : 'offline',
     })
+  }
   return JSON.parse(body) as Record<string, unknown>
 }
 
@@ -115,14 +128,16 @@ async function teardown() {
   ingest = undefined
   apiError = undefined
   const failures: unknown[] = []
-  for (const stop of [() => a?.close(), () => i?.stop()]) {
+  for await (const stop of sequence([() => a?.close(), () => i?.stop()])) {
     try {
       await stop()
     } catch (e) {
       failures.push(e)
     }
   }
-  if (failures.length) throw failures[0]
+  if (failures.length) {
+    throw failures[0]
+  }
 }
 
 /**
@@ -134,7 +149,9 @@ export function run(orca: Api): Promise<void> {
   const mine = ++generation
   const cancelled = () => mine !== generation
   return enqueue(async () => {
-    if (disabled()) return
+    if (disabled()) {
+      return
+    }
     try {
       // Modules first, before any resource is opened: the optional API import can fail or be slow, and a
       // deactivation that arrives meanwhile must find nothing started.
@@ -143,36 +160,47 @@ export function run(orca: Api): Promise<void> {
         (e: unknown) => ({ e }),
       )
       const [ing, api] = await Promise.all([load<IngestApi>('ingest.ts'), optional])
-      if (cancelled()) return
+      if (cancelled()) {
+        return
+      }
       await teardown() // the previous activation's host, if it got as far as starting one
-      if (cancelled()) return
+      if (cancelled()) {
+        return
+      }
       ingest = ing
       const state = ing.start({
         host: 'orca-plugin',
-        onPass: (p: Pass) => orca.log(`ledger pass (${p.reason}) ${p.ms} ms, ${p.errors.length} errors${p.errors[0] ? `: ${p.errors[0]}` : ''}`),
+        onPass: (p: Pass) => {
+          orca.log(`ledger pass (${p.reason}) ${String(p.ms)} ms, ${String(p.errors.length)} errors${p.errors[0] ? `: ${p.errors[0]}` : ''}`)
+        },
       })
       // The dashboard API is a separate concern: if its module cannot load or it cannot start, ingest still runs.
       try {
-        if ('e' in api) throw api.e
-        const e = (globalThis as Env).process!.env
+        if ('e' in api) {
+          throw api.e
+        }
+        const e = required((globalThis as Env).process).env
         e.AGENT_TEAM_HOME ||= `${env('HOME') ?? ''}/.agents/teams`
         const created = api.m.createApi(state.home)
         apiHandle = created
-        apiRoutes = created.routes as Record<string, Handler>
+        apiRoutes = created.routes
       } catch (e) {
         apiError = String(e).split('\n')[0]
         orca.log(`dashboard API not started: ${apiError}`)
       }
-      for (const event of ['agent.status.changed', 'workspace.created', 'workspace.removed'])
+      for (const event of ['agent.status.changed', 'workspace.created', 'workspace.removed']) {
         orca.events.on(event, () => {
-          if (!cancelled()) ing.trigger(event)
+          if (!cancelled()) {
+            ing.trigger(event)
+          }
         })
+      }
     } catch (e) {
-      orca.log(`ledger host failed to start: ${e}`)
+      orca.log(`ledger host failed to start: ${String(e)}`)
       try {
         await teardown()
       } catch (again) {
-        orca.log(`cleanup after the failed start also failed: ${again}`)
+        orca.log(`cleanup after the failed start also failed: ${String(again)}`)
       } // nothing stays half started
     }
   })

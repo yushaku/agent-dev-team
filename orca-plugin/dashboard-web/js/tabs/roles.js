@@ -14,12 +14,16 @@ export function roleStats(S) {
         effHi = 0;
       X.forEach((s) => {
         const r = s.routing;
-        if (!r) return;
+        if (!r) {
+          return;
+        }
         if (r.agent !== s.agent || (r.model && !(s.model || "").toLowerCase().includes(r.model.toLowerCase()))) {
           mismatch++;
           return;
         }
-        if (r.model && EFF.includes(r.effort) && EFF.includes(s.effort) && EFF.indexOf(s.effort) > EFF.indexOf(r.effort)) effHi++;
+        if (r.model && EFF.includes(r.effort) && EFF.includes(s.effort) && EFF.indexOf(s.effort) > EFF.indexOf(r.effort)) {
+          effHi++;
+        }
       });
       const mix = {};
       X.forEach((s) =>
@@ -58,16 +62,9 @@ export function renderRoles(S) {
                 ? (r.def.selected ? "Tier đã chọn: " : "Tier mặc định: ") + r.def.tier + (r.def.agent ? ", " + (AG[r.def.agent] || r.def.agent) : "")
                 : "Không có tier mặc định",
               r.unverified ? r.unverified + " phiên chưa đối chiếu model" : null,
-              r.mismatch ? "▲ " + r.mismatch + " phiên khác model/agent đã chọn" : r.effHi ? "▲ " + r.effHi + " phiên effort cao hơn cấu hình" : null,
+              routingWarning(r),
             ],
-            right: [{ t: fmt(r.total) }].concat(
-              r.def?.tier ? [{ t: r.def.tier, color: "var(--subtext0)" }] : [],
-              r.mismatch
-                ? [{ t: "▲ " + r.mismatch + (W < 520 ? "" : " khác model"), color: "var(--red)" }]
-                : r.effHi
-                  ? [{ t: "▲ " + r.effHi + (W < 520 ? "" : " effort cao"), color: "var(--yellow)" }]
-                  : [],
-            ),
+            right: [{ t: fmt(r.total) }].concat(r.def?.tier ? [{ t: r.def.tier, color: "var(--subtext0)" }] : [], routingIndicators(r, W)),
           })),
           xTitle: "Token",
           aria: "Thanh ngang token theo vai",
@@ -77,4 +74,24 @@ export function renderRoles(S) {
       .map((k) => ({ name: mixName(k), color: mixCol(k) }))
       .concat(groupLegend([...new Set(R.map((r) => groupOf(r.role)))]).map((l) => ({ name: "Nhóm " + l.name, color: l.color }))),
   });
+}
+
+function routingIndicators(r, W) {
+  if (r.mismatch) {
+    return [{ t: "▲ " + r.mismatch + (W < 520 ? "" : " khác model"), color: "var(--red)" }];
+  }
+  if (r.effHi) {
+    return [{ t: "▲ " + r.effHi + (W < 520 ? "" : " effort cao"), color: "var(--yellow)" }];
+  }
+  return [];
+}
+
+function routingWarning(r) {
+  if (r.mismatch) {
+    return "▲ " + r.mismatch + " phiên khác model/agent đã chọn";
+  }
+  if (r.effHi) {
+    return "▲ " + r.effHi + " phiên effort cao hơn cấu hình";
+  }
+  return null;
 }

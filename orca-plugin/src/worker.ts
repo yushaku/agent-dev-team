@@ -9,7 +9,7 @@ const KEEP_SNAPSHOTS = 3
 const lifetime = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
 
 export default function activate(orca: OrcaWorkerApi): void {
-  void hostLedger(orca as never)
+  void hostLedger(orca)
   /** Snapshots held for chunked pickup (this activation only); the panel reads one right after opening it. */
   const snapshots = new Map<string, { days: number; pieces: string[] }>()
   const epoch = lifetime()
@@ -18,33 +18,41 @@ export default function activate(orca: OrcaWorkerApi): void {
     const n = Number.isInteger(days) && days > 0 && days <= 90 ? days : 7
     const { text, bytes, bodyCap } = prepare(await dashboardData(n))
     const pieces = chunks(text)
-    const id = `${epoch}.${++serial}`
+    const id = `${epoch}.${String(++serial)}`
     snapshots.set(id, { days: n, pieces })
-    for (const old of [...snapshots.keys()].slice(0, -KEEP_SNAPSHOTS)) snapshots.delete(old)
-    orca.log(`tasks.open days=${n} ${bytes} bytes in ${pieces.length} chunks, message bodies cut to ${bodyCap}`)
+    for (const old of [...snapshots.keys()].slice(0, -KEEP_SNAPSHOTS)) {
+      snapshots.delete(old)
+    }
+    orca.log(`tasks.open days=${String(n)} ${String(bytes)} bytes in ${String(pieces.length)} chunks, message bodies cut to ${String(bodyCap)}`)
     return { id, days: n, chunks: pieces.length, bytes }
   })
   orca.panels.handle('team.skill', async ({ name }) => {
-    const doc = await skillDoc(String(name ?? ''))
+    const doc = await skillDoc(name)
     // One reply may not pass 1 MiB: say so specifically instead of letting the bridge fail it generically.
     const size = new TextEncoder().encode(JSON.stringify({ output: doc })).length
-    if (size > REPLY_LIMIT)
-      throw Object.assign(new Error(`Tài liệu của skill quá lớn để mở trong panel (${size} byte, tối đa ${REPLY_LIMIT}).`), {
+    if (size > REPLY_LIMIT) {
+      throw Object.assign(new Error(`Tài liệu của skill quá lớn để mở trong panel (${String(size)} byte, tối đa ${String(REPLY_LIMIT)}).`), {
         code: 'too_large',
       })
+    }
     return doc
   })
   orca.panels.handle('cli.tools', async () => {
     const out = await cliTools()
     const size = new TextEncoder().encode(JSON.stringify({ output: out })).length
-    if (size > REPLY_LIMIT)
-      throw Object.assign(new Error(`Danh sách CLI tools quá lớn để mở trong panel (${size} byte, tối đa ${REPLY_LIMIT}).`), { code: 'too_large' })
+    if (size > REPLY_LIMIT) {
+      throw Object.assign(new Error(`Danh sách CLI tools quá lớn để mở trong panel (${String(size)} byte, tối đa ${String(REPLY_LIMIT)}).`), {
+        code: 'too_large',
+      })
+    }
     return out
   })
-  orca.panels.handle('tasks.chunk', async ({ id, index }) => {
+  orca.panels.handle('tasks.chunk', ({ id, index }) => {
     const chunk = snapshots.get(id)?.pieces[index]
-    if (chunk === undefined) throw Object.assign(new Error('snapshot expired'), { code: 'expired' })
-    return { id, chunk }
+    if (chunk === undefined) {
+      throw Object.assign(new Error('snapshot expired'), { code: 'expired' })
+    }
+    return Promise.resolve({ id, chunk })
   })
 }
 

@@ -32,7 +32,9 @@ export function renderOverview(S) {
     const totals = zeroAg();
     S.forEach((s) => {
       const v = bval(s, b);
-      if (v) totals[s.agent] += v[0] + v[1] + v[2] + v[3];
+      if (v) {
+        totals[s.agent] += v[0] + v[1] + v[2] + v[3];
+      }
     });
     return totals;
   });

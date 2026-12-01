@@ -7,12 +7,14 @@ const SEARCH_VIEWS = {
 };
 let searchView = "agent";
 export function setSearchView(view) {
-  if (!Object.hasOwn(SEARCH_VIEWS, view)) return false;
+  if (!Object.hasOwn(SEARCH_VIEWS, view)) {
+    return false;
+  }
   searchView = view;
   return true;
 }
 
-export const KINDS = [
+const KINDS = [
   ["codegraph", "Codegraph", "var(--green)"],
   ["rg", "rg", "var(--blue)"],
   ["grep", "grep", "var(--peach)"],
@@ -33,10 +35,15 @@ const cnt = (o, k) => o?.[k] || 0;
 const total = (o) => KINDS.reduce((a, [k]) => a + cnt(o, k), 0);
 
 export function toggleSearchKind(kind) {
-  if (!KINDS.some(([k]) => k === kind)) return false;
+  if (!KINDS.some(([k]) => k === kind)) {
+    return false;
+  }
   const hidden = new Set(hiddenKinds());
-  if (hidden.has(kind)) hidden.delete(kind);
-  else hidden.add(kind);
+  if (hidden.has(kind)) {
+    hidden.delete(kind);
+  } else {
+    hidden.add(kind);
+  }
   state.searchHidden = [...hidden];
   return true;
 }
@@ -45,10 +52,14 @@ function group(S, key) {
   const by = {};
   S.forEach((s) => {
     const g = key(s);
-    if (!g) return;
+    if (!g) {
+      return;
+    }
     const r = by[g] || (by[g] = { search: {}, sessions: 0, cg: 0, sym: 0 });
     r.sessions++;
-    if (cnt(s.search, "codegraph")) r.cg++;
+    if (cnt(s.search, "codegraph")) {
+      r.cg++;
+    }
     r.sym += cnt(s.search, "rg_symbol"); // not in KINDS: no bar segment, not in totals
     KINDS.forEach(([k]) => {
       r.search[k] = cnt(r.search, k) + cnt(s.search, k);
@@ -107,10 +118,14 @@ function bars(id, rows, title, caption, o = {}) {
 
 export function renderTaskRoleSearch(S0) {
   const section = $("#task-search");
-  if (!section) return;
+  if (!section) {
+    return;
+  }
   const scoped = state.repo || state.runF || state.wt; // whole-team totals mix every project, so wait for a scope
   section.hidden = !scoped;
-  if (!scoped) return;
+  if (!scoped) {
+    return;
+  }
   bars(
     "#c-task-search",
     group(S0 || sessionsF(), (s) => s.role),

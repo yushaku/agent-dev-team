@@ -1,4 +1,7 @@
 import { $, esc } from "../lib/charts.js";
+const cliMessage = "#cli-message";
+const cliSource = "#cli-source";
+const cliRefresh = "#cli-refresh";
 
 let data = null,
   loading = false,
@@ -25,7 +28,9 @@ function packageCards(matches, inventory, search, source) {
     .filter((t) => t.source === source && keys.has(packageKey(t)))
     .forEach((t) => {
       const key = packageKey(t);
-      if (!packages.has(key)) packages.set(key, []);
+      if (!packages.has(key)) {
+        packages.set(key, []);
+      }
       packages.get(key).push(t);
     });
   const sections = (
@@ -41,7 +46,9 @@ function packageCards(matches, inventory, search, source) {
       const entries = [...packages.values()]
         .filter((tools) => kind === null || (tools[0].install_kind || "unknown") === kind)
         .sort((a, b) => (a[0].package || a[0].name).localeCompare(b[0].package || b[0].name));
-      if (!entries.length) return "";
+      if (!entries.length) {
+        return "";
+      }
       return `<section class="cli-package-section" aria-label="${label}">
       ${kind !== null ? `<h2 class="cli-package-section-title">${label} <span class="muted small">${packageCount(entries.map((tools) => tools[0]))}</span></h2>` : ""}
       <div class="cli-cards cli-package-cards">${entries
@@ -52,7 +59,15 @@ function packageCards(matches, inventory, search, source) {
             tools.find((t) => t.description && t.description_source?.startsWith(source + " · ")) ||
             tools.find((t) => t.name === name && t.description) ||
             tools.find((t) => t.description);
-          const priority = (t) => (search && t.name.toLocaleLowerCase().includes(search) ? 0 : t.name === name ? 1 : 2);
+          const priority = (t) => {
+            if (search && t.name.toLocaleLowerCase().includes(search)) {
+              return 0;
+            }
+            if (t.name === name) {
+              return 1;
+            }
+            return 2;
+          };
           const commands = tools.slice().sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name));
           const commandList = (items) =>
             `<ul class="cli-package-commands">${items
@@ -83,12 +98,16 @@ export function renderCliTools(inventory, query = "", source = "", showDependenc
   const rows = matches.filter((t) => showDependencies || t.source !== "Homebrew" || t.install_kind !== "dependency");
   const groups = new Map();
   rows.forEach((t) => {
-    if (!groups.has(t.source)) groups.set(t.source, []);
+    if (!groups.has(t.source)) {
+      groups.set(t.source, []);
+    }
     groups.get(t.source).push(t);
   });
-  if (!groups.has("Homebrew") && matches.some((t) => t.source === "Homebrew")) groups.set("Homebrew", []);
-  $("#cli-message").textContent = inventory.warnings.join(" · ");
-  $("#cli-message").hidden = !inventory.warnings.length;
+  if (!groups.has("Homebrew") && matches.some((t) => t.source === "Homebrew")) {
+    groups.set("Homebrew", []);
+  }
+  $(cliMessage).textContent = inventory.warnings.join(" · ");
+  $(cliMessage).hidden = !inventory.warnings.length;
   $("#cli-list").innerHTML = groups.size
     ? [...groups]
         .sort(([a], [b]) => sourceOrder(a, b))
@@ -103,9 +122,11 @@ export function renderCliTools(inventory, query = "", source = "", showDependenc
 }
 
 function render() {
-  if (!data) return;
-  const selected = $("#cli-source").value;
-  $("#cli-source").innerHTML =
+  if (!data) {
+    return;
+  }
+  const selected = $(cliSource).value;
+  $(cliSource).innerHTML =
     '<option value="">Mọi nguồn</option>' +
     Object.entries(data.sources)
       .filter(([name]) => !HIDDEN_SOURCES.has(name))
@@ -115,32 +136,38 @@ function render() {
         return `<option value="${esc(name)}">${esc(name)} (${packageCount(tools)})</option>`;
       })
       .join("");
-  $("#cli-source").value = selected in data.sources && !HIDDEN_SOURCES.has(selected) ? selected : "";
-  renderCliTools(data, $("#cli-query").value, $("#cli-source").value, showDependencies);
+  $(cliSource).value = selected in data.sources && !HIDDEN_SOURCES.has(selected) ? selected : "";
+  renderCliTools(data, $("#cli-query").value, $(cliSource).value, showDependencies);
 }
 
 async function load() {
-  if (loading) return;
+  if (loading) {
+    return;
+  }
   loading = true;
-  $("#cli-refresh").disabled = true;
+  $(cliRefresh).disabled = true;
   $("#cli-list").setAttribute("aria-busy", "true");
-  $("#cli-refresh").setAttribute("aria-busy", "true");
-  $("#cli-message").hidden = true;
+  $(cliRefresh).setAttribute("aria-busy", "true");
+  $(cliMessage).hidden = true;
   try {
     const response = await fetch("/api/cli-tools", { cache: "no-store" });
-    if (response.status === 413) throw new Error("danh sách CLI tools quá lớn để mở trong panel");
-    if (!response.ok) throw new Error("HTTP " + response.status);
+    if (response.status === 413) {
+      throw new Error("danh sách CLI tools quá lớn để mở trong panel");
+    }
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
     const next = await response.json();
     data = next;
     render();
   } catch (error) {
-    $("#cli-message").hidden = false;
-    $("#cli-message").textContent =
+    $(cliMessage).hidden = false;
+    $(cliMessage).textContent =
       "Không quét được CLI tools: " + error.message + (data ? ". Đang giữ kết quả lần quét trước. " : ". ") + "Bấm Quét lại để thử lại.";
   } finally {
     loading = false;
-    $("#cli-refresh").disabled = false;
-    $("#cli-refresh").setAttribute("aria-busy", "false");
+    $(cliRefresh).disabled = false;
+    $(cliRefresh).setAttribute("aria-busy", "false");
     $("#cli-list").setAttribute("aria-busy", "false");
   }
 }
@@ -149,15 +176,20 @@ export function showCliTools() {
   if (!initialized) {
     initialized = true;
     $("#cli-query").addEventListener("input", render);
-    $("#cli-source").addEventListener("change", render);
+    $(cliSource).addEventListener("change", render);
     $("#cli-list").addEventListener("change", (event) => {
-      if (event.target.id !== "cli-dependencies") return;
+      if (event.target.id !== "cli-dependencies") {
+        return;
+      }
       showDependencies = event.target.checked;
       render();
       $("#cli-dependencies")?.focus();
     });
-    $("#cli-refresh").addEventListener("click", load);
+    $(cliRefresh).addEventListener("click", load);
   }
-  if (data) render();
-  else return load();
+  if (data) {
+    render();
+  } else {
+    return load();
+  }
 }

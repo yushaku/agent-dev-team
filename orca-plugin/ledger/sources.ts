@@ -1,3 +1,5 @@
+import { required } from './json.ts';
+import { env as processEnv } from './config.ts';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -6,8 +8,8 @@ import type { Store } from './store.ts';
 
 /** Where each source lives under the home directory, from the registry. `AGENT_LEDGER_<KIND>` overrides it (cycle.ts and the dashboard use the same rule). */
 export const SOURCE_PATHS: Record<string, string> = Object.fromEntries(SOURCES.map((s) => [s.kind, s.root]));
-export const rootOf = (kind: string, env: NodeJS.ProcessEnv = process.env) =>
-  resolve(env['AGENT_LEDGER_' + kind.toUpperCase()] || join(homedir(), sourceOf(kind)!.root));
+export const rootOf = (kind: string, env: NodeJS.ProcessEnv = processEnv) =>
+  resolve(env['AGENT_LEDGER_' + kind.toUpperCase()] || join(homedir(), required(sourceOf(kind)).root));
 
 /** How each parser counts tokens, one short line for the methodology view (Vietnamese, like the rest of the page). Each source's note comes from the registry. */
 export const SOURCE_NOTES: Record<string, string> = {
@@ -27,9 +29,11 @@ export type SourceInfo = {
 };
 
 /** The roots this ledger reads, as resolved by the pass that last ran, so the dashboard shows what ingest used. */
-export function recordRoots(store: Store, env: NodeJS.ProcessEnv = process.env) {
+export function recordRoots(store: Store, env: NodeJS.ProcessEnv = processEnv) {
   const put = store.db.prepare('INSERT OR REPLACE INTO source_roots(kind,path) VALUES(?,?)');
-  for (const { kind } of SOURCES) put.run(kind, rootOf(kind, env));
+  for (const { kind } of SOURCES) {
+    put.run(kind, rootOf(kind, env));
+  }
   put.run('orca', env.AGENT_LEDGER_ORCA || 'orca');
 }
 
@@ -51,7 +55,7 @@ export function readSources(db: DatabaseSync): SourceInfo[] {
       kind,
       id: adapter?.id ?? kind,
       colour: adapter?.colour ?? null,
-      path: shown(saved.get(kind) ?? (kind === 'orca' ? process.env.AGENT_LEDGER_ORCA || 'orca' : rootOf(kind))),
+      path: shown(saved.get(kind) ?? (kind === 'orca' ? processEnv.AGENT_LEDGER_ORCA || 'orca' : rootOf(kind))),
       files: sourceOf(kind) && sourceOf(kind)?.capture.strategy !== 'sqlite-tables' ? n : null,
       present: n > 0,
       note: (kind === 'orca' ? SOURCE_NOTES.orca : sourceOf(kind)?.note) ?? '',

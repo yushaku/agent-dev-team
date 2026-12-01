@@ -4,7 +4,9 @@ import { esc, fmt, dt, sum, cut, r1, A, svg, widthOf, fig, squarify } from "../l
 const WORK_COLOURS = ["blue", "green", "peach", "sky"];
 const workColour = (key) => {
   let hash = 0;
-  for (const c of key) hash = (Math.imul(hash, 31) + c.codePointAt(0)) >>> 0;
+  for (const c of key) {
+    hash = (Math.imul(hash, 31) + c.codePointAt(0)) >>> 0;
+  }
   return `color-mix(in srgb, var(--${WORK_COLOURS[hash % WORK_COLOURS.length]}) 28%, var(--mantle))`;
 };
 
@@ -55,10 +57,11 @@ export function renderRepos(S) {
     g.push(
       `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" style="fill:var(--surface0);stroke:var(--mantle);stroke-width:3"${A({ f: "repo:" + r.repo, tip: ["Repo " + r.repo, "Tổng: " + fmt(r.a.t), r.wts.length + " nhóm công việc, " + r.a.n + " phiên", "Bấm để lọc"] })}/>`,
     );
-    if (head)
+    if (head) {
       g.push(
         `<text x="${r1(x + 8)}" y="${r1(y + 16)}" class="v" style="font-weight:600"${A({ f: "repo:" + r.repo, tip: ["Repo " + r.repo, "Bấm để lọc"] })}>${esc(cut(r.repo + " " + fmt(r.a.t), Math.floor((w - 12) / 7)))}</text>`,
       );
+    }
     squarify(
       r.wts.map((w2) => ({ v: w2.a.t, w: w2 })),
       x + 3,
@@ -71,14 +74,17 @@ export function renderRepos(S) {
       g.push(
         `<rect x="${r1(t.x)}" y="${r1(t.y)}" width="${r1(Math.max(0, t.w))}" height="${r1(Math.max(0, t.h))}" rx="3" style="fill:${workColour(wt.filter)};stroke:var(--mantle);stroke-width:2"${A({ f: wt.filter, tip: [wt.label, r.repo + " / " + wt.wt, "Tổng: " + fmt(a.t) + " token", a.n + " phiên, " + fmt(a.calls) + " lượt gọi", "Hoạt động cuối: " + dt(a.last), "Bấm để lọc nhóm công việc"] })}/>`,
       );
-      if (t.w > 56 && t.h > 22)
+      if (t.w > 56 && t.h > 22) {
         g.push(`<text x="${r1(t.x + 6)}" y="${r1(t.y + 16)}" class="v" pointer-events="none">${esc(cut(wt.label, Math.floor((t.w - 10) / 7)))}</text>`);
-      if (t.w > 56 && t.h > 40)
+      }
+      if (t.w > 56 && t.h > 40) {
         g.push(
           `<text x="${r1(t.x + 6)}" y="${r1(t.y + 32)}" class="v" style="font-weight:400" pointer-events="none">${esc(cut(wt.wt, Math.floor((t.w - 10) / 7)))}</text>`,
         );
-      if (t.w > 56 && t.h > 58)
+      }
+      if (t.w > 56 && t.h > 58) {
         g.push(`<text x="${r1(t.x + 6)}" y="${r1(t.y + 48)}" class="v" style="font-weight:400" pointer-events="none">${fmt(a.t)}</text>`);
+      }
     });
   });
   fig("#c-tree", {

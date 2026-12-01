@@ -26,7 +26,9 @@ export function runDetail(r) {
 }
 export function communicationDiagram(run, id, availableWidth = 0) {
   const events = [...(run.events || [])].sort((a, b) => a.at - b.at);
-  if (!events.length) return '<p class="muted">Chưa có sự kiện điều phối hoặc tin nhắn được ghi nhận.</p>';
+  if (!events.length) {
+    return '<p class="muted">Chưa có sự kiện điều phối hoặc tin nhắn được ghi nhận.</p>';
+  }
   const participants = new Map(),
     tasks = new Map(run.tasks.map((t) => [t.id, t]));
   const actor = (e, side) => e[side + "_actor"] || e[side];
@@ -34,12 +36,23 @@ export function communicationDiagram(run, id, availableWidth = 0) {
     ["from", "to"].forEach((side) => {
       const key = actor(e, side),
         task = tasks.get(e[side + "_task"]);
-      if (!participants.has(key)) participants.set(key, { key, label: e[side], task });
-      else if (task && !participants.get(key).task) participants.get(key).task = task;
+      if (!participants.has(key)) {
+        participants.set(key, { key, label: e[side], task });
+      } else if (task && !participants.get(key).task) {
+        participants.get(key).task = task;
+      }
     }),
   );
   const lanes = [...participants.values()].sort((a, b) => {
-    const rank = (p) => (p.key === "po" || p.label === "PO" ? 0 : p.key === "coordinator" || p.label === "Orchestrator" ? 1 : 2);
+    const rank = (p) => {
+      if (p.key === "po" || p.label === "PO") {
+        return 0;
+      }
+      if (p.key === "coordinator" || p.label === "Orchestrator") {
+        return 1;
+      }
+      return 2;
+    };
     return rank(a) - rank(b);
   });
   const L = 104,
@@ -104,12 +117,7 @@ export function renderRunTimeline(info, selectedId, role = C.state.role, contain
     taskTypes.set(label, (taskTypes.get(label) || 0) + 1);
   });
   const types = [...taskTypes].map(([kind, count]) => kind + " × " + count).join(" · ") || "Chưa có task";
-  const mailNote =
-    i.r.messages_available === false
-      ? "Không đọc được inbox; vẫn hiển thị các mốc giao việc và gate."
-      : i.r.messages_limited
-        ? "Inbox hiển thị tối đa 500 tin gần nhất."
-        : "";
+  const mailNote = inboxNote(i);
   $(container).innerHTML = `<figure class="chart" id="${esc(id)}"></figure>
     <section class="run-events" id="${esc(id)}-events" aria-labelledby="${esc(id)}-events-title"><figure class="chart"><h4 id="${esc(id)}-events-title">Điều phối &amp; trao đổi · ${events.length} sự kiện</h4>
     <div class="communication-context chart-subtitle"><p><strong>Run:</strong> ${esc(i.r.objective)}</p><p>${esc([i.r.repo, i.r.id, i.st[1]].filter(Boolean).join(" · "))}</p><p><strong>Loại task:</strong> ${esc(types)}</p></div>
@@ -117,16 +125,24 @@ export function renderRunTimeline(info, selectedId, role = C.state.role, contain
     ${communicationDiagram(i.r, id + "-event", C.widthOf(container))}</figure></section>`;
   const selectEvent = (e) => {
     const target = e.target.closest("[data-event]");
-    if (!target || (e.type === "keydown" && !["Enter", " "].includes(e.key))) return;
-    if (e.type === "keydown") e.preventDefault();
+    if (!target || (e.type === "keydown" && !["Enter", " "].includes(e.key))) {
+      return;
+    }
+    if (e.type === "keydown") {
+      e.preventDefault();
+    }
     const index = Number(target.dataset.event),
       event = events[index];
-    if (!event) return;
+    if (!event) {
+      return;
+    }
     document.querySelectorAll("#" + id + "-events [data-event]").forEach((el) => el.setAttribute("aria-pressed", el === target));
     $("#detail-title").textContent = "Chi tiết trao đổi";
     $("#detail-body").innerHTML =
       `<div class="event-message"><p><strong>${esc(EVENT_NAMES[event.kind] || "Inbox")}</strong> · ${esc(dt(event.at))} · ${esc(event.from)} → ${esc(event.to)}</p><p>${esc(event.text)}</p>${event.body ? `<p>${esc(event.body)}</p>` : ""}${i.r.coordinator_handle && [event.from_actor, event.to_actor].includes("coordinator") ? `<p><strong>Địa chỉ Orchestrator:</strong> <code>${esc(i.r.coordinator_handle)}</code></p>` : ""}</div>`;
-    if (!$("#detail").open) $("#detail").showModal();
+    if (!$("#detail").open) {
+      $("#detail").showModal();
+    }
   };
   $("#" + id + "-events").addEventListener("click", selectEvent);
   $("#" + id + "-events").addEventListener("keydown", selectEvent);
@@ -138,4 +154,14 @@ export function renderRunTimeline(info, selectedId, role = C.state.role, contain
     });
   };
   draw();
+}
+
+function inboxNote(i) {
+  if (i.r.messages_available === false) {
+    return "Không đọc được inbox; vẫn hiển thị các mốc giao việc và gate.";
+  }
+  if (i.r.messages_limited) {
+    return "Inbox hiển thị tối đa 500 tin gần nhất.";
+  }
+  return "";
 }

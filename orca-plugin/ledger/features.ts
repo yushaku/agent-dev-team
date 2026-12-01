@@ -12,7 +12,9 @@ export function featureDir(repo: string | null | undefined, branch: string | nul
   return repo && !['', '.', '..'].includes(name) ? join(repo, '.team', name) : null;
 }
 export function rounds(folder: string | null) {
-  if (!folder || !dir(join(folder, 'reports'))) return null;
+  if (!folder || !dir(join(folder, 'reports'))) {
+    return null;
+  }
   return new Set(
     ls(join(folder, 'reports'))
       .filter((n) => /.*-builder-r.*\.md$/.test(n))
@@ -23,7 +25,7 @@ export function rounds(folder: string | null) {
 }
 export function loaded(s: Pick<UsageRow, 'hooks' | 'skills'>): Record<string, number> {
   return Object.fromEntries([
-    ...Object.keys(s.hooks || {}).map((k): [string, number] => [k, 1]),
-    ...Object.entries(s.skills || {}).map(([k, v]): [string, number] => [k, v[0]]),
+    ...Object.keys(s.hooks).map((k): [string, number] => [k, 1]),
+    ...Object.entries(s.skills).map(([k, v]): [string, number] => [k, v[0]]),
   ]);
 }

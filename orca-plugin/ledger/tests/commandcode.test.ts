@@ -9,12 +9,14 @@ import { Store } from '../store.ts';
 import { projections } from '../derived.ts';
 import { files, ingestFile } from '../files.ts';
 import { build } from '../dashboard.ts';
+const ccSession = 'cc-session';
+const repoTeam = '/repo/team';
 
 const at = (n: number) => `2026-11-30T05:00:${String(n).padStart(2, '0')}.000Z`;
-const header = { type: 'session', version: 3, id: 'cc-session', timestamp: at(0), cwd: '/repo/team' };
+const header = { type: 'session', version: 3, id: ccSession, timestamp: at(0), cwd: repoTeam };
 const user = (n: number, text = 'Do the thing') => ({
   type: 'message',
-  id: 'u' + n,
+  id: 'u' + String(n),
   parentId: null,
   timestamp: at(n),
   message: { role: 'user', content: [{ type: 'text', text }] },
@@ -22,7 +24,7 @@ const user = (n: number, text = 'Do the thing') => ({
 const assistant = (id: string, n: number, usage: object | undefined, content: object[] = []) => ({
   type: 'message',
   id,
-  parentId: 'u' + n,
+  parentId: 'u' + String(n),
   timestamp: at(n),
   message: { role: 'assistant', content },
   ...(usage ? { usage, model: 'deepseek/deepseek-v4.1-flash' } : {}),
@@ -35,7 +37,7 @@ const usage = (input: number, cacheRead: number, cacheWrite: number, output: num
 });
 const text = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
-test('Command Code counts one call per assistant message, input minus cache, and reads tasks, roles and skills', () => {
+void test('Command Code counts one call per assistant message, input minus cache, and reads tasks, roles and skills', () => {
   const rows = [
     header,
     user(1, 'role: builder\nYour task ID is: task_abc'),
@@ -51,8 +53,8 @@ test('Command Code counts one call per assistant message, input minus cache, and
   ];
   const s = parseFile('commandcode', '/projects/x/cc-session.jsonl', text(rows));
   assert.equal(s.agent, 'command-code', 'the id Orca launches and labels');
-  assert.equal(s.id, 'cc-session');
-  assert.equal(s.cwd, '/repo/team');
+  assert.equal(s.id, ccSession);
+  assert.equal(s.cwd, repoTeam);
   assert.equal(s.start, Date.parse(at(1)) / 1000);
   assert.equal(s.spans.length, 2, 'one per distinct assistant message id');
   assert.deepEqual(
@@ -73,7 +75,7 @@ test('Command Code counts one call per assistant message, input minus cache, and
   assert.equal(s.preview, 'role: builder Your task ID is: task_abc');
 });
 
-test('Command Code ingest skips checkpoints, archives only transcripts and reaches the dashboard as command-code', async (t) => {
+void test('Command Code ingest skips checkpoints, archives only transcripts and reaches the dashboard as command-code', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'commandcode-'));
   const store = new Store(join(root, 'ledger'));
   t.after(() => {
@@ -97,8 +99,8 @@ test('Command Code ingest skips checkpoints, archives only transcripts and reach
   assert.equal(data.sessions.length, 1);
   const row = data.sessions[0];
   assert.equal(row.agent, 'command-code');
-  assert.equal(row.id, 'cc-session');
-  assert.equal(row.cwd, '/repo/team');
+  assert.equal(row.id, ccSession);
+  assert.equal(row.cwd, repoTeam);
   assert.deepEqual([row.fin, row.cr, row.cw, row.out, row.total], [6, 4, 0, 6, 16]);
   assert.equal(data.sources.find((s) => s.kind === 'commandcode')?.files, 1);
 });

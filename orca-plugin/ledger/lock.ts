@@ -1,3 +1,4 @@
+import { object, parse, text } from './json.ts';
 // One host ingests into a ledger directory at a time. The lock is an exclusive SQLite lock held on
 // ingest.lock.db for as long as the holder lives: SQLite takes it with fcntl byte-range locks, so the
 // OS drops it when the process dies, a second connection in the same process is refused too, and
@@ -10,12 +11,12 @@ import { ensurePrivateHome, tightenFiles } from './private.ts';
 
 export type Held = { db: DatabaseSync; info: string; token: string; release(): void };
 
-const busy = (error: unknown) => /locked|busy/i.test(String((error as Error)?.message)) || (error as { errcode?: number }).errcode === 5;
+const busy = (error: unknown) => /locked|busy/i.test((error as Error).message) || (error as { errcode?: number }).errcode === 5;
 
-export function holder(home: string) {
+function holder(home: string) {
   try {
-    const { host, pid } = JSON.parse(readFileSync(join(home, 'ingest.lock.info'), 'utf8'));
-    return `${host ?? 'another host'} pid ${pid}`;
+    const { host, pid } = object(parse(readFileSync(join(home, 'ingest.lock.info'), 'utf8')));
+    return `${text(host) || 'another host'} pid ${String(Number(pid))}`;
   } catch {
     return 'another host';
   }
@@ -26,13 +27,17 @@ export function acquire(home: string, host: string, onLocked?: () => void): { he
   ensurePrivateHome(home);
   const db = new DatabaseSync(join(home, 'ingest.lock.db'));
   const info = join(home, 'ingest.lock.info'),
-    token = `${process.pid}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+    token = `${String(process.pid)}:${String(Date.now())}:${Math.random().toString(36).slice(2)}`;
   let released = false;
   const release = () => {
-    if (released) return;
+    if (released) {
+      return;
+    }
     released = true;
     try {
-      if (JSON.parse(readFileSync(info, 'utf8')).token === token) unlinkSync(info);
+      if (object(parse(readFileSync(info, 'utf8'))).token === token) {
+        unlinkSync(info);
+      }
     } catch {
       /* gone or replaced */
     }
@@ -57,7 +62,9 @@ export function acquire(home: string, host: string, onLocked?: () => void): { he
     } catch {
       /* nothing to release */
     }
-    if (busy(error)) return { by: holder(home) };
+    if (busy(error)) {
+      return { by: holder(home) };
+    }
     throw error;
   }
   // Everything after the lock is taken is under cleanup: a failure here closes the connection before it escapes.
@@ -68,7 +75,9 @@ export function acquire(home: string, host: string, onLocked?: () => void): { he
     try {
       unlinkSync(join(home, 'ingest.lock'));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; // anything but "not there" means we cannot be sure the way is clear
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      } // anything but "not there" means we cannot be sure the way is clear
     }
     tightenFiles(home);
     try {

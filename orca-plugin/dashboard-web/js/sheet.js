@@ -16,8 +16,12 @@ async function getJSON(url) {
     let reason = "";
     try {
       const body = await r.json();
-      if (body && typeof body.error === "string") reason = body.error;
-    } catch {}
+      if (body && typeof body.error === "string") {
+        reason = body.error;
+      }
+    } catch {
+      /* Storage or layout access is optional; keep the in-memory defaults. */
+    }
     throw Object.assign(new Error(reason || url + ": HTTP " + r.status), { status: r.status });
   }
   return r.json();
@@ -46,13 +50,17 @@ function openSheet(title, build) {
     body = $("#sheet-body");
   $("#sheet-title").textContent = title;
   body.replaceChildren(Object.assign(document.createElement("p"), { className: "muted", textContent: "Đang tải" }));
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    dlg.showModal();
+  }
   dlg.scrollTop = 0;
   $("#sheet-close").focus();
   Promise.resolve()
     .then(build)
     .then((nodes) => {
-      if ($("#sheet-title").textContent === title) body.replaceChildren(...nodes);
+      if ($("#sheet-title").textContent === title) {
+        body.replaceChildren(...nodes);
+      }
     })
     .catch((e) => {
       const nodes = [Object.assign(document.createElement("p"), { className: "muted", textContent: "Lỗi: " + e.message })];
@@ -89,13 +97,19 @@ function openSkill(name) {
 export function initSheet() {
   document.addEventListener("click", (e) => {
     const sk = e.target.closest("[data-skill]");
-    if (sk) openSkill(sk.dataset.skill);
+    if (sk) {
+      openSkill(sk.dataset.skill);
+    }
   });
   const dlg = $("#sheet");
   $("#sheet-close").addEventListener("click", () => dlg.close());
   dlg.addEventListener("click", (e) => {
-    if (e.target !== dlg) return;
+    if (e.target !== dlg) {
+      return;
+    }
     const r = dlg.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+      dlg.close();
+    }
   });
 }

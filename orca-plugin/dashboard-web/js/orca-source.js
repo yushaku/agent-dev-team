@@ -21,12 +21,16 @@ export function makeFetch(d) {
         }
       }
     }
-    if (url.pathname !== '/api/data') return d.real(input, init)
+    if (url.pathname !== '/api/data') {
+      return d.real(input, init)
+    }
     const days = Number(url.searchParams.get('days')) || 7
     if (fromCache === days) {
       fromCache = 0
       const data = d.cached(days)
-      if (data) return { ok: true, status: 200, json: async () => data }
+      if (data) {
+        return { ok: true, status: 200, json: async () => data }
+      }
     }
     try {
       const data = await d.ask(days)
@@ -63,24 +67,32 @@ export function barView(bar, msg) {
  * opened again, once. Every piece is checked against the open it came from.
  */
 export function makeAsk(request) {
-  return async function ask(days) {
-    for (let attempt = 0; ; attempt++) {
-      const open = await request('tasks.open', { days })
-      if (open.days !== undefined && open.days !== days) throw new Error(`worker opened ${open.days} days, not ${days}`)
-      try {
-        let text = ''
-        for (let index = 0; index < open.chunks; index++) {
-          const reply = await request('tasks.chunk', { id: open.id, index })
-          if (reply.id !== undefined && reply.id !== open.id) throw Object.assign(new Error('chunk from another snapshot'), { code: 'expired' })
-          text += reply.chunk
-        }
-        return JSON.parse(text)
-      } catch (e) {
-        if (e.code === 'expired' && attempt < 2) continue // the worker restarted or moved on: open the requested range again
-        throw e
+  async function chunks(open, index = 0, pieces = []) {
+    if (index >= open.chunks) {
+      return JSON.parse(pieces.join(''))
+    }
+    const reply = await request('tasks.chunk', { id: open.id, index })
+    if (reply.id !== undefined && reply.id !== open.id) {
+      throw Object.assign(new Error('chunk from another snapshot'), { code: 'expired' })
+    }
+    pieces.push(reply.chunk)
+    return chunks(open, index + 1, pieces)
+  }
+  async function ask(days, attempt = 0) {
+    const open = await request('tasks.open', { days })
+    if (open.days !== undefined && open.days !== days) {
+      throw new Error(`worker opened ${open.days} days, not ${days}`)
+    }
+    try {
+      return await chunks(open)
+    } catch (e) {
+      if (e.code === 'expired' && attempt < 2) {
+        return ask(days, attempt + 1)
       }
+      throw e
     }
   }
+  return (days) => ask(days)
 }
 
 /** Whether the view this panel shows has drawn a chart: the offline bar hides the empty frames only when it has not. */

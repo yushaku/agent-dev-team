@@ -23,6 +23,8 @@ export const skillRoots = () => adapters().flatMap((a) => (a.skillRoot ? [a.skil
 /** Replayed text of one file of a registered Agent → Session. */
 export function parseFile(kind: string, path: string, text: string) {
   const adapter = adapterOf(kind);
-  if (!adapter?.parse) throw Error('no file parser for source kind ' + kind);
+  if (!adapter?.parse) {
+    throw Error('no file parser for source kind ' + kind);
+  }
   return adapter.parse(path, text);
 }

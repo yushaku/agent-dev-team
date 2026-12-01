@@ -30,9 +30,6 @@ import {
   mixc,
 } from "../lib/charts.js";
 
-export function sessionRow(s, cells) {
-  return `<tr class="click" tabindex="0" data-sid="${esc(s.id)}">${cells}</tr>`;
-}
 export function renderSessionCharts(S) {
   S = S || sessionsF();
   const d = C.state.data;
@@ -53,10 +50,11 @@ export function renderSessionCharts(S) {
   const top = Math.max(hi, lo + 1),
     X = (t) => r1(L + (pw * (Math.min(Math.max(t, t0), t1) - t0)) / (t1 - t0)),
     Y = (v) => r1(T + ph - (ph * (Math.log10(Math.max(1, v)) - lo)) / (top - lo));
-  for (let p = lo; p <= top; p++)
+  for (let p = lo; p <= top; p++) {
     g.push(
       `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(Math.pow(10, p))}" y2="${Y(Math.pow(10, p))}"/><text x="${L - 8}" y="${Y(Math.pow(10, p)) + 4}" text-anchor="end">${fmt(Math.pow(10, p))}</text>`,
     );
+  }
   timeTicks(t0, t1, Math.max(3, Math.floor(pw / 70))).forEach(([t, lab]) => g.push(`<text x="${X(t)}" y="${T + ph + 18}" text-anchor="middle">${lab}</text>`));
   const maxC = Math.max(1, ...S.map((s) => s.calls));
   [...S]
@@ -106,8 +104,9 @@ export function renderSessionCharts(S) {
       );
     }
   });
-  for (let h = 0; h < 24; h += cw < 22 ? 3 : 1)
+  for (let h = 0; h < 24; h += cw < 22 ? 3 : 1) {
     hm2.push(`<text x="${r1(LW2 + h * cw + cw / 2)}" y="${r1(8 + days.length * ch + 16)}" text-anchor="middle">${pad(h)}</text>`);
+  }
   hm2.push(`<text x="${r1(LW2 + 12 * cw)}" y="${H2 - 4}" text-anchor="middle">Giờ trong ngày (giờ máy)</text>`);
   const steps = [1, 2, 3, 4, 5].map((l) => ({ name: "đến " + fmt(max * Math.pow(l / 5, 2)), color: lcol(l) }));
   fig("#c-heat", {
@@ -120,8 +119,10 @@ export function renderSessionCharts(S) {
 export function showSession(id) {
   const d = C.state.data,
     s = d.sessions.find((x) => x.id === id);
-  if (!s) return;
-  const run = s.run_id && (d.orca.runs || []).find((r) => r.id === s.run_id);
+  if (!s) {
+    return;
+  }
+  const run = sessionRun(s, d);
   const mix = Object.entries(s.mix)
     .sort((a, b) => b[1] - a[1])
     .map(([k, v]) => `<code>${esc(k.replace("|", " / "))}</code> ${fmt(v)}`)
@@ -132,7 +133,7 @@ export function showSession(id) {
   const hk = Object.entries(s.hooks || {})
     .map(([k, v]) => esc(k) + (v ? ` (${esc(v)})` : ""))
     .join(", ");
-  const W = Math.max(280, Math.min(800, (typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 860) - 80));
+  const W = detailWidth();
   const partsBar = hBars({
     W,
     LW: 70,
@@ -165,7 +166,7 @@ export function showSession(id) {
     ${s.role ? `<dt>Vai</dt><dd>${esc(s.role)} ${s.role_src ? `<span class="muted small">(từ ${ROLE_SRC[s.role_src] || s.role_src})</span>` : ""}</dd>` : ""}
     ${s.title ? `<dt>Title</dt><dd>${esc(s.title)}</dd>` : ""}
     ${s.task_id ? `<dt>Task Orca</dt><dd>${esc(s.task_title)} <code>${esc(s.task_id)}</code></dd>` : ""}
-    ${run ? `<dt>Run</dt><dd>${esc(run.objective)}</dd>` : s.run_id ? `<dt>Run</dt><dd><code>${esc(s.run_id)}</code></dd>` : ""}
+    ${runMarkup(run, s)}
     <dt>Nguồn</dt><dd>${esc(s.originator)}</dd>
     <dt>Phân bổ</dt><dd>${esc({ task_id: "ID Task", run_id: "ID Run trong lệnh Orca", dispatch_window: "Suy từ một dispatch phù hợp", unassigned: "Chưa phân bổ vào Run" }[s.attribution] || "Chưa rõ")}</dd>
     <dt>Lượt gọi</dt><dd>${s.aggregate ? "Chỉ có tổng phiên; chưa có số lượt và context mỗi lượt" : `${s.calls}, context trung vị ${fmt(s.ctx_med)}, lớn nhất ${fmt(s.ctx_max)}`}</dd>
@@ -175,4 +176,22 @@ export function showSession(id) {
     ${hk ? `<dt>Skill qua hook</dt><dd>${hk}</dd>` : ""}
     ${s.preview ? `<dt>Prompt đầu (160 ký tự)</dt><dd>${esc(s.preview)}</dd>` : ""}</dl>`;
   $("#detail").showModal();
+}
+
+function runMarkup(run, s) {
+  if (run) {
+    return `<dt>Run</dt><dd>${esc(run.objective)}</dd>`;
+  }
+  if (s.run_id) {
+    return `<dt>Run</dt><dd><code>${esc(s.run_id)}</code></dd>`;
+  }
+  return "";
+}
+
+function detailWidth() {
+  return Math.max(280, Math.min(800, (typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 860) - 80));
+}
+
+function sessionRun(s, d) {
+  return s.run_id && (d.orca.runs || []).find((r) => r.id === s.run_id);
 }

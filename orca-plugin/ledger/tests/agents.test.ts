@@ -1,4 +1,6 @@
 import './team-env.ts'; // first: the team root is read when modules load
+import { attempts } from '../iteration.ts';
+import { env as processEnv } from '../config.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,7 +47,7 @@ const T0 = Date.now();
 const INSTALLED =
   '{"ok":true,"result":{"agents":[{"id":"claude","name":"Claude Code","default":false},{"id":"pi","name":"Pi","default":true},{"id":"","name":"x"},{"id":"bad"}]}}';
 
-test('installed agents are cached in the ledger and reach the dashboard snapshot as id and name', async (t) => {
+void test('installed agents are cached in the ledger and reach the dashboard snapshot as id and name', async (t) => {
   const { store, home, orca } = scratch(t);
   assert.deepEqual(readAgents(store.db), [], 'empty before Orca answered');
   await refresh(new Inventory(home), orca(INSTALLED), T0);
@@ -60,7 +62,7 @@ test('installed agents are cached in the ledger and reach the dashboard snapshot
   assert.equal(fetched?.fetched_at, T0, 'the last success time is stored (a freshness limit can read it)');
 });
 
-test('the inventory is fetched at most once per TTL after an attempt ends, and after a failure the last answer is kept for 24 h', async (t) => {
+void test('the inventory is fetched at most once per TTL after an attempt ends, and after a failure the last answer is kept for 24 h', async (t) => {
   const { store, home, orca, count } = scratch(t);
   const inventory = new Inventory(home);
   await refresh(inventory, orca(INSTALLED), T0);
@@ -77,19 +79,19 @@ test('the inventory is fetched at most once per TTL after an attempt ends, and a
   assert.equal(count(), 2, 'a failed attempt also waits out the TTL');
 });
 
-test('without Orca the snapshot has no agent labels and nothing throws', async (t) => {
+void test('without Orca the snapshot has no agent labels and nothing throws', async (t) => {
   const { store, home } = scratch(t);
   await refresh(new Inventory(home), join(tmpdir(), 'no-such-orca-binary'), T0);
   assert.deepEqual(build(store, 7).agents, []);
 });
 
-test('an answer that is not an inventory is ignored', async (t) => {
+void test('an answer that is not an inventory is ignored', async (t) => {
   const { store, home, orca } = scratch(t);
   await refresh(new Inventory(home), orca('{"ok":true,"result":{"raw":true}}'), T0);
   assert.deepEqual(readAgents(store.db), []);
 });
 
-test('a name whose UTF-8 bytes arrive in separate chunks is decoded once, not per chunk', async (t) => {
+void test('a name whose UTF-8 bytes arrive in separate chunks is decoded once, not per chunk', async (t) => {
   const { store, home, root } = scratch(t);
   const path = join(root, 'split-orca');
   // "Π" is CE A0: the two bytes go out 200 ms apart, so they arrive as separate chunks.
@@ -107,7 +109,7 @@ const hung = (root: string, seconds = 4) => {
 if [ "$1" = agent ]; then
   echo $$ > '${join(root, 'pid')}'
   trap '' TERM
-  sleep ${seconds}
+  sleep ${String(seconds)}
   exit 1
 fi
 case "$2" in
@@ -130,11 +132,16 @@ const alive = (pid: number) => {
   }
 };
 const pidOf = async (root: string) => {
-  for (let i = 0; i < 200 && !existsSync(join(root, 'pid')); i++) await sleep(25);
+  for await (const i of attempts()) {
+    if (!(i < 200 && !existsSync(join(root, 'pid')))) {
+      break;
+    }
+    await sleep(25);
+  }
   return Number(readFileSync(join(root, 'pid'), 'utf8'));
 };
 
-test('a hung inventory command is killed at the timeout, even when it ignores SIGTERM', async (t) => {
+void test('a hung inventory command is killed at the timeout, even when it ignores SIGTERM', async (t) => {
   const { home, root } = scratch(t);
   const started = Date.now();
   await refresh(new Inventory(home), hung(root), T0, 1000);
@@ -143,11 +150,12 @@ test('a hung inventory command is killed at the timeout, even when it ignores SI
   assert.equal(alive(Number(readFileSync(join(root, 'pid'), 'utf8'))), false, 'the child is gone');
 });
 
-test('the ingest pass does not wait for the inventory, and does not report its failure', async (t) => {
+void test('the ingest pass does not wait for the inventory, and does not report its failure', async (t) => {
   const { store, root } = scratch(t);
   const env: NodeJS.ProcessEnv = {};
-  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode'])
+  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode']) {
     env['AGENT_LEDGER_' + kind.toUpperCase()] = join(root, kind);
+  }
   env.AGENT_LEDGER_ORCA = hung(root);
   const started = Date.now();
   const errors = await cycle(store, env);
@@ -156,14 +164,16 @@ test('the ingest pass does not wait for the inventory, and does not report its f
   await inventoryOf(store).close();
 });
 
-test('a writer holding the ledger lock neither delays the pass nor loses the answer', async (t) => {
+void test('a writer holding the ledger lock neither delays the pass nor loses the answer', async (t) => {
   const { store, home, root, orca } = scratch(t);
   const writer = new DatabaseSync(join(home, 'ledger.sqlite'));
   writer.exec('BEGIN IMMEDIATE');
   t.after(() => {
     try {
       writer.close();
-    } catch {}
+    } catch {
+      /* The writer may already have closed during cleanup. */
+    }
   });
   const inventory = new Inventory(home);
   const started = performance.now();
@@ -177,11 +187,12 @@ test('a writer holding the ledger lock neither delays the pass nor loses the ans
   assert.ok(root);
 });
 
-test('a one-shot pass keeps a fast inventory answer, and leaves no cooldown to suppress the next one', async (t) => {
+void test('a one-shot pass keeps a fast inventory answer, and leaves no cooldown to suppress the next one', async (t) => {
   const { root, home } = scratch(t);
   const env: NodeJS.ProcessEnv = { AGENT_LEDGER_HOME: home };
-  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode'])
+  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode']) {
     env['AGENT_LEDGER_' + kind.toUpperCase()] = join(root, kind);
+  }
   // Answers the orchestration calls and the inventory at once.
   const path = join(root, 'fast-orca');
   writeFileSync(
@@ -201,15 +212,18 @@ echo "{\\"id\\":$$,\\"result\\":$result}"
   const result = await onePass({ home, env });
   assert.deepEqual('errors' in result ? result.errors : ['locked'], [], JSON.stringify(result));
   const reopened = new Store(home);
-  t.after(() => reopened.db.close());
+  t.after(() => {
+    reopened.db.close();
+  });
   assert.equal(readAgents(reopened.db).length, 2, 'the answer survived the end of the one-shot pass');
 });
 
-test('stop() leaves no inventory command running', async (t) => {
+void test('stop() leaves no inventory command running', async (t) => {
   const { root, home } = scratch(t);
-  const env: NodeJS.ProcessEnv = { ...process.env, AGENT_LEDGER_HOME: home };
-  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode'])
+  const env: NodeJS.ProcessEnv = { ...processEnv, AGENT_LEDGER_HOME: home };
+  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode']) {
     env['AGENT_LEDGER_' + kind.toUpperCase()] = join(root, kind);
+  }
   env.AGENT_LEDGER_ORCA = hung(root, 30);
   mkdirSync(join(root, 'claude'), { recursive: true });
   start({ home: join(root, 'host'), env: { ...env, AGENT_LEDGER_HOME: join(root, 'host') }, intervalMs: 60_000, host: 'test' });
@@ -223,17 +237,20 @@ test('stop() leaves no inventory command running', async (t) => {
 /** Runs `daemon.ts --once` as the launchd job does and reports how long the process lived. */
 function oneShot(root: string, orca: string): Promise<{ ms: number; code: number | null; stderr: string }> {
   const home = join(root, 'oneshot-home');
-  const env: NodeJS.ProcessEnv = { ...process.env, AGENT_LEDGER_HOME: home, AGENT_LEDGER_ORCA: orca };
-  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode'])
+  const env: NodeJS.ProcessEnv = { ...processEnv, AGENT_LEDGER_HOME: home, AGENT_LEDGER_ORCA: orca };
+  for (const kind of ['claude', 'codex', 'jcode', 'pi', 'hermes', 'rtk', 'opencode', 'commandcode']) {
     env['AGENT_LEDGER_' + kind.toUpperCase()] = join(root, 'none-' + kind);
+  }
   return new Promise((resolve) => {
     const started = Date.now();
     let stderr = '';
     const child = spawn(process.execPath, [join(import.meta.dirname, '../daemon.ts'), '--once'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk;
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
     });
-    child.on('close', (code) => resolve({ ms: Date.now() - started, code, stderr }));
+    child.on('close', (code) => {
+      resolve({ ms: Date.now() - started, code, stderr });
+    });
   });
 }
 /** A fake `orca`: orchestration calls answer at once; `agent installed` runs `agentBranch`. */
@@ -255,17 +272,17 @@ echo "{\\"id\\":$$,\\"result\\":$result}"
   return path;
 };
 
-test('the one-shot process exits promptly after a fast inventory success or an immediate failure, and is bounded for a slow one', async (t) => {
+void test('the one-shot process exits promptly after a fast inventory success or an immediate failure, and is bounded for a slow one', async (t) => {
   const { root } = scratch(t);
   const fast = await oneShot(root, fakeOrca(root, 'fast', `echo '${INSTALLED}'; exit 0`));
   assert.equal(fast.code, 0, fast.stderr);
-  assert.ok(fast.ms < 1500, `fast success: the process lived ${fast.ms} ms (the 2 s grace timer must not outlive the refresh)`);
+  assert.ok(fast.ms < 1500, `fast success: the process lived ${String(fast.ms)} ms (the 2 s grace timer must not outlive the refresh)`);
   const failing = await oneShot(root, fakeOrca(root, 'failing', 'exit 1'));
   assert.equal(failing.code, 0, failing.stderr);
-  assert.ok(failing.ms < 1500, `immediate failure: the process lived ${failing.ms} ms`);
+  assert.ok(failing.ms < 1500, `immediate failure: the process lived ${String(failing.ms)} ms`);
   const slow = await oneShot(root, hung(root, 30));
   assert.equal(slow.code, 0, slow.stderr);
-  assert.ok(slow.ms >= 1800 && slow.ms < 6000, `slow command: the grace deadline still applies (${slow.ms} ms)`);
+  assert.ok(slow.ms >= 1800 && slow.ms < 6000, `slow command: the grace deadline still applies (${String(slow.ms)} ms)`);
   await sleep(100);
   assert.equal(alive(Number(readFileSync(join(root, 'pid'), 'utf8'))), false, 'and the slow child is killed');
 });

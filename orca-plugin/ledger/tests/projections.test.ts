@@ -1,4 +1,5 @@
 import './team-env.ts'; // first: the team root is read when modules load, and one process may run every test file
+import { sessionJson } from '../session-json.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,6 +13,9 @@ import { build } from '../dashboard.ts';
 import { PARSER_VERSION, projectionStatus, projections } from '../derived.ts';
 import { ingestFile } from '../files.ts';
 import { Store } from '../store.ts';
+const rolloutJsonl = 'rollout.jsonl';
+const commands2 = 'commands/2';
+const selectCountASNFROMDashboard = 'SELECT count(*) AS n FROM dashboard_errors WHERE version=?';
 
 function scratch(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'projection-'));
@@ -24,7 +28,7 @@ function scratch(t: TestContext) {
     store.db
       .prepare('SELECT data FROM dashboard_sessions WHERE version=? ORDER BY sid')
       .all(PARSER_VERSION)
-      .map((r) => JSON.parse(String(r.data)));
+      .map((r) => sessionJson(String(r.data)));
   return { root, store, sessions };
 }
 const meta = (id: string) => JSON.stringify({ type: 'session_meta', payload: { id } }) + '\n';
@@ -35,16 +39,18 @@ const usage = (n: number) =>
     payload: { usage: { input_tokens: n } },
   }) + '\n';
 
-test('Codex generations preserve prefix, partial-overlap and disjoint histories with exact occurrence counts', (t) => {
+void test('Codex generations preserve prefix, partial-overlap and disjoint histories with exact occurrence counts', (t) => {
   const { root, store, sessions } = scratch(t);
-  const path = join(root, 'rollout.jsonl'),
+  const path = join(root, rolloutJsonl),
     refresh = projections(store);
   const base = meta('first') + usage(1) + usage(2) + usage(2);
   function ingest(text: string, replace = false) {
     if (replace) {
       writeFileSync(path + '.new', text);
       renameSync(path + '.new', path);
-    } else writeFileSync(path, text);
+    } else {
+      writeFileSync(path, text);
+    }
     ingestFile(store, 'codex', path);
     refresh();
     assert.equal(projectionStatus(store).errors, 0);
@@ -54,7 +60,7 @@ test('Codex generations preserve prefix, partial-overlap and disjoint histories 
     const oracle = join(root, 'oracle.jsonl');
     writeFileSync(oracle, text);
     // Python's parse_codex of this exact text, frozen in tests/golden before the Python dashboard was removed.
-    const expected = frozen('codex-generation-' + ++n, root);
+    const expected = frozen('codex-generation-' + String(++n), root);
     assert.deepEqual(
       sessions().find((s) => s.id === 'first'),
       expected,
@@ -79,7 +85,7 @@ test('Codex generations preserve prefix, partial-overlap and disjoint histories 
   golden(base + usage(3) + usage(4) + usage(5));
 });
 
-test('SQLite inode replacement retains disjoint sessions and commands and applies restored rows once', (t) => {
+void test('SQLite inode replacement retains disjoint sessions and commands and applies restored rows once', (t) => {
   const { root, store, sessions } = scratch(t),
     refresh = projections(store);
   const hermes = join(root, 'state.db'),
@@ -112,7 +118,7 @@ test('SQLite inode replacement retains disjoint sessions and commands and applie
       ['stable', 12],
     ],
   );
-  assert.equal(sessions().find((s) => s.id === 'stable').preview, 'preview');
+  assert.equal(sessions().find((s) => s.id === 'stable')?.preview, 'preview');
   assert.deepEqual(
     store.db
       .prepare('SELECT item,timestamp,saved_tokens FROM dashboard_commands ORDER BY timestamp')
@@ -120,13 +126,13 @@ test('SQLite inode replacement retains disjoint sessions and commands and applie
       .map((r) => Object.values(r)),
     [
       ['commands/1', '2026-11-01', 6],
-      ['commands/2', '2026-11-02', 8],
-      ['commands/2', '2026-11-03', 9],
+      [commands2, '2026-11-02', 8],
+      [commands2, '2026-11-03', 9],
     ],
   );
 });
 
-test('projection errors roll back one source, advance its cursor and clear on correction or a parser bump', (t) => {
+void test('projection errors roll back one source, advance its cursor and clear on correction or a parser bump', (t) => {
   const { store, sessions } = scratch(t);
   const old = projections(store, PARSER_VERSION - 2),
     previous = projections(store, PARSER_VERSION - 1);
@@ -134,7 +140,7 @@ test('projection errors roll back one source, advance its cursor and clear on co
     good = store.source('codex', 'good.jsonl');
   const record = (item: string, data: string) => store.record(bad, 1, item, Buffer.from(data));
   record('commands/1', '{"timestamp":"2026-01-01","rtk_cmd":"rg"}');
-  record('commands/2', 'broken');
+  record(commands2, 'broken');
   store.record(good, 1, '0', Buffer.from(meta('ok') + usage(1)));
   old();
   previous();
@@ -156,23 +162,23 @@ test('projection errors roll back one source, advance its cursor and clear on co
       .map((r) => r.version),
     [PARSER_VERSION - 1, PARSER_VERSION],
   );
-  record('commands/2', '{"timestamp":"2026-01-02","rtk_cmd":"git"}');
+  record(commands2, '{"timestamp":"2026-01-02","rtk_cmd":"git"}');
   refresh();
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM dashboard_commands WHERE version=?').get(PARSER_VERSION)?.n, 2);
   assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
-  assert.equal(store.db.prepare('SELECT count(*) AS n FROM dashboard_errors WHERE version=?').get(PARSER_VERSION - 1)?.n, 1);
+  assert.equal(store.db.prepare(selectCountASNFROMDashboard).get(PARSER_VERSION - 1)?.n, 1);
 
   // A corrected parser replays failed rows even when the archive receives no new data.
   store.db.exec(`CREATE TEMP TRIGGER old_parser BEFORE INSERT ON dashboard_sessions
-    WHEN NEW.version=${PARSER_VERSION + 1} BEGIN SELECT RAISE(ABORT,'old parser failed'); END`);
+    WHEN NEW.version=${String(PARSER_VERSION + 1)} BEGIN SELECT RAISE(ABORT,'old parser failed'); END`);
   projections(store, PARSER_VERSION + 1)();
-  assert.equal(store.db.prepare('SELECT count(*) AS n FROM dashboard_errors WHERE version=?').get(PARSER_VERSION + 1)?.n, 1);
+  assert.equal(store.db.prepare(selectCountASNFROMDashboard).get(PARSER_VERSION + 1)?.n, 1);
   projections(store, PARSER_VERSION + 2)();
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM dashboard_sessions WHERE version=?').get(PARSER_VERSION + 2)?.n, 1);
-  assert.equal(store.db.prepare('SELECT count(*) AS n FROM dashboard_errors WHERE version=?').get(PARSER_VERSION + 2)?.n, 0);
+  assert.equal(store.db.prepare(selectCountASNFROMDashboard).get(PARSER_VERSION + 2)?.n, 0);
 });
 
-test('a malformed Codex record keeps its last good session while other files advance', (t) => {
+void test('a malformed Codex record keeps its last good session while other files advance', (t) => {
   const { store, sessions } = scratch(t),
     refresh = projections(store);
   const a = store.source('codex', 'a.jsonl'),
@@ -207,7 +213,7 @@ test('a malformed Codex record keeps its last good session while other files adv
   assert.deepEqual(
     sessions()
       .find((s) => s.id === 'a')
-      .spans.map((c: { tokens: { fresh: number } }) => c.tokens.fresh),
+      ?.spans.map((c: { tokens: { fresh: number } }) => c.tokens.fresh),
     [1, 3],
   );
 });
@@ -229,7 +235,7 @@ function release(gate: Int32Array) {
   Atomics.notify(gate, 0);
 }
 
-test('a reader sees committed rows while a writer waits to commit an archive transaction', async (t) => {
+void test('a reader sees committed rows while a writer waits to commit an archive transaction', async (t) => {
   const { root, store, sessions } = scratch(t),
     refresh = projections(store);
   const source = store.source('codex', 'concurrent.jsonl');
@@ -240,7 +246,7 @@ test('a reader sees committed rows while a writer waits to commit an archive tra
     root,
     `
     store.db.exec('BEGIN IMMEDIATE');
-    store.record(${source},1,'500',Buffer.from(${JSON.stringify(usage(2))}));
+    store.record(${String(source)},1,'500',Buffer.from(${JSON.stringify(usage(2))}));
     parentPort.postMessage('ready');
     Atomics.wait(gate,0,0,5000);
     store.db.exec('COMMIT');
@@ -268,7 +274,7 @@ test('a reader sees committed rows while a writer waits to commit an archive tra
   );
 });
 
-test('two workers racing a projection cursor each commit a source once', async (t) => {
+void test('two workers racing a projection cursor each commit a source once', async (t) => {
   const { root, store, sessions } = scratch(t);
   projections(store);
   const gate = new Int32Array(new SharedArrayBuffer(4));
@@ -301,11 +307,11 @@ test('two workers racing a projection cursor each commit a source once', async (
   assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
 });
 
-test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 with an equal snapshot', (t) => {
+void test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 with an equal snapshot', (t) => {
   const text = meta('legacy') + usage(1) + usage(2);
   const ingest = (store: Store, root: string) => {
-    writeFileSync(join(root, 'rollout.jsonl'), text);
-    ingestFile(store, 'codex', join(root, 'rollout.jsonl'));
+    writeFileSync(join(root, rolloutJsonl), text);
+    ingestFile(store, 'codex', join(root, rolloutJsonl));
   };
   const now = Date.parse('2026-11-02T00:00:00Z') / 1000;
   const fresh = scratch(t);
@@ -319,12 +325,12 @@ test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 w
   ingest(store, root);
   // The version 13 projection, as the old parser left it: each usage as a positional tuple under `calls`.
   projections(store, 13)();
-  const tuple = (x: { ts: number; model: string; effort: string | null; tokens: Record<string, number>; key: string | null; context?: unknown }) => {
+  const tuple = (x: { ts: number | null; model: string; effort: string | null; tokens: Record<string, number>; key: string | null; context?: unknown }) => {
     const { fresh, cacheRead, cacheWrite, output, reasoning } = x.tokens;
     return [x.ts, x.model, x.effort, fresh, cacheRead, cacheWrite, output, reasoning, x.key, 0, x.context];
   };
   for (const row of store.db.prepare('SELECT source,generation,sid,data FROM dashboard_sessions WHERE version=13').all()) {
-    const { spans, ...legacy } = JSON.parse(String(row.data));
+    const { spans, ...legacy } = sessionJson(String(row.data));
     store.db
       .prepare('UPDATE dashboard_sessions SET data=? WHERE version=13 AND source=? AND generation=? AND sid=?')
       .run(JSON.stringify({ ...legacy, calls: spans.map(tuple) }), row.source, row.generation, row.sid);
@@ -336,7 +342,7 @@ test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 w
   assert.deepEqual({ ...build(store, 30, now), build_ms: 0 }, expected); // build_ms is a timing, not data
 });
 
-test('a source kind no adapter registers is skipped at projection and its archive is kept', (t) => {
+void test('a source kind no adapter registers is skipped at projection and its archive is kept', (t) => {
   const { store, sessions } = scratch(t);
   const gone = store.source('copilot', '/old/events.jsonl'),
     kept = store.source('codex', 'ok.jsonl');

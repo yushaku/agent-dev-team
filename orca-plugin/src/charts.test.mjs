@@ -2,17 +2,20 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+const varMauve = 'var(--mauve)'
+const varBlue = 'var(--blue)'
+const runfRunA = 'runF:run-a'
 
 globalThis.document = { querySelector: () => null, addEventListener() {} }
 globalThis.window = { addEventListener() {} }
 const { hBars } = await import('../dashboard-web/js/lib/charts.js')
 // The snapshot's sources, as the registry declares them: claude, codex, hermes and opencode carry the colours the dashboard always had.
 const sources = [
-  { kind: 'claude', id: 'claude', colour: 'var(--mauve)' },
+  { kind: 'claude', id: 'claude', colour: varMauve },
   { kind: 'codex', id: 'codex', colour: 'var(--green)' },
   { kind: 'jcode', id: 'jcode', colour: null },
   { kind: 'hermes', id: 'hermes', colour: 'var(--peach)' },
-  { kind: 'opencode', id: 'opencode', colour: 'var(--blue)' },
+  { kind: 'opencode', id: 'opencode', colour: varBlue },
 ]
 
 test('dashboard agent series come from the data, unknown agents included', async () => {
@@ -50,8 +53,8 @@ test('dashboard agent series come from the data, unknown agents included', async
   assert.deepEqual(AGENTS, ['claude', 'pi'], 'an installed agent without usage is not an agent in the charts')
   setAgents({ sources, sessions: [{ agent: 'claude' }, { agent: 'pi' }], agents: 'broken' })
   assert.equal(AG.pi, 'pi', 'labels follow the snapshot; none means raw ids')
-  assert.equal(COL.claude, 'var(--mauve)', 'a declared colour is used as is')
-  assert.equal(COL.opencode, 'var(--blue)')
+  assert.equal(COL.claude, varMauve, 'a declared colour is used as is')
+  assert.equal(COL.opencode, varBlue)
   assert.equal(COL.jcode, COL.jcode, 'stable')
   assert.match(COL.jcode, /^(hsl|light-dark)\(/)
   assert.notEqual(COL.jcode, COL.pi)
@@ -67,7 +70,7 @@ test('dashboard agent series come from the data, unknown agents included', async
 
 const rows = [1000, 10, 0].map((v) => ({
   label: 'orchestrator / long worktree name',
-  segs: [{ v, color: 'var(--blue)', name: 'Codegraph' }],
+  segs: [{ v, color: varBlue, name: 'Codegraph' }],
   right: [{ t: String(v) }, { t: 'codegraph 100%' }],
 }))
 
@@ -125,11 +128,11 @@ test('work colours stay attached to Run IDs across agents, order and filters', a
   renderRepos(sessions)
   const before = colours()
   assert.equal(before.size, 2)
-  assert.notEqual(before.get('runF:run-a'), before.get('runF:run-b'))
+  assert.notEqual(before.get(runfRunA), before.get('runF:run-b'))
   renderRepos([...sessions].reverse().map((s) => ({ ...s, agent: 'codex', total: 50 })))
   assert.deepEqual(colours(), before)
   renderRepos(sessions.slice(0, 1))
-  assert.equal(colours().get('runF:run-a'), before.get('runF:run-a'))
+  assert.equal(colours().get(runfRunA), before.get(runfRunA))
   assert.doesNotMatch(chart.innerHTML, /class="legend"|Toàn Claude|Toàn Codex/)
 })
 
@@ -184,7 +187,9 @@ test('every agent swatch keeps 3:1 contrast against the chart backgrounds in bot
     const m = /^light-dark\(hsl\((\d+) 65% (\d+)%\), hsl\(\d+ 65% (\d+)%\)\)$/.exec(swatch)
     assert.ok(m, swatch)
     const hue = Number(m[1])
-    for (const legacy of [20, 100, 220, 272]) assert.ok(Math.min(Math.abs(hue - legacy), 360 - Math.abs(hue - legacy)) > 18, swatch + ' clear of ' + legacy)
+    for (const legacy of [20, 100, 220, 272]) {
+      assert.ok(Math.min(Math.abs(hue - legacy), 360 - Math.abs(hue - legacy)) > 18, swatch + ' clear of ' + legacy)
+    }
     for (const [theme, l] of [
       ['light', Number(m[2])],
       ['dark', Number(m[3])],
@@ -240,7 +245,9 @@ test('the web bundle has no agent-name check or premium-request field outside th
     readFileSync(join(root, f), 'utf8')
       .split('\n')
       .forEach((line, i) => {
-        if (/\b(claude|codex|hermes|opencode|jcode)\b|\bprem\b|premium|accountingSnapshot/i.test(line) && !allowed.test(line)) hits.push(`${f}:${i + 1}`)
+        if (/\b(claude|codex|hermes|opencode|jcode)\b|\bprem\b|premium|accountingSnapshot/i.test(line) && !allowed.test(line)) {
+          hits.push(`${f}:${i + 1}`)
+        }
       })
   }
   assert.deepEqual(hits, [])
@@ -261,7 +268,7 @@ test('where light-dark() is unsupported an agent colour is the plain dark half; 
     assert.equal(pair.endsWith(', ' + plain + ')'), true, 'the fallback is the dark half of the same swatch')
     assert.equal(legacy.COL.pi, plain)
     legacy.setAgents({ sources, sessions: [{ agent: 'claude' }] })
-    assert.equal(legacy.COL.claude, 'var(--mauve)', 'a declared colour is untouched')
+    assert.equal(legacy.COL.claude, varMauve, 'a declared colour is untouched')
   } finally {
     globalThis.CSS = keep
   }

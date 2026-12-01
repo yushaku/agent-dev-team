@@ -1,6 +1,10 @@
+import { sequence } from '../ledger/iteration.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { barView, makeFetch } from '../dashboard-web/js/orca-source.js'
+import { barView, makeFetch, makeAsk, viewHasCharts } from '../dashboard-web/js/orca-source.js'
+const http1270014747 = 'http://127.0.0.1:4747'
+const apiDataDays7 = '/api/data?days=7'
+const tasksOpen = 'tasks.open'
 
 const fakeBar = () => {
   const classes = new Set()
@@ -21,7 +25,7 @@ const setup = (ask, cache = {}) => {
   let drawn = false
   const fetchLike = makeFetch({
     real: async () => 'real',
-    base: 'http://127.0.0.1:4747',
+    base: http1270014747,
     ask,
     cached: (d) => cache[d] ?? null,
     remember: (d, v) => {
@@ -46,15 +50,17 @@ const down = Object.assign(new Error('offline'), { code: 'offline' })
 test('cold failure hides the empty chart frames, a successful retry shows them again', async () => {
   let up = false
   const { bar, msg, fetchLike } = setup(async () => {
-    if (!up) throw down
+    if (!up) {
+      throw down
+    }
     return { sessions: [] }
   })
-  const first = await fetchLike('/api/data?days=7')
+  const first = await fetchLike(apiDataDays7)
   assert.equal(first.ok, false)
   assert.equal(bar.hidden, false)
   assert.ok(bar.classList.has('error') && bar.classList.has('empty'))
   up = true
-  const retry = await fetchLike('/api/data?days=7')
+  const retry = await fetchLike(apiDataDays7)
   assert.equal(retry.ok, true)
   assert.equal(bar.hidden, true)
   assert.ok(!bar.classList.has('empty') && !bar.classList.has('error'), 'the charts are no longer hidden')
@@ -66,7 +72,7 @@ test('a failure over drawn charts keeps them (no empty class)', async () => {
     throw down
   })
   draw()
-  await fetchLike('/api/data?days=7')
+  await fetchLike(apiDataDays7)
   assert.ok(bar.classList.has('error') && !bar.classList.has('empty'))
 })
 
@@ -77,9 +83,9 @@ test('the first call paints the cached snapshot, later calls ask the worker and 
     asked++
     return { fresh: true }
   }, cache)
-  assert.deepEqual(await (await fetchLike('/api/data?days=7')).json(), { cached: true })
+  assert.deepEqual(await (await fetchLike(apiDataDays7)).json(), { cached: true })
   assert.equal(asked, 0)
-  assert.deepEqual(await (await fetchLike('/api/data?days=7')).json(), { fresh: true })
+  assert.deepEqual(await (await fetchLike(apiDataDays7)).json(), { fresh: true })
   assert.deepEqual(cache[7], { fresh: true })
 })
 
@@ -88,20 +94,20 @@ test('other URLs go to the real fetch', async () => {
   assert.equal(await fetchLike('/api/cli-tools'), 'real')
 })
 
-import { makeAsk, viewHasCharts } from '../dashboard-web/js/orca-source.js'
-
 const expired = () => Object.assign(new Error('snapshot expired'), { code: 'expired' })
 
 test('ask: joins the chunks of the range it opened', async () => {
   const calls = []
   const ask = makeAsk(async (name, input) => {
     calls.push([name, input.index ?? input.days])
-    if (name === 'tasks.open') return { id: 'a.1', days: input.days, chunks: 2 }
+    if (name === tasksOpen) {
+      return { id: 'a.1', days: input.days, chunks: 2 }
+    }
     return { id: input.id, chunk: input.index === 0 ? '{"days":' : '30}' }
   })
   assert.deepEqual(await ask(30), { days: 30 })
   assert.deepEqual(calls, [
-    ['tasks.open', 30],
+    [tasksOpen, 30],
     ['tasks.chunk', 0],
     ['tasks.chunk', 1],
   ])
@@ -111,7 +117,7 @@ test('ask: after a worker restart the old id expires and the requested range is 
   let restarted = false
   const opens = []
   const ask = makeAsk(async (name, input) => {
-    if (name === 'tasks.open') {
+    if (name === tasksOpen) {
       opens.push(input.days)
       return { id: restarted ? 'new.1' : 'old.1', days: input.days, chunks: 2 }
     }
@@ -126,21 +132,21 @@ test('ask: after a worker restart the old id expires and the requested range is 
 })
 
 test('ask: never mixes a chunk of another snapshot, and gives up after repeated expiry', async () => {
-  const mixed = makeAsk(async (name, input) => (name === 'tasks.open' ? { id: 'a.1', days: input.days, chunks: 1 } : { id: 'b.9', chunk: '{"other":1}' }))
+  const mixed = makeAsk(async (name, input) => (name === tasksOpen ? { id: 'a.1', days: input.days, chunks: 1 } : { id: 'b.9', chunk: '{"other":1}' }))
   await assert.rejects(mixed(7), /expired|another snapshot/)
   const wrongRange = makeAsk(async () => ({ id: 'a.1', days: 7, chunks: 1 }))
   await assert.rejects(wrongRange(30), /not 30/)
 })
 
 test('an API error reaches the panel message unchanged: the loading wording and the failure wording stay distinct', async () => {
-  for (const [message, wording] of [
+  for await (const [message, wording] of sequence([
     ['Dashboard API chưa sẵn sàng (HTTP 503, đang tải).', /đang tải/],
     ['Dashboard API chưa sẵn sàng (HTTP 503: Dashboard data is temporarily unavailable).', /temporarily unavailable/],
-  ]) {
+  ])) {
     let shown
     const fetchLike = makeFetch({
       real: async () => 'real',
-      base: 'http://127.0.0.1:4747',
+      base: http1270014747,
       cached: () => null,
       remember: () => {},
       firstDays: 7,
@@ -153,7 +159,7 @@ test('an API error reaches the panel message unchanged: the loading wording and 
         shown = e.message
       },
     })
-    const r = await fetchLike('/api/data?days=7')
+    const r = await fetchLike(apiDataDays7)
     assert.equal(r.ok, false)
     assert.equal(shown, message)
     assert.match(shown, wording)
@@ -166,7 +172,7 @@ test('extra routes (the skill sheet) are answered by their own handler and a ref
   const asked = []
   const withExtra = makeFetch({
     real: async () => 'real',
-    base: 'http://127.0.0.1:4747',
+    base: http1270014747,
     ask: async () => ({}),
     cached: () => null,
     remember: () => {},
@@ -180,8 +186,12 @@ test('extra routes (the skill sheet) are answered by their own handler and a ref
       },
       '/api/team/skill': async (url) => {
         asked.push(url.searchParams.get('name'))
-        if (url.searchParams.get('name') === '..') throw Object.assign(new Error('bad name'), { code: 'http_400' })
-        if (url.searchParams.get('name') === 'x') throw new Error('worker gone')
+        if (url.searchParams.get('name') === '..') {
+          throw Object.assign(new Error('bad name'), { code: 'http_400' })
+        }
+        if (url.searchParams.get('name') === 'x') {
+          throw new Error('worker gone')
+        }
         return { name: 'ok' }
       },
     },
@@ -208,26 +218,28 @@ test('the offline check looks at the view this panel shows, so a rendered Agents
     view = barView(bar, msg)
   const fetchLike = makeFetch({
     real: async () => 'real',
-    base: 'http://127.0.0.1:4747',
+    base: http1270014747,
     cached: () => null,
     remember: () => {},
     firstDays: 7,
     ask: async () => {
-      if (!up) throw down
+      if (!up) {
+        throw down
+      }
       return { sessions: [] }
     },
     hasCharts: () => viewHasCharts(doc, 'tk-agents-tools'),
     ok: () => view.ok(),
     fail: (e, had) => view.fail(e.message, had),
   })
-  assert.equal((await fetchLike('/api/data?days=7')).ok, true)
+  assert.equal((await fetchLike(apiDataDays7)).ok, true)
   up = false
-  assert.equal((await fetchLike('/api/data?days=7')).ok, false)
+  assert.equal((await fetchLike(apiDataDays7)).ok, false)
   assert.ok(bar.classList.has('error') && !bar.classList.has('empty'), 'the drawn charts are kept under the error bar')
   // The Tasks-only predicate (the old one) would have hidden them:
   const tasksOnly = makeFetch({
     real: async () => 'real',
-    base: 'http://127.0.0.1:4747',
+    base: http1270014747,
     cached: () => null,
     remember: () => {},
     firstDays: 7,
@@ -238,14 +250,14 @@ test('the offline check looks at the view this panel shows, so a rendered Agents
     ok: () => {},
     fail: (e, had) => view.fail(e.message, had),
   })
-  await tasksOnly('/api/data?days=7')
+  await tasksOnly(apiDataDays7)
   assert.ok(bar.classList.has('empty'), 'checking the wrong view marks a rendered panel as empty')
 })
 
 test('a too-large skill document reaches the sheet as HTTP 413', async () => {
   const withExtra = makeFetch({
     real: async () => 'real',
-    base: 'http://127.0.0.1:4747',
+    base: http1270014747,
     ask: async () => ({}),
     cached: () => null,
     remember: () => {},

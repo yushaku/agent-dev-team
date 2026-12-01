@@ -35,7 +35,7 @@ export type IngestApi = {
   status(): Status | undefined;
   trigger(reason?: string): void;
 };
-export type Route = (req: { url?: string; method?: string }, url: URL) => unknown | Promise<unknown>;
+export type Route = (req: { url?: string; method?: string }, url: URL) => unknown;
 /** createApi (api.ts): the dashboard's in-process routes; close() stops its worker. */
 export type ApiModule = {
   createApi(home: string): { routes: Record<string, Route>; close(): Promise<void> };

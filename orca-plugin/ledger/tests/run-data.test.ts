@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runData } from '../run-data.ts';
 
-test('Run coordinator handles and Run mail share the Orchestrator identity', () => {
+void test('Run coordinator handles and Run mail share the Orchestrator identity', () => {
   for (const coordinator of ['term_coordinator', 'orca_session_id:coordinator']) {
     const date = '2026-11-25T04:02:39Z';
     const rows = [
@@ -39,7 +39,7 @@ test('Run coordinator handles and Run mail share the Orchestrator identity', () 
   }
 });
 
-test('a Dispatch on a reused worker takes agent, model and effort from its Routing', () => {
+void test('a Dispatch on a reused worker takes agent, model and effort from its Routing', () => {
   const date = '2026-11-25T04:02:39Z';
   const routing = { tier: 'work', catalog: 'claude-work', agent: 'claude', model: 'sonnet', effort: 'medium', dispatch: 'ctx_r' };
   const rows = [

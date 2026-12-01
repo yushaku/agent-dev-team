@@ -1,18 +1,24 @@
-import type { SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import { required, array, object, parse as parseJson, string } from './json.ts';
+import { format } from 'node:util';
+import type { SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite';
 import type { Store } from './store.ts';
 import { SOURCES, adapterOf, parseFile, sourceOf } from './registry.ts';
 import { mergeLines } from './replay.ts';
+import { type SourceRow, type Source } from './adapter.ts';
+import { type Session } from './session.ts';
 
 export const PARSER_VERSION = 14;
 
 export function projectionStatus({ db }: Store) {
-  const row = db
-    .prepare(
-      `SELECT (SELECT count(*) FROM dashboard_errors WHERE version=?) AS errors,
+  const row = required(
+    db
+      .prepare(
+        `SELECT (SELECT count(*) FROM dashboard_errors WHERE version=?) AS errors,
     coalesce((SELECT max(id) FROM ingest_log),0) -
     coalesce((SELECT last_id FROM dashboard_cursor WHERE version=?),0) AS lag`,
-    )
-    .get(PARSER_VERSION, PARSER_VERSION)!;
+      )
+      .get(PARSER_VERSION, PARSER_VERSION),
+  );
   return { errors: Number(row.errors), lag: Number(row.lag) };
 }
 
@@ -63,144 +69,64 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
   const sessionRows = db.prepare(`SELECT item,bytes FROM dashboard_rows JOIN archive.blobs USING(hash)
     WHERE version=? AND source=? AND sid=? ORDER BY generation,item`);
   const priorSession = db.prepare('SELECT sid FROM dashboard_rows WHERE version=? AND source=? AND generation=? AND item=?');
-  function file(source: SQLInputValue, generation: SQLInputValue, endId?: number) {
-    const chunks = endId === undefined ? parts.all(source, generation) : historicParts.all(source, generation, endId);
-    return Buffer.concat(chunks.map((r) => Buffer.from(r.bytes as Uint8Array))).toString();
-  }
-  function parse(kind: string, path: string, source: SQLInputValue, generation: SQLInputValue) {
-    const start = performance.now();
-    const bytes = file(source, generation);
-    let replayBytes = Buffer.byteLength(bytes);
-    try {
-      let s = parseFile(kind, path, bytes);
-      let sid = s.id;
-      if (adapterOf(kind)?.inherits?.(s, path, bytes)) {
-        sid = String(
-          db
-            .prepare('SELECT sid FROM dashboard_files WHERE version=? AND source=? AND generation<? ORDER BY generation DESC LIMIT 1')
-            .get(version, source, generation)?.sid ?? sid,
-        );
-      }
-      const previous = db.prepare('SELECT sid FROM dashboard_files WHERE version=? AND source=? AND generation=?').get(version, source, generation);
-      const end = Number(db.prepare('SELECT max(id) AS id FROM ingest_log WHERE source=? AND generation=?').get(source, generation)!.id);
-      db.prepare('INSERT OR REPLACE INTO dashboard_files VALUES(?,?,?,?,?)').run(version, source, generation, sid, end);
-      const history = db
-        .prepare('SELECT generation,end_id FROM dashboard_files WHERE version=? AND source=? AND sid=? ORDER BY generation')
-        .all(version, source, sid);
-      if (history.length > 1) {
-        let merged = '';
-        for (const old of history) {
-          const text = old.generation === generation ? bytes : file(source, old.generation, Number(old.end_id));
-          if (old.generation !== generation) replayBytes += Buffer.byteLength(text);
-          merged = merged ? (adapterOf(kind)?.merge ?? mergeLines)(merged, text) : text;
-        }
-        s = parseFile(kind, path, merged);
-      }
-      if (previous && previous.sid !== sid) removeSession.run(version, source, previous.sid);
-      removeSession.run(version, source, sid);
-      save.run(version, source, history.at(-1)!.generation, sid, JSON.stringify(s));
-    } finally {
-      console.info(`dashboard replay source=${source} generation=${generation} bytes=${replayBytes} ms=${Math.round(performance.now() - start)}`);
-    }
-  }
+  const { file, parse } = fileProjection({ db, version, parts, historicParts, removeSession, save });
   function project(job: Record<string, SQLOutputValue>, last: number) {
     const { source, generation } = job;
     // sources.kind and sources.path are TEXT NOT NULL.
     const kind = job.kind as string,
       path = job.path as string;
     // Sources this version no longer reads (a removed Agent's session, say) stay archived but are not projected.
-    if (kind !== 'orca' && !sourceOf(kind)) return;
+    if (kind !== 'orca' && !sourceOf(kind)) {
+      return;
+    }
     const src = sourceOf(kind);
     if (src?.capture.strategy === 'sqlite-tables') {
       const rowsOf = adapterOf(kind)?.rows;
       const dirty = new Set<string>();
-      for (const { item, hash, bytes } of rows.iterate(source, generation, last, source, generation)) {
-        const table = String(item).split('/')[0];
-        const head = rowsOf?.head.includes(table);
-        if (!src.commands && !head && !rowsOf?.children.includes(table)) continue;
-        if (src.commands && table !== src.commands) continue;
-        const r = JSON.parse(Buffer.from(bytes as Uint8Array).toString());
-        if (src.commands) {
-          removeRestoredCommand.run(version, source, generation, item, r.timestamp ?? null, r.rtk_cmd ?? null, r.project_path ?? null);
-          command.run(
-            version,
-            source,
-            generation,
-            item,
-            ...['timestamp', 'rtk_cmd', 'project_path', 'input_tokens', 'output_tokens', 'saved_tokens', 'exec_time_ms'].map((k) => r[k] ?? null),
-          );
-        } else {
-          const sid = head ? r.id : r.session_id;
-          if (sid == null) continue;
-          const old = priorSession.get(version, source, generation, item);
-          if (old) dirty.add(String(old.sid));
-          message.run(version, source, generation, item, sid, hash);
-          dirty.add(String(sid));
-        }
-      }
-      if (rowsOf)
+      projectRows(rows, source, generation, last, rowsOf, src, removeRestoredCommand, version, command, priorSession, dirty, message);
+      if (rowsOf) {
         for (const sid of dirty) {
           const current = [];
-          for (const row of sessionRows.iterate(version, source, sid))
-            current.push({ table: String(row.item).split('/')[0], item: String(row.item), row: JSON.parse(Buffer.from(row.bytes as Uint8Array).toString()) });
+          for (const row of sessionRows.iterate(version, source, sid)) {
+            current.push({
+              table: String(row.item).split('/')[0],
+              item: String(row.item),
+              row: object(parseJson(Buffer.from(row.bytes as Uint8Array).toString())),
+            });
+          }
           removeSession.run(version, source, sid);
           const session = rowsOf.parse(current);
-          if (session) save.run(version, source, generation, sid, JSON.stringify(session));
+          if (session) {
+            save.run(version, source, generation, sid, JSON.stringify(session));
+          }
         }
-    } else if (kind === 'orca')
+      }
+    } else if (kind === 'orca') {
       db.prepare('INSERT OR REPLACE INTO dashboard_orca VALUES(?,?,?,?,?)').run(version, source, generation, path, file(source, generation));
-    else parse(kind, path, source, generation);
+    } else {
+      parse(kind, path, source, generation);
+    }
   }
   let pruned = false;
-  function prune() {
-    for (const name of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'cursor', 'registry', 'replay'])
-      db.prepare(`DELETE FROM dashboard_${name} WHERE version<?`).run(version - 1);
-    // The row cache a previous version kept under its former name stays while that version's cursor does.
-    try {
-      db.prepare('DELETE FROM dashboard_hermes WHERE version<?').run(version - 1);
-    } catch {}
-  }
+  const prune = () => {
+    pruneProjection(db, version);
+  };
   /**
    * The registry decides what is projected. When the set of registered Source Kinds differs from the one this version last
    * projected, the sources of a removed kind lose their derived rows (the archive stays) and the sources of an added kind are
    * projected again from the archive.
    */
-  function reconcile() {
-    const kinds = ['orca', ...SOURCES.map((s) => s.kind)].sort();
-    const stored = db.prepare('SELECT kinds FROM dashboard_registry WHERE version=?').get(version);
-    if (stored?.kinds === JSON.stringify(kinds)) return;
-    if (stored) {
-      const before: string[] = JSON.parse(String(stored.kinds));
-      for (const kind of before.filter((k) => !kinds.includes(k))) {
-        const ids = '(SELECT id FROM sources WHERE kind=?)';
-        for (const table of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'replay'])
-          db.prepare(`DELETE FROM dashboard_${table} WHERE version=? AND source IN ${ids}`).run(version, kind);
-      }
-      // The sources of an added kind are projected again from the archive by the ordinary bounded jobs, one generation per step.
-      const added = kinds.filter((k) => !before.includes(k));
-      const generations = db
-        .prepare(
-          `SELECT s.id AS source,l.generation FROM sources s JOIN (SELECT DISTINCT source,generation FROM ingest_log) l ON l.source=s.id
-          WHERE s.kind IN (${added.map(() => '?').join(',')}) ORDER BY s.id,l.generation`,
-        )
-        .all(...added);
-      const target = Number(latest.get()!.id),
-        first = Number(cursor.get(version)?.last_id || 0) + 1;
-      generations.forEach((g, i) => {
-        db.prepare('INSERT OR IGNORE INTO dashboard_jobs VALUES(?,?,?,?,?)').run(version, g.source, g.generation, first + i, target);
-        db.prepare('INSERT OR REPLACE INTO dashboard_replay VALUES(?,?,?)').run(version, g.source, g.generation);
-      });
-    }
-    db.prepare('INSERT OR REPLACE INTO dashboard_registry VALUES(?,?)').run(version, JSON.stringify(kinds));
-  }
+  const reconcile = registryReconciler({ db, version, latest, cursor });
   function step() {
     let last = Number(cursor.get(version)?.last_id || 0);
-    if (pruned && last === Number(latest.get()!.id)) return { revision: last, pending: false };
+    if (pruned && last === Number(required(latest.get()).id)) {
+      return { revision: last, pending: false };
+    }
     db.exec('BEGIN IMMEDIATE');
     try {
       reconcile();
       last = Number(cursor.get(version)?.last_id || 0);
-      const high = Number(latest.get()!.id);
+      const high = Number(required(latest.get()).id);
       let job = next.get(version);
       if (!job && high > last) {
         db.prepare(
@@ -229,9 +155,13 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
         db.prepare('INSERT OR REPLACE INTO dashboard_cursor VALUES(?,?)').run(version, last);
       }
       const caughtUp = high === last;
-      if (caughtUp && !pruned) prune();
+      if (caughtUp && !pruned) {
+        prune();
+      }
       db.exec('COMMIT');
-      if (caughtUp) pruned = true;
+      if (caughtUp) {
+        pruned = true;
+      }
       return { revision: last, pending: !caughtUp };
     } catch (error) {
       db.exec('ROLLBACK');
@@ -240,8 +170,177 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
   }
   function refresh() {
     let state = step();
-    while (state.pending) state = step();
+    while (state.pending) {
+      state = step();
+    }
     return state.revision;
   }
   return Object.assign(refresh, { step });
+}
+
+function projectRows(
+  rows: StatementSync,
+  source: SQLOutputValue,
+  generation: SQLOutputValue,
+  last: number,
+  rowsOf: { head: string[]; children: string[]; parse(rows: SourceRow[]): Session | null } | undefined,
+  src: Source,
+  removeRestoredCommand: StatementSync,
+  version: number,
+  command: StatementSync,
+  priorSession: StatementSync,
+  dirty: Set<string>,
+  message: StatementSync,
+) {
+  for (const { item, hash, bytes } of rows.iterate(source, generation, last, source, generation)) {
+    const table = String(item).split('/')[0];
+    const head = rowsOf?.head.includes(table);
+    if (!src.commands && !head && !rowsOf?.children.includes(table)) {
+      continue;
+    }
+    if (src.commands && table !== src.commands) {
+      continue;
+    }
+    const r = object(parseJson(Buffer.from(bytes as Uint8Array).toString()));
+    const value = (key: string): string | number | bigint | null => {
+      const v = r[key];
+      return typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' ? v : null;
+    };
+    if (src.commands) {
+      removeRestoredCommand.run(version, source, generation, item, value('timestamp'), value('rtk_cmd'), value('project_path'));
+      command.run(
+        version,
+        source,
+        generation,
+        item,
+        ...['timestamp', 'rtk_cmd', 'project_path', 'input_tokens', 'output_tokens', 'saved_tokens', 'exec_time_ms'].map(value),
+      );
+    } else {
+      const sid = head ? value('id') : value('session_id');
+      if (sid === null) {
+        continue;
+      }
+      const old = priorSession.get(version, source, generation, item);
+      if (old) {
+        dirty.add(String(old.sid));
+      }
+      message.run(version, source, generation, item, sid, hash);
+      dirty.add(String(sid));
+    }
+  }
+}
+
+function fileProjection({
+  db,
+  version,
+  parts,
+  historicParts,
+  removeSession,
+  save,
+}: {
+  db: Store['db'];
+  version: number;
+  parts: StatementSync;
+  historicParts: StatementSync;
+  removeSession: StatementSync;
+  save: StatementSync;
+}) {
+  function file(source: SQLInputValue, generation: SQLInputValue, endId?: number) {
+    const chunks = endId === undefined ? parts.all(source, generation) : historicParts.all(source, generation, endId);
+    return Buffer.concat(chunks.map((r) => Buffer.from(r.bytes as Uint8Array))).toString();
+  }
+  function parse(kind: string, path: string, source: SQLInputValue, generation: SQLInputValue) {
+    const start = performance.now();
+    const bytes = file(source, generation);
+    let replayBytes = Buffer.byteLength(bytes);
+    try {
+      let s = parseFile(kind, path, bytes);
+      let sid = s.id;
+      if (adapterOf(kind)?.inherits?.(s, path, bytes)) {
+        sid = String(
+          db
+            .prepare('SELECT sid FROM dashboard_files WHERE version=? AND source=? AND generation<? ORDER BY generation DESC LIMIT 1')
+            .get(version, source, generation)?.sid ?? sid,
+        );
+      }
+      const previous = db.prepare('SELECT sid FROM dashboard_files WHERE version=? AND source=? AND generation=?').get(version, source, generation);
+      const end = Number(required(db.prepare('SELECT max(id) AS id FROM ingest_log WHERE source=? AND generation=?').get(source, generation)).id);
+      db.prepare('INSERT OR REPLACE INTO dashboard_files VALUES(?,?,?,?,?)').run(version, source, generation, sid, end);
+      const history = db
+        .prepare('SELECT generation,end_id FROM dashboard_files WHERE version=? AND source=? AND sid=? ORDER BY generation')
+        .all(version, source, sid);
+      if (history.length > 1) {
+        let merged = '';
+        for (const old of history) {
+          const text = old.generation === generation ? bytes : file(source, old.generation, Number(old.end_id));
+          if (old.generation !== generation) {
+            replayBytes += Buffer.byteLength(text);
+          }
+          merged = merged ? (adapterOf(kind)?.merge ?? mergeLines)(merged, text) : text;
+        }
+        s = parseFile(kind, path, merged);
+      }
+      if (previous && previous.sid !== sid) {
+        removeSession.run(version, source, previous.sid);
+      }
+      removeSession.run(version, source, sid);
+      save.run(version, source, required(history.at(-1)).generation, sid, JSON.stringify(s));
+    } finally {
+      process.stdout.write(
+        format(
+          `dashboard replay source=${String(Number(source))} generation=${String(Number(generation))} bytes=${String(replayBytes)} ms=${String(Math.round(performance.now() - start))}`,
+        ) + '\n',
+      );
+    }
+  }
+
+  return { file, parse };
+}
+
+function registryReconciler({ db, version, latest, cursor }: { db: Store['db']; version: number; latest: StatementSync; cursor: StatementSync }) {
+  function reconcile() {
+    const kinds = ['orca', ...SOURCES.map((s) => s.kind)].sort();
+    const stored = db.prepare('SELECT kinds FROM dashboard_registry WHERE version=?').get(version);
+    if (stored?.kinds === JSON.stringify(kinds)) {
+      return;
+    }
+    if (stored) {
+      const before = array(string)(parseJson(String(stored.kinds))) || [];
+      for (const kind of before.filter((k) => !kinds.includes(k))) {
+        const ids = '(SELECT id FROM sources WHERE kind=?)';
+        for (const table of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'replay']) {
+          db.prepare(`DELETE FROM dashboard_${table} WHERE version=? AND source IN ${ids}`).run(version, kind);
+        }
+      }
+      // The sources of an added kind are projected again from the archive by the ordinary bounded jobs, one generation per step.
+      const added = kinds.filter((k) => !before.includes(k));
+      const generations = db
+        .prepare(
+          `SELECT s.id AS source,l.generation FROM sources s JOIN (SELECT DISTINCT source,generation FROM ingest_log) l ON l.source=s.id
+          WHERE s.kind IN (${added.map(() => '?').join(',')}) ORDER BY s.id,l.generation`,
+        )
+        .all(...added);
+      const target = Number(required(latest.get()).id),
+        first = Number(cursor.get(version)?.last_id || 0) + 1;
+      generations.forEach((g, i) => {
+        db.prepare('INSERT OR IGNORE INTO dashboard_jobs VALUES(?,?,?,?,?)').run(version, g.source, g.generation, first + i, target);
+        db.prepare('INSERT OR REPLACE INTO dashboard_replay VALUES(?,?,?)').run(version, g.source, g.generation);
+      });
+    }
+    db.prepare('INSERT OR REPLACE INTO dashboard_registry VALUES(?,?)').run(version, JSON.stringify(kinds));
+  }
+
+  return reconcile;
+}
+
+function pruneProjection(db: Store['db'], version: number) {
+  for (const name of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'cursor', 'registry', 'replay']) {
+    db.prepare(`DELETE FROM dashboard_${name} WHERE version<?`).run(version - 1);
+  }
+  // The row cache a previous version kept under its former name stays while that version's cursor does.
+  try {
+    db.prepare('DELETE FROM dashboard_hermes WHERE version<?').run(version - 1);
+  } catch {
+    /* An older projection table may not exist yet. */
+  }
 }

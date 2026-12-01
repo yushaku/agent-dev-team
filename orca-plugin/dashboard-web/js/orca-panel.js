@@ -42,7 +42,9 @@ const cached = (days) => {
 const remember = (days, data) => {
   try {
     localStorage.setItem(CACHE(days), JSON.stringify(data))
-  } catch {}
+  } catch {
+    /* Storage or layout access is optional; keep the in-memory defaults. */
+  }
 }
 const firstFromCache = !!cached(state.days)
 
@@ -66,4 +68,6 @@ window.fetch = makeFetch({
 const stale = firstFromCache
 show(document.getElementById(tab.current))
 /* A cached first paint is refreshed right after it, once dash.js finishes that load. */
-if (stale) setTimeout(() => document.getElementById('refresh').click(), 0)
+if (stale) {
+  setTimeout(() => document.getElementById('refresh').click(), 0)
+}

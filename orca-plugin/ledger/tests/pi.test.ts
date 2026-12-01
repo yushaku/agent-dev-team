@@ -41,7 +41,7 @@ const receipt = entry('receipt', 2, {
 });
 const text = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
-test('Pi counts assistant and auxiliary usage, keeps provider/model and tracks Run changes', () => {
+void test('Pi counts assistant and auxiliary usage, keeps provider/model and tracks Run changes', () => {
   const rows = [
     header,
     create,
@@ -79,7 +79,7 @@ test('Pi counts assistant and auxiliary usage, keeps provider/model and tracks R
   );
 });
 
-test('Pi ingest, append, replacement, fork and source removal preserve usage and Run attribution', async (t) => {
+void test('Pi ingest, append, replacement, fork and source removal preserve usage and Run attribution', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'pi-ledger-'));
   const store = new Store(join(root, 'ledger'));
   t.after(() => {
@@ -92,12 +92,13 @@ test('Pi ingest, append, replacement, fork and source removal preserve usage and
   const rows = [header, create, receipt, assistant('one', 3)];
   writeFileSync(path, text(rows));
   const refresh = projections(store);
-  const ingest = async () => {
+  const ingest = () => {
     for (const path of files(join(root, 'pi'), 'pi', (_, e) => {
       throw e;
-    }))
+    })) {
       ingestFile(store, 'pi', path);
-    await refresh();
+    }
+    refresh();
   };
   const data = () => build(store, 7, Date.parse(at(59)) / 1000);
   for (const [cmd, body] of Object.entries({
@@ -106,35 +107,36 @@ test('Pi ingest, append, replacement, fork and source removal preserve usage and
     'gate-list': { gates: [] },
     'worker-list': { workers: [] },
     inbox: { messages: [] },
-  }))
+  })) {
     store.record(
       store.source('orca', JSON.stringify([cmd, ...(cmd === 'run-list' ? [] : ['--run', 'run_aaaa'])])),
       1,
       'result',
       Buffer.from(JSON.stringify(body)),
     );
-  await ingest();
+  }
+  ingest();
   assert.equal(data().orca.runs[0].orchestrator_tokens, 14);
   appendFileSync(path, text([assistant('two', 4)]));
-  await ingest();
+  ingest();
   assert.equal(data().orca.runs[0].orchestrator_tokens, 28);
   writeFileSync(path, text(rows));
-  await ingest();
+  ingest();
   assert.equal(data().orca.runs[0].orchestrator_tokens, 28);
   writeFileSync(join(folder, 'fork.jsonl'), text([{ ...header, id: 'fork', parentSession: path }, ...rows.slice(1), assistant('fork-new', 5)]));
-  await ingest();
+  ingest();
   assert.equal(data().orca.runs[0].orchestrator_tokens, 42);
   assert.ok(data().orca.runs[0].orchestrator_activity.some((a) => a.agent === 'pi'));
   assert.equal(data().sources.find((s) => s.kind === 'pi')?.files, 2);
   unlinkSync(path);
-  await ingest();
+  ingest();
   assert.equal(data().orca.runs[0].orchestrator_tokens, 42);
   writeFileSync(path, text([assistant('headerless', 6)]));
-  await ingest();
+  ingest();
   assert.equal(data().orca.runs[0].orchestrator_tokens, 56);
 });
 
-test('Pi ignores failed creation and help output, and handles nested codemode receipts', () => {
+void test('Pi ignores failed creation and help output, and handles nested codemode receipts', () => {
   const nested = entry('nested', 8, {
     type: 'message',
     message: {

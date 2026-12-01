@@ -1,19 +1,23 @@
 import { esc, A, fig, roleCol, GROUPS, groupOf, dt } from "../lib/charts.js";
 
 /* role -> skill -> { n loads, sess Set, tasks Set, last }. Same counting as the Skills tab: agent loads, plus one per session for hook-injected skills. */
-export function roleSkillStats(S) {
+function roleSkillStats(S) {
   const by = {};
   const add = (s, k, n, ts) => {
     const r = ((by[s.role] = by[s.role] || {})[k] = by[s.role][k] || { n: 0, sess: new Set(), tasks: new Set(), last: 0 });
     r.n += n;
     r.sess.add(s.agent + ":" + (s.session_id || s.id));
-    if (s.task_id) r.tasks.add(s.task_id);
+    if (s.task_id) {
+      r.tasks.add(s.task_id);
+    }
     r.last = Math.max(r.last, ts || 0);
   };
   S.forEach((s) => {
     Object.entries(s.skills || {}).forEach(([k, v]) => add(s, k, v[0], v[1]));
     Object.keys(s.hooks || {}).forEach((k) => {
-      if (!s.skills?.[k]) add(s, k, 1, s.start);
+      if (!s.skills?.[k]) {
+        add(s, k, 1, s.start);
+      }
     });
   });
   return by;

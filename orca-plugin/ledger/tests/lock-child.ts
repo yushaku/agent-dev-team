@@ -1,11 +1,12 @@
+import { format } from 'node:util';
 // Test helper: take the ingest lock for <home>, print "held" or "refused", then keep it until killed or stdin closes.
 import { acquire } from '../lock.ts';
-const got = acquire(process.argv[2], 'child-' + process.pid);
+const got = acquire(process.argv[2], 'child-' + String(process.pid));
 if ('by' in got) {
-  console.log('refused ' + got.by);
+  process.stdout.write(format('refused ' + got.by) + '\n');
   process.exit(0);
 }
-console.log('held ' + process.pid);
+process.stdout.write(format('held ' + String(process.pid)) + '\n');
 process.stdin.resume();
 process.stdin.on('end', () => {
   got.held.release();

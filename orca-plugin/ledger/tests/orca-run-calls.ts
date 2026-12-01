@@ -1,5 +1,5 @@
 // The recorded Orca CLI answers of the run-detail golden test, shared with the run-report test.
-export const date = '2026-11-13T00:00:00Z';
+const date = '2026-11-13T00:00:00Z';
 export const now = Date.parse(date) / 1000 + 600;
 export const calls = {
   'run-list': { runs: [{ id: 'run_a', created_at: date, objective: 'sample' }] },

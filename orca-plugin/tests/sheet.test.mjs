@@ -29,14 +29,16 @@ class Node_ {
 }
 const byId = new Map()
 const el = (id) => {
-  if (!byId.has(id)) byId.set(id, Object.assign(new Node_('div'), { id }))
+  if (!byId.has(id)) {
+    byId.set(id, Object.assign(new Node_('div'), { id }))
+  }
   return byId.get(id)
 }
 let click
 globalThis.document = {
   querySelector: (selector) => {
     const e = el(selector.slice(1))
-    if (selector === '#sheet')
+    if (selector === '#sheet') {
       Object.assign(e, {
         open: e.open ?? false,
         showModal() {
@@ -48,11 +50,14 @@ globalThis.document = {
         scrollTop: 0,
         getBoundingClientRect: () => ({}),
       })
+    }
     return e
   },
   createElement: (tag) => new Node_(tag),
   addEventListener: (type, fn) => {
-    if (type === 'click') click = fn
+    if (type === 'click') {
+      click = fn
+    }
   },
 }
 const { initSheet } = await import('../dashboard-web/js/sheet.js')
@@ -101,7 +106,7 @@ test('an HTML-looking refusal text is shown literally, no refusal has a browser 
     false,
     'a refusal never adds a button',
   )
-  globalThis.fetch = async () => refusal(503, undefined)
+  globalThis.fetch = async () => refusal(503)
   nodes = await open('x')
   assert.match(nodes[0].textContent, /\/api\/team\/skill\?name=x: HTTP 503/)
 })

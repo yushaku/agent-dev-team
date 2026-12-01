@@ -11,8 +11,12 @@ export const TAB_KEY = "team-dashboard-plugin:tab";
 export function savedTab(storage) {
   try {
     const saved = storage.getItem(TAB_KEY);
-    if (VIEWS.some(([id]) => id === saved)) return saved;
-  } catch {}
+    if (VIEWS.some(([id]) => id === saved)) {
+      return saved;
+    }
+  } catch {
+    /* Storage or layout access is optional; keep the in-memory defaults. */
+  }
   return VIEWS[0][0];
 }
 
@@ -25,7 +29,9 @@ export function wireTabs(buttons, storage, show) {
       tab.current = b.dataset.tab;
       try {
         storage.setItem(TAB_KEY, tab.current);
-      } catch {}
+      } catch {
+        /* Storage or layout access is optional; keep the in-memory defaults. */
+      }
       mark();
       show(tab.current);
     }),

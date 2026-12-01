@@ -1,8 +1,11 @@
+import { required } from './json.ts';
+import { format } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { teamRoot } from './roots.ts';
 import { dirname } from 'node:path';
 import type { Route } from './types.ts';
 import type { Store } from './store.ts';
+const textPlain = 'text/plain';
 
 // The panel's requests, answered in-process by the plugin worker: no HTTP listener serves them.
 const apiPaths = new Set(['/api/data', '/api/team/skill', '/api/cli-tools']);
@@ -15,10 +18,12 @@ export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
       ? ledger
       : dirname(
           String(
-            ledger.db
-              .prepare('PRAGMA database_list')
-              .all()
-              .find((d) => d.name === 'main')!.file,
+            required(
+              ledger.db
+                .prepare('PRAGMA database_list')
+                .all()
+                .find((d) => d.name === 'main'),
+            ).file,
           ),
         );
   let worker: Worker | undefined,
@@ -29,21 +34,31 @@ export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
   function startWorker() {
     const w = new Worker(new URL('./api-worker.ts', import.meta.url), { workerData: { home } });
     worker = w;
-    w.on('message', ({ id, response }) => {
+    w.on('message', ({ id, response }: { id: number; response: WorkerReply }) => {
       pending.get(id)?.(response);
     });
-    w.on('error', (e) => console.error('Dashboard worker failed', e));
+    w.on('error', (e) => {
+      process.stderr.write(format('Dashboard worker failed', e) + '\n');
+    });
     w.on('exit', () => {
-      if (worker !== w) return;
+      if (worker !== w) {
+        return;
+      }
       worker = undefined;
       retryAt = Date.now() + 1000;
-      for (const cb of pending.values()) cb(loading);
+      for (const cb of pending.values()) {
+        cb(loading);
+      }
     });
   }
   startWorker();
   function dispatch(url: string) {
-    if (closed || (!worker && Date.now() < retryAt)) return Promise.resolve(loading);
-    if (!worker) startWorker();
+    if (closed || (!worker && Date.now() < retryAt)) {
+      return Promise.resolve(loading);
+    }
+    if (!worker) {
+      startWorker();
+    }
     const id = next++;
     return new Promise<WorkerReply>((done) => {
       function finish(reply: WorkerReply) {
@@ -51,9 +66,11 @@ export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
         pending.delete(id);
         done(reply);
       }
-      const timer = setTimeout(() => finish(loading), timeoutMs);
+      const timer = setTimeout(() => {
+        finish(loading);
+      }, timeoutMs);
       pending.set(id, finish);
-      worker!.postMessage({ id, url });
+      required(worker).postMessage({ id, url });
     });
   }
   function response([status, type, body]: WorkerReply) {
@@ -67,12 +84,16 @@ export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
     });
   }
   async function route(req: { method?: string }, url: URL) {
-    if (req.method !== 'GET') return response([405, 'text/plain', 'method not allowed']);
+    if (req.method !== 'GET') {
+      return response([405, textPlain, 'method not allowed']);
+    }
     try {
-      if (!apiPaths.has(url.pathname)) return response([404, 'text/plain', 'not found']);
+      if (!apiPaths.has(url.pathname)) {
+        return response([404, textPlain, 'not found']);
+      }
       return response(await dispatch(url.pathname + url.search));
     } catch {
-      return response([500, 'text/plain', 'Dashboard request failed']);
+      return response([500, textPlain, 'Dashboard request failed']);
     }
   }
   const routes: Record<string, Route> = Object.fromEntries([...apiPaths].map((path) => [path, route]));
@@ -80,7 +101,9 @@ export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
     routes,
     async close() {
       closed = true;
-      for (const cb of pending.values()) cb(loading);
+      for (const cb of pending.values()) {
+        cb(loading);
+      }
       await worker?.terminate();
     },
   };

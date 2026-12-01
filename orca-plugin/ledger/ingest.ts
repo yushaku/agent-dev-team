@@ -1,3 +1,5 @@
+import { required } from './json.ts';
+import { env as processEnv } from './config.ts';
 // Host-independent ingest loop: the launchd daemon (daemon.ts) and the Orca plugin worker both
 // call start()/stop(). One host at a time ingests into a ledger directory (lock.ts).
 import { statSync } from 'node:fs';
@@ -48,22 +50,28 @@ class Runner {
   }
   /** The periodic pass keeps its own fixed deadlines: event passes neither move nor replace it. */
   armPeriodic() {
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     clearTimeout(this.timer);
     this.timer = setTimeout(
       () => {
         this.periodicAt += this.o.intervalMs;
-        if (this.periodicAt <= Date.now()) this.periodicAt = Date.now() + this.o.intervalMs; // slept or stalled past several periods
+        if (this.periodicAt <= Date.now()) {
+          this.periodicAt = Date.now() + this.o.intervalMs;
+        } // slept or stalled past several periods
         this.armPeriodic();
         void this.pass('interval');
       },
       Math.max(0, this.periodicAt - Date.now()),
     );
-    this.timer.unref?.();
+    this.timer.unref();
   }
   /** One pass at most in flight; a request during a pass queues exactly one more. */
   pass(reason: string): Promise<void> {
-    if (this.stopped) return Promise.resolve();
+    if (this.stopped) {
+      return Promise.resolve();
+    }
     if (this.inflight) {
       this.again = true;
       return this.inflight;
@@ -84,20 +92,27 @@ class Runner {
    * because of events (the periodic pass and its queued rerun are not events).
    */
   armEvent() {
-    if (!this.wanted || this.debounce || this.stopped || this.inflight) return;
+    if (!this.wanted || this.debounce || this.stopped || this.inflight) {
+      return;
+    }
     const at = Math.max(this.wanted.since + this.o.debounceMs, this.lastStart + this.o.minGapMs);
     this.debounce = setTimeout(
       () => {
         this.debounce = undefined;
-        if (!this.wanted || this.stopped) return;
-        if (this.inflight || Date.now() < this.lastStart + this.o.minGapMs) return void this.armEvent(); // the pass's end re-arms
+        if (!this.wanted || this.stopped) {
+          return;
+        }
+        if (this.inflight || Date.now() < this.lastStart + this.o.minGapMs) {
+          this.armEvent();
+          return;
+        } // the pass's end re-arms
         const { reason } = this.wanted;
         this.wanted = undefined;
         void this.pass(reason);
       },
       Math.max(0, at - Date.now()),
     );
-    this.debounce.unref?.();
+    this.debounce.unref();
   }
   async run(reason: string) {
     const started = performance.now(),
@@ -144,9 +159,11 @@ class Runner {
     }
   }
   counts(): NonNullable<Status['counts']> {
-    const db = this.store!.db,
+    const db = required(this.store).db,
       sources: Record<string, number> = {};
-    for (const row of db.prepare('SELECT kind, COUNT(*) AS n FROM sources GROUP BY kind').all()) sources[String(row.kind)] = Number(row.n);
+    for (const row of db.prepare('SELECT kind, COUNT(*) AS n FROM sources GROUP BY kind').all()) {
+      sources[String(row.kind)] = Number(row.n);
+    }
     const size = (name: string) => {
       try {
         return statSync(join(this.o.home, name)).size;
@@ -156,7 +173,7 @@ class Runner {
     };
     return {
       sources,
-      blobs: Number(db.prepare('SELECT COUNT(*) AS n FROM archive.blobs').get()!.n),
+      blobs: Number(required(db.prepare('SELECT COUNT(*) AS n FROM archive.blobs').get()).n),
       bytes: { ledger: size('ledger.sqlite'), archive: size('archive.sqlite') },
     };
   }
@@ -164,9 +181,13 @@ class Runner {
 
 /** Starts ingesting: an immediate pass, then one every intervalMs on a fixed schedule. Waits (retrying each interval) while another host holds the lock. */
 export function start(options: Options = {}): Status {
-  if (stopping) throw new Error('ingest is still stopping; await stop() first');
-  if (current) return current.status;
-  const env = options.env ?? process.env;
+  if (stopping) {
+    throw new Error('ingest is still stopping; await stop() first');
+  }
+  if (current) {
+    return current.status;
+  }
+  const env = options.env ?? processEnv;
   const runner = new Runner({
     ...options,
     env,
@@ -185,7 +206,9 @@ export function start(options: Options = {}): Status {
 /** Asks for a pass soon. Calls before it runs coalesce into one pass, and event passes start at least minGapMs after the previous pass started. */
 export function trigger(reason = 'trigger') {
   const r = current;
-  if (!r || r.stopped) return;
+  if (!r || r.stopped) {
+    return;
+  }
   r.wanted ??= { reason, since: Date.now() };
   r.armEvent();
 }
@@ -194,16 +217,22 @@ export function status(): Status | undefined {
 }
 /** Stops the loop, waits for a pass in flight, closes the store, then releases the lock. Every caller gets the same promise. */
 export function stop(): Promise<void> {
-  if (stopping) return stopping;
+  if (stopping) {
+    return stopping;
+  }
   const r = current;
-  if (!r) return Promise.resolve();
+  if (!r) {
+    return Promise.resolve();
+  }
   r.stopped = true;
   clearTimeout(r.timer);
   clearTimeout(r.debounce);
   stopping = (async () => {
     await r.inflight?.catch(() => {});
     try {
-      if (r.store) await inventoryOf(r.store).close(); // kill a running inventory command before its ledger closes
+      if (r.store) {
+        await inventoryOf(r.store).close();
+      } // kill a running inventory command before its ledger closes
       r.store?.db.close();
     } finally {
       r.lock?.release();
@@ -218,10 +247,12 @@ export function stop(): Promise<void> {
 }
 /** One pass under the lock; resolves {by} instead of running when another host holds it. */
 export async function once(options: Options = {}) {
-  const env = options.env ?? process.env,
+  const env = options.env ?? processEnv,
     home = options.home ?? env.AGENT_LEDGER_HOME ?? join(homedir(), '.agents/ledger');
   const got = acquire(home, options.host ?? 'node-once');
-  if ('by' in got) return { by: got.by };
+  if ('by' in got) {
+    return { by: got.by };
+  }
   let store: Store | undefined;
   try {
     store = new Store(home);
@@ -231,7 +262,9 @@ export async function once(options: Options = {}) {
     return { timings, errors };
   } finally {
     try {
-      if (store) await inventoryOf(store).close();
+      if (store) {
+        await inventoryOf(store).close();
+      }
       store?.db.close();
     } finally {
       got.held.release();
@@ -239,5 +272,4 @@ export async function once(options: Options = {}) {
   }
 }
 
-const _shape: IngestApi = { start, stop, status, trigger };
-void _shape;
+({ start, stop, status, trigger }) satisfies IngestApi;

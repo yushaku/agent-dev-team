@@ -1,7 +1,9 @@
+import { required, object, parse, text } from './json.ts';
 import { existsSync, statSync } from 'node:fs';
 import { SOLO, teams } from './metadata.ts';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+const solutionArchitect = 'solution-architect';
 
 export type Time = number | null;
 type Event = [string, Time];
@@ -19,7 +21,9 @@ export type Span = {
 /** Builds a Span; `context` is left out when the source has none. */
 export function span(ts: Time, model: string, effort: string | null, tokens: Span['tokens'], key: string | null, kind: Span['kind'], context?: Context): Span {
   const s: Span = { ts, model, effort, tokens, key, kind };
-  if (context) s.context = context;
+  if (context) {
+    s.context = context;
+  }
   return s;
 }
 export interface Session {
@@ -52,16 +56,20 @@ export interface Session {
 export type TextPart = { type?: string; text?: string };
 
 export const tsOf = (s?: string | null): Time => {
-  if (!s) return null;
+  if (!s) {
+    return null;
+  }
   const stamp = s.replace(' ', 'T');
   const ms = Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(stamp) ? stamp : stamp + 'Z');
-  if (!Number.isFinite(ms)) return null;
-  return Math.floor(ms / 1000) + Number('0.' + (stamp.match(/\.(\d+)/)?.[1]?.slice(0, 6) || 0));
+  if (!Number.isFinite(ms)) {
+    return null;
+  }
+  return Math.floor(ms / 1000) + Number('0.' + String(stamp.match(/\.(\d+)/)?.[1]?.slice(0, 6) || 0));
 };
 export function json(text: string | null | undefined) {
   try {
     // JSON.parse converts its argument to a string first: null parses as null, undefined throws (and returns null here).
-    return JSON.parse(text as string);
+    return parse(text as string);
   } catch {
     return null;
   }
@@ -77,16 +85,22 @@ export const aliases: Record<string, string> = Object.fromEntries(
     'tech-lead': 'product spec pm tidy plan arch architect',
     researcher: 'research',
     'support-engineer': 'investigate investigator support',
-    'solution-architect': 'solution sa solution-architect arch-review',
+    [solutionArchitect]: 'solution sa solution-architect arch-review',
   }).flatMap(([role, words]) => words.split(' ').map((w) => [w, role])),
 );
 const roleFile =
   /(?:roles|checks)\/([a-z0-9-]+)\.md|skills\/(researcher|solution-architect|senior-backend|senior-frontend|qc)\/SKILL\.md|skills\/team-([a-z0-9-]+)\//;
 export function role(word: string) {
-  if (Object.hasOwn(aliases, word)) return aliases[word];
-  if (['anti-ai', 'security', 'perf-a11y', 'tech-lead', 'designer'].includes(word)) return word;
-  if (!/^[a-z0-9-]+$/.test(word)) return null;
-  const skill = ['orchestrator', 'solution-architect', 'researcher', ...SOLO].includes(word) ? word : 'team-' + word;
+  if (Object.hasOwn(aliases, word)) {
+    return aliases[word];
+  }
+  if (['anti-ai', 'security', 'perf-a11y', 'tech-lead', 'designer'].includes(word)) {
+    return word;
+  }
+  if (!/^[a-z0-9-]+$/.test(word)) {
+    return null;
+  }
+  const skill = ['orchestrator', solutionArchitect, 'researcher', ...SOLO].includes(word) ? word : 'team-' + word;
   return existsSync(join(teams, 'skills', skill, 'SKILL.md')) ? word : null;
 }
 export function newSession(agent: string, id: string): Session {
@@ -111,10 +125,15 @@ export function newSession(agent: string, id: string): Session {
 }
 export function command(args: unknown) {
   let v = typeof args === 'string' ? json(args) : args;
-  if (!v && typeof args === 'string')
+  if (!v && typeof args === 'string') {
     return Array.from(args.matchAll(/\bcmd\s*:\s*(["'`])((?:\\.|(?!\1).)*)\1/gs), (m) => m[2].replaceAll('\\n', '\n')).join('\n');
-  if (v && !Array.isArray(v) && typeof v === 'object') v = v.command || v.cmd;
-  if (Array.isArray(v)) return v.filter((x) => String(x).includes(' ')).join('\n') || v.join(' ');
+  }
+  if (v && !Array.isArray(v) && typeof v === 'object') {
+    v = object(v).command || object(v).cmd;
+  }
+  if (Array.isArray(v)) {
+    return v.filter((x) => String(x).includes(' ')).join('\n') || v.join(' ');
+  }
   return typeof v === 'string' ? v : '';
 }
 const valueFlags = new Set([
@@ -146,10 +165,16 @@ function indexedWorktree(dir: string) {
       return false;
     }
   };
-  if (!isDir(dir)) return false; // the search location cannot be resolved: availability stays unknown
+  if (!isDir(dir)) {
+    return false;
+  } // the search location cannot be resolved: availability stays unknown
   for (let root = dir; ; root = dirname(root)) {
-    if (isDir(join(root, '.codegraph'))) return true;
-    if (existsSync(join(root, '.git')) || root === dirname(root)) return false; // the worktree ends here
+    if (isDir(join(root, '.codegraph'))) {
+      return true;
+    }
+    if (existsSync(join(root, '.git')) || root === dirname(root)) {
+      return false;
+    } // the worktree ends here
   }
 }
 /**
@@ -159,7 +184,7 @@ function indexedWorktree(dir: string) {
 function symbolSearch(cmd: string, cwd: string | null, workdir?: string | null): { indexed: boolean } | null {
   let indexed = false;
   const dir = workdir?.replace(/^~(?=\/|$)/, homedir());
-  const base = dir ? (isAbsolute(dir) ? dir : cwd ? resolve(cwd, dir) : null) : cwd;
+  const base = searchBase(dir, cwd);
   if (base) {
     const cd = cmd.match(/^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)/);
     const rel = cd?.[1]?.replace(/^['"]|['"]$/g, '').replace(/^~(?=\/|$)/, homedir()) || '.';
@@ -170,8 +195,12 @@ function symbolSearch(cmd: string, cwd: string | null, workdir?: string | null):
     symbol = new RegExp('^' + ident + '(?:\\|' + ident + ')*$');
   const shape = /[a-z][A-Z]|[A-Z][a-z]+[A-Z]|[A-Za-z]_[A-Za-z]|^(?:function|class|def|interface|type|func|fn)\s/;
   function search(argv: string[]) {
-    while (argv.length && (['rtk', 'command', 'sudo', 'git'].includes(argv[0]) || argv[0].includes('='))) argv.shift();
-    if (!['rg', 'grep', 'egrep'].includes(basename(argv.shift() || ''))) return false;
+    while (argv.length && (['rtk', 'command', 'sudo', 'git'].includes(argv[0]) || argv[0].includes('='))) {
+      argv.shift();
+    }
+    if (!['rg', 'grep', 'egrep'].includes(basename(argv.shift() || ''))) {
+      return false;
+    }
     const pats = [];
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
@@ -187,8 +216,12 @@ function symbolSearch(cmd: string, cwd: string | null, workdir?: string | null):
         i++;
         continue;
       }
-      if (a.startsWith('-')) continue;
-      if (!pats.length) pats.push(a);
+      if (a.startsWith('-')) {
+        continue;
+      }
+      if (!pats.length) {
+        pats.push(a);
+      }
       break;
     }
     return pats.some((p) => symbol.test(p) && shape.test(p));
@@ -202,24 +235,36 @@ export function shellWords(cmd: string, splitCommands: boolean) {
     escaped = false;
   for (const ch of cmd) {
     if (escaped) {
-      if (quote && ch !== quote && ch !== '\\') word += '\\';
-      word += ch;
+      word += escapedCharacter(quote, ch);
       escaped = false;
-    } else if (ch === '\\' && quote !== "'") escaped = true;
-    else if (quote) {
-      if (ch === quote) quote = '';
-      else word += ch;
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (/\s/.test(ch) || (splitCommands && /[;&|()<>]/.test(ch))) {
+    } else if (ch === '\\' && quote !== "'") {
+      escaped = true;
+    } else if (quote) {
+      if (ch === quote) {
+        quote = '';
+      } else {
+        word += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch) || (splitCommands && /[;&|()<>]/.test(ch))) {
       if (word) {
-        commands.at(-1)!.push(word);
+        required(commands.at(-1)).push(word);
         word = '';
       }
-      if (!/\s/.test(ch)) commands.push([]);
-    } else word += ch;
+      if (!/\s/.test(ch)) {
+        commands.push([]);
+      }
+    } else {
+      word += ch;
+    }
   }
-  if (quote || escaped) return [];
-  if (word) commands.at(-1)!.push(word);
+  if (quote || escaped) {
+    return [];
+  }
+  if (word) {
+    required(commands.at(-1)).push(word);
+  }
   return commands;
 }
 /**
@@ -241,80 +286,69 @@ export type ToolEvent =
  * `scan` also finds skills named by a SKILL.md path or `orca skills get` anywhere in the arguments.
  */
 export function standardTools(name: string, args: unknown, scan = true): ToolEvent[] {
-  const a = typeof args === 'string' ? json(args) : args,
+  const a = object(typeof args === 'string' ? json(args) : args),
     events: ToolEvent[] = [];
-  if (/codegraph/i.test(name)) events.push({ kind: 'search', mode: 'codegraph' });
-  else if (/^(read|view|read_file)$/i.test(name))
+  if (/codegraph/i.test(name)) {
+    events.push({ kind: 'search', mode: 'codegraph' });
+  } else if (/^(read|view|read_file)$/i.test(name)) {
     events.push({
       kind: 'read',
       name,
-      path: a?.file_path || a?.path || '',
-      partial: ['limit', 'offset', 'start_line', 'end_line', 'view_range', 'line_range'].some((k) => a?.[k]),
+      path: text(a.file_path) || text(a.path),
+      partial: ['limit', 'offset', 'start_line', 'end_line', 'view_range', 'line_range'].some((k) => a[k]),
     });
-  else if (/^(grep|glob|find_files|search_files|agentgrep)$/i.test(name)) events.push({ kind: 'search', mode: /glob|find/i.test(name) ? 'find' : 'grep' });
-  if (name === 'activate_skill' && typeof a?.name === 'string') events.push({ kind: 'skill', name: a.name });
-  else if (scan) {
+  } else if (/^(grep|glob|find_files|search_files|agentgrep)$/i.test(name)) {
+    events.push({ kind: 'search', mode: /glob|find/i.test(name) ? 'find' : 'grep' });
+  }
+  if (name === 'activate_skill' && typeof a.name === 'string') {
+    events.push({ kind: 'skill', name: a.name });
+  } else if (scan) {
     const raw = typeof args === 'string' ? args : JSON.stringify(args);
-    for (const re of [/\/skills\/([\w.-]+)\/SKILL\.md/g, /orca skills get ([\w.-]+)/g])
-      for (const m of raw.matchAll(re)) events.push({ kind: 'skill', name: m[1] });
+    for (const re of [/\/skills\/([\w.-]+)\/SKILL\.md/g, /orca skills get ([\w.-]+)/g]) {
+      for (const m of raw.matchAll(re)) {
+        events.push({ kind: 'skill', name: m[1] });
+      }
+    }
   }
   events.push({
     kind: 'command',
     command: command(args),
-    workdir: typeof a?.workdir === 'string' ? a.workdir : null,
+    workdir: typeof a.workdir === 'string' ? a.workdir : null,
     text: typeof args === 'string' ? args : null,
   });
   return events;
 }
 /** Records the events of one tool call, or of what it returned, in a Session. */
 export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
-  for (const e of events) {
-    if (e.kind === 'skill') s.skills.push([e.name, ts]);
-    else if (e.kind === 'result') teamRuns(s, e.text, ts);
-    else if (e.kind === 'run') {
-      s.dispatcher = true;
-      if (s.runs?.at(-1)?.[0] !== e.id) (s.runs ??= []).push([e.id, ts]);
-    }
-  }
+  recordEvents(events, s, ts);
   const commandEvent = events.find((e) => e.kind === 'command');
   const named = events.find((e) => e.kind === 'search' || e.kind === 'read');
   // Only a tool call has more to record: a batch of skills, results and receipts is done.
-  if (!commandEvent && !named) return;
+  if (!commandEvent && !named) {
+    return;
+  }
   const cmd = commandEvent?.command ?? '';
-  if ((s.tool_count || 0) < 5 && !s.discussion_read) {
-    const read = events.find((e) => e.kind === 'read' && e.name === 'Read'),
-      m = read?.kind === 'read' && roleFile.exec(read.path);
-    s.discussion_read =
-      m && ['researcher', 'solution-architect'].includes(m[1] || m[2])
-        ? m[1] || m[2]
-        : cmd.match(/\b(?:cat|sed|head)\b[^;&|\n]*\b(?:roles\/|skills\/)(researcher|solution-architect)(?:\.md|\/SKILL\.md)/i)?.[1]?.toLowerCase() || null;
-  }
+  discussionRead(s, events, cmd);
   s.tool_count = (s.tool_count || 0) + 1;
-  const search = (k: string) => (s.search ??= []).push([k, ts]);
-  if (
-    (named?.kind === 'search' && named.mode === 'codegraph') ||
-    /(?:^|[;&|(\s'"`])codegraph\s+(?:explore|query|node|callers|callees|impact|affected|files|context|search)\b|codegraph_/.test(cmd)
-  )
-    search('codegraph');
-  else if (named?.kind === 'read') search(named.partial ? 'read_part' : 'read_full');
-  else if (named?.kind === 'search') search(named.mode);
-  else {
-    for (const [kind, re] of Object.entries({
-      rg: /(?:^|[;&|(\s'"`])rg\s/,
-      grep: /(?:^|[;&|(\s'"`])grep\s/,
-      find: /(?:^|[;&|(\s'"`])(?:find|fd)\s/,
-      read_full: /(?:^|[;&(\s'"`])cat\s+[^|<>]*[\w/.]/,
-      read_part: /(?:^|[;&(\s'"`])(?:head|tail|sed\s+-n)\s+[^|]*[\p{L}\p{N}_/.]+\.[\p{L}\p{N}_]+/u,
-    }))
-      if (re.test(cmd)) search(kind);
-    const symbol = /(?:^|[;&|(\s'"`])(?:rg|grep)\s/.test(cmd) ? symbolSearch(cmd, s.cwd, commandEvent?.workdir ?? null) : null;
-    if (symbol) {
-      search('rg_symbol');
-      if (symbol.indexed) search('rg_symbol_indexed'); // evidence that the worktree had an index when this was parsed
-    }
-  }
+  recordSearch(s, ts, named, cmd, commandEvent);
+  commandRuns(commandEvent, cmd, s, ts);
+}
+// bin/team runs the orca commands itself, so the coordinator's own command lines carry no `--run`.
+// It prints a marker line per Run-scoped step, `{"team":"start","run":"run_…",…}`, which counts only in a
+// tool result of a session that called `team init|task|dispatch|start|review|fix|rereview|solo`, on its own line (escaped inside JSONL).
+const teamCallers = new WeakSet<Session>();
+const teamCall = /(?:^|[\s;&|('"`/])team\s+(?:init|task|dispatch|start|review|fix|rereview|solo)\b/;
+const teamMarker = /(?:\\n|\\r|^|")\{(\\*)"team\1":\1"(?:init|task|dispatch|start)\1",\1"run\1":\1"(run_[0-9a-z]+)\1"/g;
+function commandRuns(
+  commandEvent: { kind: 'command'; command: string; workdir: string | null; text: string | null } | undefined,
+  cmd: string,
+  s: Session,
+  ts: Time,
+) {
   const text = commandEvent?.text ?? null;
-  if (teamCall.test(cmd) || (text !== null && teamCall.test(text))) teamCallers.add(s);
+  if (teamCall.test(cmd) || (text !== null && teamCall.test(text))) {
+    teamCallers.add(s);
+  }
   for (const m of cmd.matchAll(
     /(?:^|[;&|(\n]|\bsh\s+-l?c\s+['"])\s*(?:rtk\s+(?:proxy\s+)?)?orca\s+orchestration\s+(worker-start|task-create|dispatch|run-use)\b(?![^;&|\n]*--help)/g,
   )) {
@@ -323,49 +357,126 @@ export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
     const tail = cmd.slice(m.index + m[0].length).split(/[;\n]/, 1)[0];
     const argv = shellWords(tail, false)[0] || [];
     for (const [i, arg] of argv.entries()) {
-      const run = arg === flag ? argv[i + 1] : arg.startsWith(flag + '=') ? arg.slice(flag.length + 1) : '';
-      if (run && /^run_[0-9a-z]+$/.test(run) && s.runs?.at(-1)?.[0] !== run) (s.runs ??= []).push([run, ts]);
+      const run = runArgument(arg, flag, argv, i);
+      if (run && /^run_[0-9a-z]+$/.test(run) && s.runs?.at(-1)?.[0] !== run) {
+        (s.runs ??= []).push([run, ts]);
+      }
     }
   }
 }
-// bin/team runs the orca commands itself, so the coordinator's own command lines carry no `--run`.
-// It prints a marker line per Run-scoped step, `{"team":"start","run":"run_…",…}`, which counts only in a
-// tool result of a session that called `team init|task|dispatch|start|review|fix|rereview|solo`, on its own line (escaped inside JSONL).
-const teamCallers = new WeakSet<Session>();
-const teamCall = /(?:^|[\s;&|('"`/])team\s+(?:init|task|dispatch|start|review|fix|rereview|solo)\b/;
-const teamMarker = /(?:\\n|\\r|^|")\{(\\*)"team\1":\1"(?:init|task|dispatch|start)\1",\1"run\1":\1"(run_[0-9a-z]+)\1"/g;
-export function teamRuns(s: Session, raw: string, ts: Time) {
-  if (!teamCallers.has(s) || !raw.includes('team')) return;
+
+function runArgument(arg: string, flag: string, argv: string[], i: number) {
+  if (arg === flag) {
+    return argv[i + 1];
+  }
+  if (arg.startsWith(flag + '=')) {
+    return arg.slice(flag.length + 1);
+  }
+  return '';
+}
+
+function recordSearch(
+  s: Session,
+  ts: Time,
+  named: { kind: 'read'; name: string; path: string; partial: boolean } | { kind: 'search'; mode: 'codegraph' | 'grep' | 'find' } | undefined,
+  cmd: string,
+  commandEvent: { kind: 'command'; command: string; workdir: string | null; text: string | null } | undefined,
+) {
+  const search = (k: string) => (s.search ??= []).push([k, ts]);
+  if (
+    (named?.kind === 'search' && named.mode === 'codegraph') ||
+    /(?:^|[;&|(\s'"`])codegraph\s+(?:explore|query|node|callers|callees|impact|affected|files|context|search)\b|codegraph_/.test(cmd)
+  ) {
+    search('codegraph');
+  } else if (named?.kind === 'read') {
+    search(named.partial ? 'read_part' : 'read_full');
+  } else if (named?.kind === 'search') {
+    search(named.mode);
+  } else {
+    for (const [kind, re] of Object.entries({
+      rg: /(?:^|[;&|(\s'"`])rg\s/,
+      grep: /(?:^|[;&|(\s'"`])grep\s/,
+      find: /(?:^|[;&|(\s'"`])(?:find|fd)\s/,
+      read_full: /(?:^|[;&(\s'"`])cat\s+[^|<>]*[\w/.]/,
+      read_part: /(?:^|[;&(\s'"`])(?:head|tail|sed\s+-n)\s+[^|]*[\p{L}\p{N}_/.]+\.[\p{L}\p{N}_]+/u,
+    })) {
+      if (re.test(cmd)) {
+        search(kind);
+      }
+    }
+    const symbol = /(?:^|[;&|(\s'"`])(?:rg|grep)\s/.test(cmd) ? symbolSearch(cmd, s.cwd, commandEvent?.workdir ?? null) : null;
+    if (symbol) {
+      search('rg_symbol');
+      if (symbol.indexed) {
+        search('rg_symbol_indexed');
+      }
+    }
+  }
+}
+
+function discussionRead(s: Session, events: ToolEvent[], cmd: string) {
+  if ((s.tool_count || 0) < 5 && !s.discussion_read) {
+    const read = events.find((e) => e.kind === 'read' && e.name === 'Read'),
+      m = read?.kind === 'read' && roleFile.exec(read.path);
+    s.discussion_read =
+      m && ['researcher', solutionArchitect].includes(m[1] || m[2])
+        ? m[1] || m[2]
+        : cmd.match(/\b(?:cat|sed|head)\b[^;&|\n]*\b(?:roles\/|skills\/)(researcher|solution-architect)(?:\.md|\/SKILL\.md)/i)?.[1]?.toLowerCase() || null;
+  }
+}
+
+function recordEvents(events: ToolEvent[], s: Session, ts: Time) {
+  for (const e of events) {
+    if (e.kind === 'skill') {
+      s.skills.push([e.name, ts]);
+    } else if (e.kind === 'result') {
+      teamRuns(s, e.text, ts);
+    } else if (e.kind === 'run') {
+      s.dispatcher = true;
+      if (s.runs?.at(-1)?.[0] !== e.id) {
+        (s.runs ??= []).push([e.id, ts]);
+      }
+    }
+  }
+}
+
+function teamRuns(s: Session, raw: string, ts: Time) {
+  if (!teamCallers.has(s) || !raw.includes('team')) {
+    return;
+  }
   for (const m of raw.matchAll(teamMarker)) {
     s.dispatcher = true;
-    if (s.runs?.at(-1)?.[0] !== m[2]) (s.runs ??= []).push([m[2], ts]);
+    if (s.runs?.at(-1)?.[0] !== m[2]) {
+      (s.runs ??= []).push([m[2], ts]);
+    }
   }
 }
 export function tasks(s: Session, txt: string, ts: Time) {
-  for (const m of txt.matchAll(/Your task ID is:\s*(task_[0-9a-f]+)/g)) if (s.tasks.at(-1)?.[0] !== m[1]) s.tasks.push([m[1], ts]);
+  for (const m of txt.matchAll(/Your task ID is:\s*(task_[0-9a-f]+)/g)) {
+    if (s.tasks.at(-1)?.[0] !== m[1]) {
+      s.tasks.push([m[1], ts]);
+    }
+  }
 }
 export function hook(s: Session, txt: string, ts: Time) {
   const head = (txt || '').slice(0, 200);
-  if (head.includes('PONYTAIL MODE ACTIVE')) s.hooks!.ponytail ??= [ts, head.match(/level:\s*([\w-]+)/)?.[1] || ''];
+  if (head.includes('PONYTAIL MODE ACTIVE')) {
+    const hooks = (s.hooks ??= {});
+    if (!Object.hasOwn(hooks, 'ponytail')) {
+      hooks.ponytail = [ts, head.match(/level:\s*([\w-]+)/)?.[1] || ''];
+    }
+  }
 }
 export function finish(s: Session, first: string) {
   s.preview = Array.from(first.replace(/\s+/g, ' ').trim()).slice(0, 160).join('');
   const line = first.match(/^\s*role\s*:\s*(.+)$/im)?.[1] || '';
   const m = roleFile.exec(line);
   s.role_line = m ? role(m[1] || m[2] || m[3]) || m[1] || m[2] || m[3] : role(line.match(/^\s*([a-z][\w+-]*)/i)?.[1]?.toLowerCase() || '');
-  const head = first.slice(0, 400);
-  s.discussion =
-    s.subagent || s.title?.startsWith('Subagent:')
-      ? null
-      : /\blàm\s+researcher\b|\b(?:act|work)\s+as\s+(?:the\s+)?researcher\b|^\s*role\s*:\s*research(er)?\b/im.test(head)
-        ? 'researcher'
-        : /\blàm\s+(?:solution\s+architect(?:ure)?|SA)\b|\b(?:act|work)\s+as\s+(?:the\s+)?solution\s+architect\b|^\s*role\s*:\s*solution\s+architect(?:ure)?\b/im.test(
-              head,
-            )
-          ? 'solution-architect'
-          : s.discussion_read || null;
+  s.discussion = discussion(s, first.slice(0, 400));
   const tid = first.match(/Your task ID is:\s*(task_[0-9a-f]+)/)?.[1];
-  if (tid && !s.tasks.some((x) => x[0] === tid)) s.tasks.unshift([tid, s.start]);
+  if (tid && !s.tasks.some((x) => x[0] === tid)) {
+    s.tasks.unshift([tid, s.start]);
+  }
   return s;
 }
 export function bounds(s: Session, ts: Time) {
@@ -376,12 +487,59 @@ export function bounds(s: Session, ts: Time) {
 }
 export function branch(s: Session, ts: Time, cwd: string | null | undefined, branch: string | null | undefined, source = 'message_context'): Context {
   const prev = s.branch_segments?.at(-1);
+  const moved = !!cwd && cwd !== prev?.cwd;
   const ctx = {
     cwd: cwd || prev?.cwd || null,
-    branch: branch ?? (cwd && cwd !== prev?.cwd ? null : (prev?.branch ?? null)),
-    branch_source: branch != null ? source : cwd && cwd !== prev?.cwd ? 'unavailable' : prev?.branch_source || 'unavailable',
+    branch: branch ?? (moved ? null : (prev?.branch ?? null)),
+    branch_source: branchSource(branch, source, moved, prev),
   };
-  if (!prev || ctx.cwd !== prev.cwd || ctx.branch !== prev.branch || ctx.branch_source !== prev.branch_source)
+  if (!sameContext(prev, ctx)) {
     (s.branch_segments ??= []).push({ ...ctx, at: ts });
+  }
   return ctx;
+}
+
+function branchSource(branch: string | null | undefined, source: string, moved: boolean, prev: (Context & { at: Time }) | undefined) {
+  if (branch !== null && branch !== undefined) {
+    return source;
+  }
+  if (moved) {
+    return 'unavailable';
+  }
+  return prev?.branch_source || 'unavailable';
+}
+
+function discussion(s: Session, head: string) {
+  if (s.subagent || s.title?.startsWith('Subagent:')) {
+    return null;
+  }
+  if (/\blàm\s+researcher\b|\b(?:act|work)\s+as\s+(?:the\s+)?researcher\b|^\s*role\s*:\s*research(er)?\b/im.test(head)) {
+    return 'researcher';
+  }
+  if (
+    /\blàm\s+(?:solution\s+architect(?:ure)?|SA)\b|\b(?:act|work)\s+as\s+(?:the\s+)?solution\s+architect\b|^\s*role\s*:\s*solution\s+architect(?:ure)?\b/im.test(
+      head,
+    )
+  ) {
+    return solutionArchitect;
+  }
+  return s.discussion_read || null;
+}
+
+function searchBase(dir: string | undefined, cwd: string | null) {
+  if (!dir) {
+    return cwd;
+  }
+  if (isAbsolute(dir)) {
+    return dir;
+  }
+  return cwd ? resolve(cwd, dir) : null;
+}
+
+function escapedCharacter(quote: string, ch: string) {
+  return quote && ch !== quote && ch !== '\\' ? '\\' + ch : ch;
+}
+
+function sameContext(previous: Context | undefined, current: Context) {
+  return previous !== undefined && previous.cwd === current.cwd && previous.branch === current.branch && previous.branch_source === current.branch_source;
 }

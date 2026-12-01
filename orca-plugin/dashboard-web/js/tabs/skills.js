@@ -17,7 +17,9 @@ export function renderSkills(S) {
     });
     /* A hook-injected skill counts as one load per session, unless the agent also loaded it. */
     Object.keys(s.hooks || {}).forEach((k) => {
-      if (s.skills[k]) return;
+      if (s.skills[k]) {
+        return;
+      }
       const r = (by[k] = by[k] || Object.assign(zeroAg(), { last: 0, sessions: 0 }));
       r[s.agent] += 1;
       r.last = Math.max(r.last, s.start || 0);
@@ -25,7 +27,9 @@ export function renderSkills(S) {
     });
   });
   (C.state.data.skills_installed || []).forEach((k) => {
-    if (!by[k]) by[k] = Object.assign(zeroAg(), { last: 0, sessions: 0 });
+    if (!by[k]) {
+      by[k] = Object.assign(zeroAg(), { last: 0, sessions: 0 });
+    }
   });
   const rows = Object.entries(by).sort((a, b) => sum(AGENTS, (x) => b[1][x]) - sum(AGENTS, (x) => a[1][x])),
     ags = agentsF();

@@ -16,8 +16,8 @@ const cases: [string, string][] = [
   ['claude', join(fixtures, 'claude/trimmed.jsonl')],
   ['codex', join(fixtures, 'codex/trimmed.jsonl')],
 ];
-for (const [agent, path] of cases)
-  test(`the ${agent} fixture projects to what Python's parser produced`, async (t) => {
+for (const [agent, path] of cases) {
+  void test(`the ${agent} fixture projects to what Python's parser produced`, (t) => {
     const home = mkdtempSync(join(tmpdir(), 'fixture-golden-'));
     const store = new Store(home);
     t.after(() => {
@@ -25,18 +25,21 @@ for (const [agent, path] of cases)
       rmSync(home, { recursive: true, force: true });
     });
     ingestFile(store, agent, path);
-    await projections(store)();
+    projections(store)();
     const rows = store.db.prepare('SELECT data FROM dashboard_sessions').all();
     assert.equal(rows.length, 1);
     const expected = golden('fixture-' + agent, fixtures);
     assert.deepEqual(JSON.parse(String(rows[0].data)), expected);
   });
+}
 
-test('golden placeholders are filled in values and keys, so a path with quotes or backslashes cannot break the file', (t) => {
+void test('golden placeholders are filled in values and keys, so a path with quotes or backslashes cannot break the file', (t) => {
   const parent = mkdtempSync(join(tmpdir(), 'golden-path-'));
   const root = join(parent, 'say "hi" \\ back {x}');
   mkdirSync(root);
-  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  t.after(() => {
+    rmSync(parent, { recursive: true, force: true });
+  });
   const real = realpathSync(root);
   const home = homedir();
   const fixtures = join(import.meta.dirname, 'fixtures');

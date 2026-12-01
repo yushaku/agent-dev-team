@@ -1,3 +1,5 @@
+import { required, object, text } from './json.ts';
+import { format } from 'node:util';
 import { parentPort, Worker, workerData } from 'node:worker_threads';
 import { Store } from './store.ts';
 import { projections, projectionStatus } from './derived.ts';
@@ -5,7 +7,11 @@ import { build } from './dashboard.ts';
 import { skillDoc } from './metadata.ts';
 import { skillRoots } from './registry.ts';
 
-const store = new Store(workerData.home);
+const home = text(object(workerData).home);
+if (!home) {
+  throw new Error('Dashboard worker needs a ledger home');
+}
+const store = new Store(home);
 const refresh = projections(store);
 let revision = -1;
 function tick() {
@@ -13,9 +19,11 @@ function tick() {
   try {
     const step = refresh.step();
     revision = step.revision;
-    if (step.pending) delay = 0;
+    if (step.pending) {
+      delay = 0;
+    }
   } catch (error) {
-    console.error('Dashboard projection refresh failed', error);
+    process.stderr.write(format('Dashboard projection refresh failed', error) + '\n');
   }
   setTimeout(tick, delay).unref();
 }
@@ -25,7 +33,9 @@ let cliResult: string | undefined;
 let cliExpires = 0;
 let cliPending: Promise<string> | undefined;
 function cliTools() {
-  if (cliResult && Date.now() < cliExpires) return cliResult;
+  if (cliResult && Date.now() < cliExpires) {
+    return cliResult;
+  }
   return (cliPending ??= new Promise<string>((resolve, reject) => {
     const worker = new Worker(new URL('./cli-worker.ts', import.meta.url));
     worker.once('error', reject);
@@ -34,7 +44,9 @@ function cliTools() {
       cliExpires = Date.now() + 60000;
       resolve(body);
     });
-    worker.once('exit', (code) => reject(new Error('CLI discovery exited with code ' + code)));
+    worker.once('exit', (code) => {
+      reject(new Error('CLI discovery exited with code ' + String(code)));
+    });
   }).finally(() => {
     cliPending = undefined;
   }));
@@ -49,7 +61,9 @@ async function answer(url: string) {
     const doc = skillDoc(q.get('name') || '', skillRoots());
     return doc ? [200, json, JSON.stringify(doc)] : [400, plain + '; charset=utf-8', 'bad name'];
   }
-  if (pathname === '/api/cli-tools') return [200, json, await cliTools()];
+  if (pathname === '/api/cli-tools') {
+    return [200, json, await cliTools()];
+  }
   const input = q.get('days')?.trim() || '7',
     days = /^[+-]?\d+$/.test(input) ? Math.max(1, Math.min(90, Number(input))) : 7;
   const now = Date.now();
@@ -64,15 +78,21 @@ async function answer(url: string) {
       body: JSON.stringify({ ...data, projection }),
     };
     snapshots.set(days, snap);
-    if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
+    if (snapshots.size > 4) {
+      snapshots.delete(required(snapshots.keys().next().value));
+    }
   }
   return [200, json, snap.body];
 }
-parentPort!.on('message', async ({ id, url }) => {
+type Request = { id: number; url: string };
+async function respond({ id, url }: Request) {
   try {
-    parentPort!.postMessage({ id, response: await answer(url) });
+    required(parentPort).postMessage({ id, response: await answer(url) });
   } catch (error) {
-    console.error('Dashboard request failed', error);
-    parentPort!.postMessage({ id, response: [503, plain, 'Dashboard data is temporarily unavailable'] });
+    process.stderr.write(format('Dashboard request failed', error) + '\n');
+    required(parentPort).postMessage({ id, response: [503, plain, 'Dashboard data is temporarily unavailable'] });
   }
+}
+required(parentPort).on('message', (request: Request) => {
+  void respond(request);
 });

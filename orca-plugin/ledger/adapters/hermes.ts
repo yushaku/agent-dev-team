@@ -1,3 +1,4 @@
+import { fields, requiredFields, number, string, unknown, object, objects, text } from '../json.ts';
 import type { AgentAdapter } from '../adapter.ts';
 import { type Session, type Time, applyTool, finish, json, newSession, span, standardTools } from '../session.ts';
 
@@ -26,9 +27,37 @@ export type HermesMessage = {
   tool_name?: string | null;
   active?: number | null;
 };
+const sessionBase = requiredFields({ id: string, started_at: number });
+const sessionExtra = fields({
+  title: string,
+  cwd: string,
+  git_branch: string,
+  ended_at: number,
+  source: string,
+  model: string,
+  input_tokens: number,
+  cache_read_tokens: number,
+  cache_write_tokens: number,
+  output_tokens: number,
+  reasoning_tokens: number,
+});
+export function hermesSession(value: unknown): HermesSession | undefined {
+  const base = sessionBase(value),
+    extra = sessionExtra(value);
+  return base && extra ? { ...base, ...extra } : undefined;
+}
+const messageBase = requiredFields({ timestamp: number });
+const messageExtra = fields({ id: unknown, role: string, content: string, tool_calls: string, tool_name: string, active: number });
+export function hermesMessage(value: unknown): HermesMessage | undefined {
+  const base = messageBase(value),
+    extra = messageExtra(value);
+  return base && extra ? { ...base, ...extra } : undefined;
+}
 /** Hermes names no skill in a tool call's arguments, so none is looked for there; its `skill_view` results name them instead. */
 const tools = (name: string, args: unknown) => standardTools(name, args, false);
-const tool = (s: Session, name: string, args: unknown, ts: Time) => applyTool(s, tools(name, args), ts);
+const tool = (s: Session, name: string, args: unknown, ts: Time) => {
+  applyTool(s, tools(name, args), ts);
+};
 
 /** One Hermes session from its `sessions` row and active `messages`: the lifetime totals are one `aggregate` Span at the session start. */
 export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
@@ -53,33 +82,26 @@ export function parseHermes(r: HermesSession, messages: HermesMessage[]) {
         applyTool(s, [{ kind: 'skill', name: match[1] }], m.timestamp);
         txt = txt.split('The user has provided the following instruction alongside the skill invocation:').slice(1).join('');
       }
-      if (!first && !/^[<[]/.test(txt)) first = txt;
+      if (!first && !/^[<[]/.test(txt)) {
+        first = txt;
+      }
     } else if (m.role === 'assistant') {
-      const calls = json(m.tool_calls);
-      if (Array.isArray(calls)) for (const c of calls) tool(s, c?.function?.name, c?.function?.arguments || '', m.timestamp);
+      const calls = objects(json(m.tool_calls));
+      if (Array.isArray(calls)) {
+        for (const c of calls) {
+          tool(s, text(object(c.function).name), object(c.function).arguments || '', m.timestamp);
+        }
+      }
     } else if (m.role === 'tool' && m.tool_name === 'skill_view') {
-      const name = json(m.content)?.name;
-      if (name) applyTool(s, [{ kind: 'skill', name }], m.timestamp);
+      const name = text(object(json(m.content)).name);
+      if (name) {
+        applyTool(s, [{ kind: 'skill', name }], m.timestamp);
+      }
     }
   }
   delete s.tool_count;
   s.discussion_read ??= null;
-  s.spans = [
-    span(
-      s.start,
-      r.model || 'unknown',
-      null,
-      {
-        fresh: r.input_tokens || 0,
-        cacheRead: r.cache_read_tokens || 0,
-        cacheWrite: r.cache_write_tokens || 0,
-        output: r.output_tokens || 0,
-        reasoning: r.reasoning_tokens || 0,
-      },
-      null,
-      'aggregate',
-    ),
-  ];
+  aggregateUsage(s, r);
   return finish(s, first);
 }
 
@@ -115,12 +137,39 @@ export const hermes: AgentAdapter = {
       let session: HermesSession | undefined;
       const messages = new Map<unknown, HermesMessage>();
       for (const { item, row } of rows) {
-        if (item.startsWith('sessions/')) session = row as HermesSession;
-        else messages.set((row as HermesMessage).id ?? item, row as HermesMessage);
+        if (item.startsWith('sessions/')) {
+          session = hermesSession(row);
+        } else {
+          const message = hermesMessage(row);
+          if (message) {
+            messages.set(message.id ?? item, message);
+          }
+        }
       }
-      if (!session || session.started_at == null) return null;
+      if (!session || !Number.isFinite(session.started_at)) {
+        return null;
+      }
       const active = [...messages.values()].filter((r) => r.active === 1).sort((a, b) => a.timestamp - b.timestamp);
       return parseHermes(session, active);
     },
   },
 };
+
+function aggregateUsage(s: Session, r: HermesSession) {
+  s.spans = [
+    span(
+      s.start,
+      r.model || 'unknown',
+      null,
+      {
+        fresh: r.input_tokens || 0,
+        cacheRead: r.cache_read_tokens || 0,
+        cacheWrite: r.cache_write_tokens || 0,
+        output: r.output_tokens || 0,
+        reasoning: r.reasoning_tokens || 0,
+      },
+      null,
+      'aggregate',
+    ),
+  ];
+}

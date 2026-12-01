@@ -1,12 +1,15 @@
 import * as C from "../lib/charts.js";
 import { fmt, widthOf, fig, hBars } from "../lib/charts.js";
+const cRtkCmd = "#c-rtk-cmd";
 
 export function renderRtkCommands() {
   const d = C.state.data.rtk;
-  if (!d?.available) return fig("#c-rtk-cmd", { title: "RTK · Token tiết kiệm", body: "", empty: "Không có dữ liệu RTK." });
+  if (!d?.available) {
+    return fig(cRtkCmd, { title: "RTK · Token tiết kiệm", body: "", empty: "Không có dữ liệu RTK." });
+  }
   const byCmd = d.by_cmd || [];
-  const W = widthOf("#c-rtk-cmd");
-  fig("#c-rtk-cmd", {
+  const W = widthOf(cRtkCmd);
+  fig(cRtkCmd, {
     title: "RTK · Token tiết kiệm",
     body: byCmd.length
       ? hBars({

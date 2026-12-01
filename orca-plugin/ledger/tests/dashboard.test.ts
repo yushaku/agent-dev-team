@@ -1,4 +1,7 @@
 import './team-env.ts'; // first, and bare: a named import that nothing uses is dropped by some TypeScript transforms
+import { array, unknown, text, required, object } from '../json.ts';
+import { hermesSession, hermesMessage, parseHermes } from '../adapters/hermes.ts';
+import { sessionJson } from '../session-json.ts';
 import { golden } from './golden.ts';
 import { type TestContext, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +12,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../store.ts';
 import { ingestFile } from '../files.ts';
 import { projections, PARSER_VERSION } from '../derived.ts';
-import { parseHermes } from '../adapters/hermes.ts';
 import { parseFile } from '../registry.ts';
 import { build } from '../dashboard.ts';
 import { summary, markdown, runDetail } from '../insights.ts';
@@ -28,7 +30,7 @@ function scratch(t: TestContext) {
   });
   return { root, store };
 }
-test('archived sessions and snapshots match Python across branch changes, appends, deletion and parser rebuild', (t) => {
+void test('archived sessions and snapshots match Python across branch changes, appends, deletion and parser rebuild', (t) => {
   const { root, store } = scratch(t),
     refresh = projections(store),
     files: string[] = [];
@@ -42,10 +44,10 @@ test('archived sessions and snapshots match Python across branch changes, append
     const expected = golden('session-' + agent, root);
     const row = store.db.prepare("select data from dashboard_sessions where json_extract(data,'$.agent')=?").get(agent);
     assert.ok(row);
-    assert.deepEqual(JSON.parse(String(row.data)), expected);
+    assert.deepEqual(sessionJson(String(row.data)), expected);
   }
   const now = Date.parse('2026-11-13T23:59:59Z') / 1000;
-  const expected = golden<unknown[]>('build-branch-switch', root);
+  const expected = required(array(unknown)(golden('build-branch-switch', root)));
   const actual = build(store, 7, now);
   // build_ms is wall-clock time, so it is dropped before comparing; the typed field itself is not optional.
   Reflect.deleteProperty(actual, 'build_ms');
@@ -66,12 +68,12 @@ test('archived sessions and snapshots match Python across branch changes, append
   const all = () => store.db.prepare('SELECT data FROM dashboard_sessions WHERE version=? ORDER BY source').all(PARSER_VERSION);
   const before = all();
   assert.equal(before.length, 2);
-  assert.equal(JSON.parse(String(before[1].data)).spans.at(-1).tokens.fresh, 19);
+  assert.equal(sessionJson(String(before[1].data)).spans.at(-1)?.tokens.fresh, 19);
   store.db.exec('UPDATE dashboard_cursor SET version=0; UPDATE dashboard_sessions SET version=0');
   refresh();
   assert.deepEqual(all(), before);
 });
-test('JCode and Hermes use the Python parser contract', (t) => {
+void test('JCode and Hermes use the Python parser contract', (t) => {
   const { root } = scratch(t);
   for (const [agent, name, doc] of [
     [
@@ -87,47 +89,49 @@ test('JCode and Hermes use the Python parser contract', (t) => {
     writeFileSync(path, doc);
     assert.deepEqual(parseFile(agent, path, doc), golden('parse-' + agent, root));
   }
-  const expected = golden<[...Parameters<typeof parseHermes>, unknown]>('hermes-contract', root);
-  assert.deepEqual(parseHermes(expected[0], expected[1]), expected[2]);
+  const expected = required(array(unknown)(golden('hermes-contract', root)));
+  const head = hermesSession(expected[0]);
+  assert.ok(head);
+  assert.deepEqual(parseHermes(head, array(hermesMessage)(expected[1]) || []), expected[2]);
 });
-test('the in-process routes answer the panel: data, skill documents and CLI tools, and nothing else', async (t) => {
+void test('the in-process routes answer the panel: data, skill documents and CLI tools, and nothing else', async (t) => {
   const { store, root } = scratch(t);
   const api = createApi(store);
   t.after(() => api.close());
   const get = (path: string) => {
     const route = api.routes[path.split('?')[0]];
-    return route ? route({ method: 'GET' }, new URL('http://x' + path)) : undefined;
+    return route({ method: 'GET' }, new URL('http://x' + path));
   };
   assert.deepEqual(Object.keys(api.routes).sort(), ['/api/cli-tools', '/api/data', '/api/team/skill']);
   assert.equal(((await get('/api/team/skill?name=..')) as Response).status, 400);
-  assert.equal((await ((await get('/api/data?days=200')) as Response).json()).days, 90);
+  assert.equal(object(await ((await get('/api/data?days=200')) as Response).json()).days, 90);
   const p = join(root, 'bin');
   mkdirSync(p);
   writeFileSync(join(p, 'hello'), 'test', { mode: 0o755 });
   const cli = discover(p),
-    old = golden<ReturnType<typeof discover>>('cli-discover', root);
+    old = object(golden('cli-discover', root));
   // Host metadata describes the machine that runs the test, not the one that recorded the golden file: the contract
   // is that it names this machine, so assert that and then compare the rest.
   assert.equal(cli.machine, hostname());
   assert.equal(cli.system, osType());
   assert.equal(typeof cli.generated_at, 'number');
-  cli.generated_at = old.generated_at;
-  cli.machine = old.machine;
-  cli.system = old.system;
+  cli.generated_at = Number(old.generated_at);
+  cli.machine = text(old.machine);
+  cli.system = text(old.system);
   assert.deepEqual(JSON.parse(JSON.stringify(cli)), old);
   const name = 'team-builder';
   const doc = skillDoc(name);
   assert.deepEqual(doc, golden('skill-doc-team-builder', root));
 });
-test('archived Orca requests and agent run match Python JSON and Markdown', (t) => {
+void test('archived Orca requests and agent run match Python JSON and Markdown', (t) => {
   const { root, store } = scratch(t);
   for (const [cmd, data] of Object.entries(calls)) {
-    const args = cmd === 'run-list' ? ['--page', '0'] : cmd === 'worker-show' ? ['--dispatch', 'd'] : ['--run', 'run_a'];
+    const args = archiveArgs(cmd);
     store.record(store.source('orca', JSON.stringify([cmd, ...args])), 1, 'result', Buffer.from(JSON.stringify(data)));
   }
   const fixture = join(root, 'orca.json');
   writeFileSync(fixture, JSON.stringify(calls));
-  const expected = golden<unknown[]>('orca-runs-run-detail', root);
+  const expected = required(array(unknown)(golden('orca-runs-run-detail', root)));
   projections(store)();
   const data = build(store, 7, now);
   assert.deepEqual(JSON.parse(JSON.stringify(data.orca.runs)), expected[0]);
@@ -137,7 +141,7 @@ test('archived Orca requests and agent run match Python JSON and Markdown', (t) 
   assert.equal(markdown(r), expected[2]);
 });
 
-test('a Gate 2 opened by team accept on a review Task is a delivery gate', (t) => {
+void test('a Gate 2 opened by team accept on a review Task is a delivery gate', (t) => {
   const { store } = scratch(t);
   const date = '2026-11-13T00:00:00Z',
     now = Date.parse(date) / 1000 + 600;
@@ -163,16 +167,18 @@ test('a Gate 2 opened by team accept on a review Task is a delivery gate', (t) =
   assert.ok(r);
   assert.equal(r.gates[0].stage, 'delivery');
 });
-test('SQLite row corrections update only the affected session and RTK commands match Python', (t) => {
+void test('SQLite row corrections update only the affected session and RTK commands match Python', (t) => {
   const { store, root } = scratch(t),
     refresh = projections(store);
   const source = store.source('hermes', 'removed.db'),
     rtk = store.source('rtk', 'removed-rtk.db');
   const put = (id: number, item: string, row: unknown) => store.record(id, 1, item, Buffer.from(JSON.stringify(row)));
-  for (const id of ['a', 'b']) put(source, 'sessions/' + id, { id, started_at: 100, input_tokens: 5 });
+  for (const id of ['a', 'b']) {
+    put(source, 'sessions/' + id, { id, started_at: 100, input_tokens: 5 });
+  }
   put(source, 'messages/1', { session_id: 'a', role: 'user', content: 'before', timestamp: 101, active: 1 });
-  const expected = golden<[unknown[], unknown]>('rtk-commands', root);
-  expected[0].forEach((r, i) => put(rtk, 'commands/' + i, r));
+  const expected = required(array(unknown)(golden('rtk-commands', root)));
+  required(array(unknown)(expected[0])).forEach((r, i) => put(rtk, 'commands/' + String(i), r));
   refresh();
   assert.deepEqual(JSON.parse(JSON.stringify(build(store, 14, 120).rtk)), expected[1]);
   store.db.exec(
@@ -182,7 +188,7 @@ test('SQLite row corrections update only the affected session and RTK commands m
   refresh();
   const corrected = store.db.prepare("SELECT data FROM dashboard_sessions WHERE sid='a'").get();
   assert.ok(corrected);
-  assert.equal(JSON.parse(String(corrected.data)).preview, 'after');
+  assert.equal(sessionJson(String(corrected.data)).preview, 'after');
 });
 
 /** A checkout with a linked worktree directory `alias` on branch feat/feature-name, a Codex session in it and the golden Orca Run linked to it. */
@@ -197,10 +203,14 @@ function aliasWorld(t: TestContext, withReports: boolean) {
   if (withReports) {
     // The reports folder is named for the branch (feature-name), not for the worktree directory (alias).
     mkdirSync(join(checkout, '.team/feature-name/reports'), { recursive: true });
-    for (const n of ['04-builder-r1.md', '06-builder-r2.md', '05-reviewer-r1.md']) writeFileSync(join(checkout, '.team/feature-name/reports', n), 'report');
+    for (const n of ['04-builder-r1.md', '06-builder-r2.md', '05-reviewer-r1.md']) {
+      writeFileSync(join(checkout, '.team/feature-name/reports', n), 'report');
+    }
     // Sessions of the same Run on the default branch must not let that branch's folder (six rounds) override the feature's.
     mkdirSync(join(checkout, '.team/main/reports'), { recursive: true });
-    for (let i = 1; i <= 6; i++) writeFileSync(join(checkout, '.team/main/reports', `0${i}-builder-r${i}.md`), 'report');
+    for (let i = 1; i <= 6; i++) {
+      writeFileSync(join(checkout, '.team/main/reports', `0${String(i)}-builder-r${String(i)}.md`), 'report');
+    }
     const onMain = join(root, 'codex-main.jsonl');
     writeFileSync(
       onMain,
@@ -227,7 +237,7 @@ function aliasWorld(t: TestContext, withReports: boolean) {
   const recorded = structuredClone(calls);
   recorded['worker-show'].worker.worktreeId = 'root::' + worktree;
   for (const [cmd, data] of Object.entries(recorded)) {
-    const args = cmd === 'run-list' ? ['--page', '0'] : cmd === 'worker-show' ? ['--dispatch', 'd'] : ['--run', 'run_a'];
+    const args = archiveArgs(cmd);
     store.record(store.source('orca', JSON.stringify([cmd, ...args])), 1, 'result', Buffer.from(JSON.stringify(data)));
   }
   projections(store)();
@@ -237,7 +247,7 @@ function aliasWorld(t: TestContext, withReports: boolean) {
   return data;
 }
 
-test('a Run finds its reports-based fix rounds through the recorded branch when the worktree directory has another name', (t) => {
+void test('a Run finds its reports-based fix rounds through the recorded branch when the worktree directory has another name', (t) => {
   const data = aliasWorld(t, true);
   const run = data.orca.runs[0];
   assert.deepEqual(run.fix_rounds, { count: 2, source: 'reports' }, "two feature rounds, not the default branch folder's six");
@@ -249,17 +259,17 @@ test('a Run finds its reports-based fix rounds through the recorded branch when 
   assert.equal('features' in data, false, 'the snapshot has no features');
 });
 
-test('a Run without reports keeps the Task Measurement rounds, from no Git source', (t) => {
+void test('a Run without reports keeps the Task Measurement rounds, from no Git source', (t) => {
   const data = aliasWorld(t, false);
   assert.equal(data.orca.runs[0].fix_rounds, undefined, 'no reports: nothing is recorded as a report count');
   const detail = runDetail(data, 'run_a');
   assert.equal(detail?.run.fix_rounds, 1, 'the measured round of the one fix Task');
-  assert.equal(detail?.run.fix_rounds_source, 'measurement');
+  assert.equal(detail.run.fix_rounds_source, 'measurement');
   assert.equal(data.orca.runs[0].stage, 'unknown');
   assert.equal('features' in data, false);
 });
 
-test('a ledger that still has dashboard_git tables from an older build ingests and builds', (t) => {
+void test('a ledger that still has dashboard_git tables from an older build ingests and builds', (t) => {
   const { root, store } = scratch(t);
   store.db.exec(`CREATE TABLE dashboard_git(repo TEXT,head TEXT,version INTEGER,value TEXT,PRIMARY KEY(repo,head,version));
     CREATE TABLE dashboard_git_attempts(repo TEXT PRIMARY KEY,at INTEGER);
@@ -271,12 +281,14 @@ test('a ledger that still has dashboard_git tables from an older build ingests a
   assert.equal(build(store, 7, now).sessions.length, 1);
   assert.equal(store.db.prepare('SELECT count(*) n FROM dashboard_git').get()?.n, 1, 'the old rows are left alone');
 });
-test('OpenCode sessions come from its SQLite tables and follow rows updated in place', (t) => {
+void test('OpenCode sessions come from its SQLite tables and follow rows updated in place', (t) => {
   const { root, store } = scratch(t),
     path = join(root, 'opencode.db'),
     db = new DatabaseSync(path),
     now = Date.now();
-  t.after(() => db.close());
+  t.after(() => {
+    db.close();
+  });
   db.exec(`CREATE TABLE session_v2(id TEXT PRIMARY KEY,parent_id TEXT,directory TEXT,title TEXT,agent TEXT,model TEXT,
       tokens_input INTEGER,tokens_output INTEGER,tokens_reasoning INTEGER,tokens_cache_read INTEGER,tokens_cache_write INTEGER,
       time_created INTEGER,time_updated INTEGER);
@@ -345,19 +357,19 @@ test('OpenCode sessions come from its SQLite tables and follow rows updated in p
   assert.equal(row.originator, 'opencode:build');
   assert.equal(row.calls, 2, 'the completed message, plus the usage only the session totals hold');
   assert.deepEqual([row.fin, row.cr, row.cw, row.out], [13, 5, 0, 5], 'session totals: reasoning counts as output');
-  const parsed = JSON.parse(String(store.db.prepare("SELECT data FROM dashboard_sessions WHERE sid='ses'").get()?.data));
+  const parsed = sessionJson(String(store.db.prepare("SELECT data FROM dashboard_sessions WHERE sid='ses'").get()?.data));
   assert.deepEqual(
-    parsed.tasks.map((x: [string]) => x[0]),
+    parsed.tasks.map((x) => x[0]),
     ['task_abc'],
   );
   assert.equal(parsed.role_line, 'builder');
   assert.deepEqual(
-    parsed.skills.map((x: [string]) => x[0]),
+    parsed.skills.map((x) => x[0]),
     ['tdd', 'qc'],
     'OpenCode 2 names the skill in input.id',
   );
   assert.deepEqual(parsed.spans.at(-1), {
-    ts: parsed.spans.at(-1).ts,
+    ts: parsed.spans.at(-1)?.ts,
     model: 'p/m',
     effort: 'high',
     tokens: { fresh: 10, cacheRead: 5, cacheWrite: 0, output: 4, reasoning: 1 },
@@ -366,23 +378,25 @@ test('OpenCode sessions come from its SQLite tables and follow rows updated in p
   });
 });
 
-test('query worker follows appended history without HTTP requests', async (t) => {
+void test('query worker follows appended history without HTTP requests', async (t) => {
   const { root, store } = scratch(t);
   const path = join(root, 'background.jsonl');
   const line = '{"type":"token_usage_record","payload":{"usage":{"input_tokens":17}}}\n';
   writeFileSync(path, line);
   ingestFile(store, 'codex', path);
   const api = createApi(store);
-  async function waitForCalls(count: number) {
-    const until = Date.now() + 10000;
-    while (Date.now() < until) {
-      if (store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='dashboard_sessions'").get()) {
-        const row = store.db.prepare('SELECT data FROM dashboard_sessions WHERE version=?').get(PARSER_VERSION);
-        if (row && JSON.parse(String(row.data)).spans.length === count) return;
-      }
-      await new Promise((done) => setTimeout(done, 25));
+  async function waitForCalls(count: number, until = Date.now() + 10000): Promise<void> {
+    if (Date.now() >= until) {
+      assert.fail('background ingest cursor did not advance');
     }
-    assert.fail('background ingest cursor did not advance');
+    if (store.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='dashboard_sessions'").get()) {
+      const row = store.db.prepare('SELECT data FROM dashboard_sessions WHERE version=?').get(PARSER_VERSION);
+      if (row && sessionJson(String(row.data)).spans.length === count) {
+        return;
+      }
+    }
+    await new Promise((done) => setTimeout(done, 25));
+    return waitForCalls(count, until);
   }
   try {
     await waitForCalls(1);
@@ -393,3 +407,10 @@ test('query worker follows appended history without HTTP requests', async (t) =>
     await api.close();
   }
 });
+
+function archiveArgs(cmd: string) {
+  if (cmd === 'run-list') {
+    return ['--page', '0'];
+  }
+  return cmd === 'worker-show' ? ['--dispatch', 'd'] : ['--run', 'run_a'];
+}

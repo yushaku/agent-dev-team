@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sessionAssignment } from '../assignment.ts';
 
-test('recognizes assigned roles from requests without promoting incidental mentions', () => {
+void test('recognizes assigned roles from requests without promoting incidental mentions', () => {
   for (const role of ['orchestrator', 'designer', 'builder', 'reviewer']) {
     assert.deepEqual(sessionAssignment({ preview: 'You are an independent ' + role + '. Follow the task.' }), [role, 'prompt']);
     assert.deepEqual(sessionAssignment({ preview: '/team-' + role + ' do this' }), [role, 'prompt']);
@@ -17,9 +17,11 @@ test('recognizes assigned roles from requests without promoting incidental menti
   assert.equal(sessionAssignment({ preview: 'Review the plan' }), null);
 });
 
-test('reads only the assigned .team brief; missing files and escaped links stay unknown', (t) => {
+void test('reads only the assigned .team brief; missing files and escaped links stay unknown', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'assignment-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
   mkdirSync(join(root, '.team/feature'), { recursive: true });
   const brief = join(root, '.team/feature/brief.md');
   const read = () => sessionAssignment({ preview: 'Read ' + brief + ' and do it.' });

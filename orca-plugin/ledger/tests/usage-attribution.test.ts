@@ -1,4 +1,5 @@
 import './team-env.ts'; // first: the team root is read when modules load, and one process may run every test file
+import { required } from '../json.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { summary } from '../insights.ts';
 import { parseFile } from '../registry.ts';
 import { PARSER_VERSION, projections } from '../derived.ts';
 import { Store } from '../store.ts';
+const testModel = 'test-model';
 
 // Contracts of the removed Python test_usage.py (token attribution across dispatches and Runs), on temporary
 // ledgers: archived Orca CLI answers for Runs, tasks and dispatches, and parsed sessions stored the way the
@@ -16,7 +18,7 @@ import { Store } from '../store.ts';
 const now = Date.parse('2026-11-13T12:00:00Z') / 1000;
 const iso = (ts: number) => new Date(ts * 1000).toISOString();
 const worktree = '/repo/worktree';
-const span = (ts: number, fresh: number, model = 'test-model', kind = 'call') => ({
+const span = (ts: number, fresh: number, model = testModel, kind = 'call') => ({
   ts,
   model,
   effort: 'medium',
@@ -28,7 +30,7 @@ const span = (ts: number, fresh: number, model = 'test-model', kind = 'call') =>
 type Task = { id: string; run: string; title?: string; role?: string; routing?: Record<string, unknown>[] };
 type Dispatch = { id: string; task: string; from: number; to?: number; wt?: string; agent?: string };
 
-async function world(t: import('node:test').TestContext, spec: { runs: string[]; tasks?: Task[]; dispatches?: Dispatch[] }) {
+function world(t: import('node:test').TestContext, spec: { runs: string[]; tasks?: Task[]; dispatches?: Dispatch[] }) {
   const home = mkdtempSync(join(tmpdir(), 'usage-attribution-'));
   const store = new Store(home);
   t.after(() => {
@@ -59,24 +61,25 @@ async function world(t: import('node:test').TestContext, spec: { runs: string[];
     put('gate-list', ['--run', run], { gates: [] });
     put('inbox', ['--run', run], { messages: [] });
   }
-  for (const d of dispatches)
+  for (const d of dispatches) {
     put('worker-show', ['--dispatch', d.id], {
       dispatch: { taskId: d.task, dispatchedAt: iso(d.from), ...(d.to ? { completedAt: iso(d.to) } : {}), status: d.to ? 'completed' : 'running' },
       worker: { worktreeId: 'root::' + (d.wt ?? worktree), startOptions: { launch: { effective: { agent: d.agent ?? 'codex' } } } },
     });
-  await projections(store)();
+  }
+  projections(store)();
   const source = store.source('codex', '/archive/session');
   const session = (calls: [number, number][], options: Record<string, unknown> = {}) => {
     // `aggregate: true` makes the Spans whole-session totals (the Span kind), as a Hermes session has.
     const { aggregate, ...extra } = options;
-    const id = String(extra.id ?? 'session');
+    const id = typeof extra.id === 'string' ? extra.id : 'session';
     const row = {
       agent: 'codex',
       id,
       cwd: worktree,
       branch: null,
       start: calls[0][0],
-      end: calls.at(-1)![0],
+      end: required(calls.at(-1))[0],
       originator: null,
       skills: [],
       tasks: [],
@@ -87,18 +90,18 @@ async function world(t: import('node:test').TestContext, spec: { runs: string[];
       preview: '',
       role_line: null,
       discussion: null,
-      spans: calls.map(([ts, tokens]) => span(ts, tokens, 'test-model', aggregate ? 'aggregate' : 'call')),
+      spans: calls.map(([ts, tokens]) => span(ts, tokens, testModel, aggregate ? 'aggregate' : 'call')),
       ...extra,
     };
     store.db.prepare('INSERT OR REPLACE INTO dashboard_sessions VALUES(?,?,?,?,?)').run(PARSER_VERSION, source, 1, id, JSON.stringify(row));
   };
   return { store, session, data: (days = 7) => build(store, days, now) };
 }
-const run = (data: ReturnType<typeof build>, id: string) => data.orca.runs.find((r) => r.id === id)!;
+const run = (data: ReturnType<typeof build>, id: string) => required(data.orca.runs.find((r) => r.id === id));
 
-test('a reused session splits its tokens between tasks and Runs and keeps the unassigned ones', async (t) => {
+void test('a reused session splits its tokens between tasks and Runs and keeps the unassigned ones', (t) => {
   const base = now - 100;
-  const w = await world(t, {
+  const w = world(t, {
     runs: ['run_a', 'run_b'],
     tasks: [
       { id: 'a', run: 'run_a' },
@@ -141,9 +144,9 @@ test('a reused session splits its tokens between tasks and Runs and keeps the un
   );
 });
 
-test('an orchestrator session is attributed by the Run in its commands, not by its worktree', async (t) => {
+void test('an orchestrator session is attributed by the Run in its commands, not by its worktree', (t) => {
   const base = now - 100;
-  const w = await world(t, { runs: ['run_a', 'run_b'] });
+  const w = world(t, { runs: ['run_a', 'run_b'] });
   w.session(
     [
       [base, 10],
@@ -171,9 +174,9 @@ test('an orchestrator session is attributed by the Run in its commands, not by i
   assert.deepEqual(new Set(data.sessions.map((s) => s.role)), new Set(['orchestrator']));
 });
 
-test('ambiguous dispatch windows and a multi-Run aggregate stay unassigned; one window is inferred', async (t) => {
+void test('ambiguous dispatch windows and a multi-Run aggregate stay unassigned; one window is inferred', (t) => {
   const base = now - 100;
-  const ambiguous = await world(t, {
+  const ambiguous = world(t, {
     runs: ['run_a'],
     tasks: [
       { id: 'a', run: 'run_a' },
@@ -188,7 +191,7 @@ test('ambiguous dispatch windows and a multi-Run aggregate stay unassigned; one 
   assert.equal(ambiguous.data().attribution.unassigned, 10, 'two tasks in the same window on one worktree: nobody');
   assert.equal(ambiguous.data().attribution.inferred, 0);
 
-  const aggregate = await world(t, { runs: ['run_a', 'run_b'] });
+  const aggregate = world(t, { runs: ['run_a', 'run_b'] });
   aggregate.session([[base, 10]], {
     aggregate: true,
     dispatcher: true,
@@ -199,7 +202,7 @@ test('ambiguous dispatch windows and a multi-Run aggregate stay unassigned; one 
   });
   assert.equal(aggregate.data().attribution.unassigned, 10, 'an aggregate that spans two Runs cannot be split');
 
-  const single = await world(t, { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a' }], dispatches: [{ id: 'd1', task: 'a', from: base - 5, to: base + 5 }] });
+  const single = world(t, { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a' }], dispatches: [{ id: 'd1', task: 'a', from: base - 5, to: base + 5 }] });
   single.session([[base, 10]]);
   const data = single.data();
   assert.equal(data.attribution.assigned, 10);
@@ -207,16 +210,16 @@ test('ambiguous dispatch windows and a multi-Run aggregate stay unassigned; one 
   assert.equal(data.sessions[0].attribution, 'dispatch_window');
 });
 
-test('rerouting the same task keeps the selection of each dispatch', async (t) => {
+void test('rerouting the same task keeps the selection of each dispatch', (t) => {
   const base = now - 100;
-  const record = (tier: string, catalog: string, dispatch: string) => ({ tier, catalog, agent: 'codex', model: 'test-model', effort: 'medium', dispatch });
+  const record = (tier: string, catalog: string, dispatch: string) => ({ tier, catalog, agent: 'codex', model: testModel, effort: 'medium', dispatch });
   const routing = [record('fast', 'quick', 'd1'), record('work', 'code', 'd2')];
   const dispatches = [
     { id: 'd1', task: 'a', from: base - 50, to: base - 20 },
     { id: 'd2', task: 'a', from: base - 10, to: base + 5 },
   ];
   const task = { id: 'a', run: 'run_a', routing };
-  const w = await world(t, { runs: ['run_a'], tasks: [task], dispatches });
+  const w = world(t, { runs: ['run_a'], tasks: [task], dispatches });
   w.session(
     [
       [base - 40, 10],
@@ -228,30 +231,30 @@ test('rerouting the same task keeps the selection of each dispatch', async (t) =
   const by = Object.fromEntries(w.data().sessions.map((s) => [s.routing?.catalog ?? 'none', s.total]));
   assert.deepEqual(by, { quick: 10, none: 7, code: 20 }, 'a call between the two dispatch windows has no selection');
 
-  const other = await world(t, { runs: ['run_a'], tasks: [task], dispatches });
+  const other = world(t, { runs: ['run_a'], tasks: [task], dispatches });
   other.session([[base - 5, 20]], { agent: 'claude', tasks: [['a', base - 50]] });
   assert.equal(other.data().sessions[0].routing, null, "another agent than the dispatch's is never matched");
 
-  const overlapping = await world(t, { runs: ['run_a'], tasks: [task], dispatches: [dispatches[0], { ...dispatches[1], from: base - 30 }] });
+  const overlapping = world(t, { runs: ['run_a'], tasks: [task], dispatches: [dispatches[0], { ...dispatches[1], from: base - 30 }] });
   overlapping.session([[base - 25, 20]], { tasks: [['a', base - 50]] });
   assert.equal(overlapping.data().sessions[0].routing, null, 'two windows that cover the call are ambiguous');
 });
 
-test('a session carries the routing resolved for its task, except an aggregate session', async (t) => {
+void test('a session carries the routing resolved for its task, except an aggregate session', (t) => {
   const base = now - 100;
-  const routing = { tier: 'work', catalog: 'my-code', agent: 'codex', model: 'test-model', effort: 'medium', dispatch: 'd1' };
+  const routing = { tier: 'work', catalog: 'my-code', agent: 'codex', model: testModel, effort: 'medium', dispatch: 'd1' };
   const spec = { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a', routing: [routing] }], dispatches: [{ id: 'd1', task: 'a', from: base - 1, to: base + 1 }] };
-  const plain = await world(t, spec);
+  const plain = world(t, spec);
   plain.session([[base, 10]], { tasks: [['a', base]] });
   assert.deepEqual(plain.data().sessions[0].routing, routing);
-  const aggregate = await world(t, spec);
+  const aggregate = world(t, spec);
   aggregate.session([[base, 10]], { tasks: [['a', base]], aggregate: true });
   assert.equal(aggregate.data().sessions[0].routing, null);
 });
 
-test("a Run's lifetime tokens and its window tokens are different figures", async (t) => {
+void test("a Run's lifetime tokens and its window tokens are different figures", (t) => {
   const base = now - 10;
-  const w = await world(t, { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a' }] });
+  const w = world(t, { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a' }] });
   w.session(
     [
       [base - 10 * 86400, 40],
@@ -265,8 +268,8 @@ test("a Run's lifetime tokens and its window tokens are different figures", asyn
   assert.equal(run(data, 'run_a').window_tokens.codex, 10, 'window');
 });
 
-test('role defaults do not depend on a model registry', async (t) => {
-  const w = await world(t, { runs: [] });
+void test('role defaults do not depend on a model registry', (t) => {
+  const w = world(t, { runs: [] });
   const config = w.data().roles_cfg as { tiers: object; roles: Record<string, { tier: string; agent: string | null }> };
   assert.deepEqual(config.tiers, {});
   assert.equal(config.roles.reviewer.tier, 'top');
@@ -274,8 +277,8 @@ test('role defaults do not depend on a model registry', async (t) => {
   assert.equal(config.roles.builder.agent ?? null, null);
 });
 
-test('worker request roles survive coordinator skill reads and Task Role overrides its title', async (t) => {
-  const w = await world(t, { runs: ['run_a'], tasks: [{ id: 'review', run: 'run_a', title: 'builder: old title', role: 'reviewer' }] });
+void test('worker request roles survive coordinator skill reads and Task Role overrides its title', (t) => {
+  const w = world(t, { runs: ['run_a'], tasks: [{ id: 'review', run: 'run_a', title: 'builder: old title', role: 'reviewer' }] });
   w.session([[now - 30, 10]], { id: 'builder', preview: 'Fix the assigned implementation', skills: [['orchestrator', now - 30]] });
   w.session([[now - 20, 20]], { id: 'designer', preview: '$design-taste-frontend enhance UI' });
   w.session([[now - 10, 30]], { id: 'reviewer', tasks: [['review', now - 10]], preview: 'Build something', skills: [['orchestrator', now - 10]] });
@@ -294,21 +297,21 @@ test('worker request roles survive coordinator skill reads and Task Role overrid
 const guardianMeta = (source: unknown) =>
   JSON.stringify({ type: 'session_meta', timestamp: '2026-11-13T00:00:00Z', payload: { id: 'codex-x', cwd: '/repo', source } }) + '\n';
 
-test('a Codex session whose source marks it as the guardian is auxiliary; other sources are not', () => {
-  assert.equal(parseFile('codex', '/x/guard.jsonl', guardianMeta({ subagent: { other: 'guardian' } }))?.auxiliary, true);
-  assert.notEqual(parseFile('codex', '/x/a.jsonl', guardianMeta({ subagent: { other: 'something-else' } }))?.auxiliary, true);
-  assert.notEqual(parseFile('codex', '/x/b.jsonl', guardianMeta('cli'))?.auxiliary, true);
-  assert.notEqual(parseFile('codex', '/x/c.jsonl', guardianMeta(undefined))?.auxiliary, true);
+void test('a Codex session whose source marks it as the guardian is auxiliary; other sources are not', () => {
+  assert.equal(parseFile('codex', '/x/guard.jsonl', guardianMeta({ subagent: { other: 'guardian' } })).auxiliary, true);
+  assert.notEqual(parseFile('codex', '/x/a.jsonl', guardianMeta({ subagent: { other: 'something-else' } })).auxiliary, true);
+  assert.notEqual(parseFile('codex', '/x/b.jsonl', guardianMeta('cli')).auxiliary, true);
+  assert.notEqual(parseFile('codex', '/x/c.jsonl', guardianMeta(undefined)).auxiliary, true);
 });
 
-test('only a genuinely mismatched worker raises the routing alert; the guardian row keeps its tokens in Run usage', async (t) => {
+void test('only a genuinely mismatched worker raises the routing alert; the guardian row keeps its tokens in Run usage', (t) => {
   const base = now - 100;
-  const routing = { tier: 'work', catalog: 'my-code', agent: 'codex', model: 'test-model', effort: 'medium', dispatch: 'd1' };
+  const routing = { tier: 'work', catalog: 'my-code', agent: 'codex', model: testModel, effort: 'medium', dispatch: 'd1' };
   const spec = { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a', routing: [routing] }], dispatches: [{ id: 'd1', task: 'a', from: base - 1, to: base + 1 }] };
   const call = (tokens: number, model: string) => span(base, tokens, model);
   const alerts = (w: Awaited<ReturnType<typeof world>>) => summary(w.data(), new URLSearchParams()).issues.filter((i) => i.id.startsWith('routing:'));
 
-  const both = await world(t, spec);
+  const both = world(t, spec);
   both.session([[base, 10]], { id: 'guardian', tasks: [['a', base]], auxiliary: true, spans: [call(25, 'codex-auto-review')] });
   both.session([[base, 10]], { id: 'worker', tasks: [['a', base]], spans: [call(10, 'other-model')] });
   const issues = alerts(both);
@@ -317,47 +320,53 @@ test('only a genuinely mismatched worker raises the routing alert; the guardian 
   assert.doesNotMatch(issues[0].evidence, /guardian/);
   assert.match(issues[0].evidence, /1 phiên/);
   assert.equal(run(both.data(), 'run_a').tokens.codex, 35, 'guardian tokens stay in the Run totals');
-  const g = both.data().sessions.find((s) => s.id === 'guardian')!;
+  const g = required(both.data().sessions.find((s) => s.id === 'guardian'));
   assert.equal(g.total, 25);
   assert.equal(g.routing, null, 'an auxiliary session is not compared with the dispatch routing');
 
-  const alone = await world(t, spec);
+  const alone = world(t, spec);
   alone.session([[base, 10]], { id: 'guardian', tasks: [['a', base]], auxiliary: true, spans: [call(25, 'codex-auto-review')] });
-  alone.session([[base, 10]], { id: 'worker', tasks: [['a', base]], spans: [call(10, 'test-model')] });
+  alone.session([[base, 10]], { id: 'worker', tasks: [['a', base]], spans: [call(10, testModel)] });
   assert.deepEqual(alerts(alone), [], 'a guardian alone raises nothing');
 });
 
-test('the rg-instead-of-codegraph alert gives the counts, and says "indexed" only with index evidence', async (t) => {
+void test('the rg-instead-of-codegraph alert gives the counts, and says "indexed" only with index evidence', (t) => {
   const base = now - 100;
   const spec = { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a', role: 'builder' }], dispatches: [{ id: 'd1', task: 'a', from: base - 1, to: base + 1 }] };
-  const alert = async (kinds: string[]) => {
-    const w = await world(t, spec);
+  const alert = (kinds: string[]) => {
+    const w = world(t, spec);
     w.session([[base, 10]], { tasks: [['a', base]], search: kinds.map((k) => [k, base]) });
     return summary(w.data(), new URLSearchParams()).issues.find((i) => i.id.startsWith('symbol-rg:'));
   };
-  const withIndex = await alert(['rg_symbol', 'rg_symbol', 'rg_symbol', 'rg_symbol_indexed', 'rg_symbol_indexed', 'rg_symbol_indexed']);
+  const withIndex = alert(['rg_symbol', 'rg_symbol', 'rg_symbol', 'rg_symbol_indexed', 'rg_symbol_indexed', 'rg_symbol_indexed']);
   assert.ok(withIndex, 'raised');
   assert.match(withIndex.evidence, /3 lần/);
   assert.match(withIndex.evidence, /repo đã có index codegraph/);
   assert.match(withIndex.evidence, /codegraph 0 lần/);
-  const without = await alert(['rg_symbol', 'rg_symbol', 'rg_symbol']);
+  const without = alert(['rg_symbol', 'rg_symbol', 'rg_symbol']);
   assert.ok(without, 'the observed count still raises the alert');
   assert.match(without.evidence, /3 lần/);
   assert.match(without.evidence, /chưa rõ/);
   assert.doesNotMatch(without.evidence, /đã có index/);
-  const some = await alert(['rg_symbol', 'rg_symbol', 'rg_symbol', 'rg_symbol_indexed']);
-  assert.doesNotMatch(some!.evidence, /repo đã có index/, 'a partial index does not support the strong claim');
-  assert.match(some!.evidence, /1\/3/);
+  const some = alert(['rg_symbol', 'rg_symbol', 'rg_symbol', 'rg_symbol_indexed']);
+  assert.doesNotMatch(required(some).evidence, /repo đã có index/, 'a partial index does not support the strong claim');
+  assert.match(required(some).evidence, /1\/3/);
 });
 
-test('a symbol-shaped rg search is counted; it is marked indexed only by a .codegraph directory in the worktree it searched', (t) => {
+void test('a symbol-shaped rg search is counted; it is marked indexed only by a .codegraph directory in the worktree it searched', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'symbol-index-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
   const repo = (name: string, index?: 'dir' | 'file') => {
     const dir = join(root, name);
     mkdirSync(join(dir, '.git'), { recursive: true });
-    if (index === 'dir') mkdirSync(join(dir, '.codegraph'));
-    if (index === 'file') writeFileSync(join(dir, '.codegraph'), 'not an index');
+    if (index === 'dir') {
+      mkdirSync(join(dir, '.codegraph'));
+    }
+    if (index === 'file') {
+      writeFileSync(join(dir, '.codegraph'), 'not an index');
+    }
     return dir;
   };
   const indexed = repo('indexed', 'dir'),
@@ -377,7 +386,7 @@ test('a symbol-shaped rg search is counted; it is marked indexed only by a .code
           payload: { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: 'rg handleRequest src', ...args }) },
         }),
       ].join('\n') + '\n';
-    return (parseFile('codex', '/x/s.jsonl', text)?.search ?? [])
+    return (parseFile('codex', '/x/s.jsonl', text).search ?? [])
       .map((e) => e[0])
       .filter((k) => k.startsWith('rg_symbol'))
       .sort();
@@ -412,15 +421,15 @@ test('a symbol-shaped rg search is counted; it is marked indexed only by a .code
     return parseFile('pi', '/x/pi.jsonl', text);
   };
   assert.deepEqual(
-    (pi(indexed)?.search ?? [])
+    (pi(indexed).search ?? [])
       .map((e) => e[0])
       .filter((k) => k.startsWith('rg_symbol'))
       .sort(),
     yes,
   );
   assert.deepEqual(
-    (pi(plain)?.search ?? []).map((e) => e[0]).filter((k) => k.startsWith('rg_symbol')),
+    (pi(plain).search ?? []).map((e) => e[0]).filter((k) => k.startsWith('rg_symbol')),
     no,
   );
-  assert.notEqual(pi(indexed)?.auxiliary, true);
+  assert.notEqual(pi(indexed).auxiliary, true);
 });

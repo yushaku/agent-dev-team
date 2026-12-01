@@ -151,11 +151,6 @@ export interface CliTools {
     description_source: string;
   })[];
 }
-export interface DashboardEndpoints {
-  '/api/data': DashboardData & { projection: { errors: number; lag: number } };
-  '/api/team/skill': TeamSkill;
-  '/api/cli-tools': CliTools;
-}
 
 export interface UsageRow {
   id: string;

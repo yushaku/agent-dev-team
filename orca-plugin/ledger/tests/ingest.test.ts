@@ -1,4 +1,7 @@
 import './team-env.ts'; // first: the team root is read when modules load, and one process may run every test file
+import { sequence, attempts } from '../iteration.ts';
+import { required, object, parse } from '../json.ts';
+import { env as processEnv } from '../config.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -25,7 +28,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { cycle } from '../daemon.ts';
 import { Store } from '../store.ts';
-import { teardowns } from './teardown.ts';
+import { teardowns, waitForDashboard, setEnvironment } from './teardown.ts';
+const selectCountASNFROMSources = 'SELECT count(*) AS n FROM sources WHERE source_gone_at IS NOT NULL';
+const ingestLockDb = 'ingest.lock.db';
+const ingestLockInfo = 'ingest.lock.info';
+const archiveSqlite = 'archive.sqlite';
+const ingestLock = 'ingest.lock';
 
 function fixture(t: import('node:test').TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'ingest-'));
@@ -86,7 +94,7 @@ echo "{\\"id\\":$$,\\"result\\":$result}"
   };
 }
 
-test('JSONL offsets survive restart, rotation, truncation and disappearance', async (t) => {
+void test('JSONL offsets survive restart, rotation, truncation and disappearance', async (t) => {
   const f = fixture(t);
   const dir = join(f.root, 'claude', 'project');
   mkdirSync(dir, { recursive: true });
@@ -114,10 +122,12 @@ test('JSONL offsets survive restart, rotation, truncation and disappearance', as
   ]);
 });
 
-test('SQLite WAL updates, row additions and restart preserve distinct versions', async (t) => {
+void test('SQLite WAL updates, row additions and restart preserve distinct versions', async (t) => {
   const f = fixture(t);
   const source = new DatabaseSync(join(f.root, 'hermes'));
-  t.after(() => source.close());
+  t.after(() => {
+    source.close();
+  });
   source.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE sessions(id TEXT PRIMARY KEY, total INTEGER);
     CREATE TABLE messages(id INTEGER PRIMARY KEY, content BLOB);
@@ -130,18 +140,18 @@ test('SQLite WAL updates, row additions and restart preserve distinct versions',
   await f.run();
   const rows = f.history('hermes');
   assert.deepEqual(
-    rows.filter((r) => typeof r.item === 'string' && r.item.startsWith('sessions/')).map((r) => JSON.parse(r.text).total),
+    rows.filter((r) => typeof r.item === 'string' && r.item.startsWith('sessions/')).map((r) => object(parse(r.text)).total),
     [5, 7, 12],
   );
   assert.equal(rows.filter((r) => r.item === 'messages/9').length, 1);
-  assert.deepEqual(JSON.parse(rows[1].text).content, { base64: '/w==' });
+  assert.deepEqual(object(parse(rows[1].text)).content, { base64: '/w==' });
 });
 
-test('whole-file snapshots retain a return to earlier content', async (t) => {
+void test('whole-file snapshots retain a return to earlier content', async (t) => {
   const f = fixture(t);
   mkdirSync(join(f.root, 'jcode'));
   const path = join(f.root, 'jcode', 'session.json');
-  for (const value of ['{}', '{"long":true}', '{}']) {
+  for await (const value of sequence(['{}', '{"long":true}', '{}'])) {
     writeFileSync(path, value);
     await f.run();
   }
@@ -151,7 +161,7 @@ test('whole-file snapshots retain a return to earlier content', async (t) => {
   );
 });
 
-test('changed databases revisit sessions, recent messages and new commands only', async (t) => {
+void test('changed databases revisit sessions, recent messages and new commands only', async (t) => {
   const f = fixture(t);
   const hermes = new DatabaseSync(join(f.root, 'hermes'));
   const rtk = new DatabaseSync(join(f.root, 'rtk'));
@@ -175,11 +185,13 @@ test('changed databases revisit sessions, recent messages and new commands only'
   assert.equal(f.history('hermes').filter((r) => r.item === 'messages/300').length, 2);
 });
 
-test('terminal details survive restart and refresh after list changes or reappearance', async (t) => {
+void test('terminal details survive restart and refresh after list changes or reappearance', async (t) => {
   const f = fixture(t);
   const listing = join(f.root, 'listing');
   const calls = join(f.root, 'calls');
-  const list = (ids: string[], revision = 1) => writeFileSync(listing, JSON.stringify({ runs: ids.map((id) => ({ id, revision })) }));
+  const list = (ids: string[], revision = 1) => {
+    writeFileSync(listing, JSON.stringify({ runs: ids.map((id) => ({ id, revision })) }));
+  };
   writeFileSync(
     join(f.root, 'orca'),
     `#!/bin/sh
@@ -204,7 +216,7 @@ echo "{\\"result\\":$result}"
   writeFileSync(calls, '');
   await f.run();
   assert.equal(readFileSync(calls, 'utf8').trim(), 'run-list 100');
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM sources WHERE source_gone_at IS NOT NULL').get()?.n, 0);
+  assert.equal(f.db.prepare(selectCountASNFROMSources).get()?.n, 0);
   list(['one'], 2);
   await f.run();
   assert.match(readFileSync(calls, 'utf8'), /task-list one/);
@@ -217,7 +229,7 @@ echo "{\\"result\\":$result}"
   assert.match(readFileSync(calls, 'utf8'), /task-list one/);
 });
 
-test('live runs share worker inventory and fall back when the CLI scope is bound', async (t) => {
+void test('live runs share worker inventory and fall back when the CLI scope is bound', async (t) => {
   const f = fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
@@ -271,7 +283,7 @@ echo "{\\"result\\":$result}"
   assert.equal(readFileSync(calls, 'utf8').match(/worker-list --run/g)?.length, 4);
 });
 
-test('quiet runs reopen on schedule and active dispatches poll each minute', async (t) => {
+void test('quiet runs reopen on schedule and active dispatches poll each minute', async (t) => {
   const f = fixture(t);
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
@@ -299,7 +311,7 @@ echo "{\\"result\\":$result}"
   const due = () => Number(f.db.prepare('SELECT next_poll_at FROM orca_runs').get()?.next_poll_at);
   await f.run();
   const start = now;
-  for (const minutes of [10, 60, 360, 1800]) {
+  for await (const minutes of sequence([10, 60, 360, 1800])) {
     assert.equal(due(), start + minutes * minute);
     now = due();
     await f.run();
@@ -312,7 +324,7 @@ echo "{\\"result\\":$result}"
   now++;
   await f.run();
   assert.ok(f.history('orca').some((r) => r.text.includes('new-task')));
-  for (const minutes of [5, 15, 60]) {
+  for await (const minutes of sequence([5, 15, 60])) {
     assert.equal(due() - now, minutes * minute);
     now = due();
     await f.run();
@@ -323,7 +335,7 @@ echo "{\\"result\\":$result}"
   assert.equal(due() - now, minute);
 });
 
-test('Orca retries failed details and keeps sources present through incomplete polls', async (t) => {
+void test('Orca retries failed details and keeps sources present through incomplete polls', async (t) => {
   const f = fixture(t);
   await f.run();
   f.db.exec('UPDATE orca_runs SET next_poll_at=0');
@@ -332,13 +344,13 @@ test('Orca retries failed details and keeps sources present through incomplete p
   writeFileSync(cli, original.replace('case "$2"', '[ "$2" != inbox ] || exit 2\ncase "$2"'));
   assert.equal((await cycle(f.store, f.env)).length, 1);
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM orca_runs').get()?.n, 0);
-  assert.equal(f.db.prepare('SELECT count(*) AS n FROM sources WHERE source_gone_at IS NOT NULL').get()?.n, 0);
+  assert.equal(f.db.prepare(selectCountASNFROMSources).get()?.n, 0);
   writeFileSync(cli, original);
   await f.run();
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM orca_runs').get()?.n, 1);
 });
 
-test('moving Orca cursors preserve page identities', async (t) => {
+void test('moving Orca cursors preserve page identities', async (t) => {
   const f = fixture(t);
   const cli = join(f.root, 'orca');
   const script = `#!/bin/sh
@@ -354,7 +366,7 @@ echo "{\\"result\\":$result}"
   await f.run();
   const keys = f.db.prepare("SELECT path FROM sources WHERE kind='orca' ORDER BY path").all();
   assert.deepEqual(
-    keys.map((r) => JSON.parse(String(r.path))),
+    keys.map((r) => parse(String(r.path))),
     [
       ['run-list', '--page', '0'],
       ['run-list', '--page', '1'],
@@ -362,7 +374,7 @@ echo "{\\"result\\":$result}"
   );
 });
 
-test('JSONL spanning chunk boundaries resumes on reappearance and detects regrowth', async (t) => {
+void test('JSONL spanning chunk boundaries resumes on reappearance and detects regrowth', async (t) => {
   const f = fixture(t);
   const dir = join(f.root, 'codex');
   mkdirSync(dir);
@@ -396,7 +408,7 @@ test('JSONL spanning chunk boundaries resumes on reappearance and detects regrow
   );
 });
 
-test('VACUUM preserves SQLite history, source files and rowid watermark', async (t) => {
+void test('VACUUM preserves SQLite history, source files and rowid watermark', async (t) => {
   const f = fixture(t);
   const path = join(f.root, 'rtk');
   const source = new DatabaseSync(path);
@@ -422,10 +434,12 @@ test('VACUUM preserves SQLite history, source files and rowid watermark', async 
   );
 });
 
-test('Hermes compaction rescans the affected session and preserves prompt and usage history', async (t) => {
+void test('Hermes compaction rescans the affected session and preserves prompt and usage history', async (t) => {
   const f = fixture(t);
   const source = new DatabaseSync(join(f.root, 'hermes'));
-  t.after(() => source.close());
+  t.after(() => {
+    source.close();
+  });
   source.exec(`CREATE TABLE sessions(id INTEGER PRIMARY KEY);
     CREATE TABLE messages(id INTEGER PRIMARY KEY,session_id TEXT,active INTEGER,compacted INTEGER);
     INSERT INTO messages VALUES(1,'a',1,0),(2,'b',1,0),(500,'c',1,0);
@@ -446,19 +460,19 @@ test('Hermes compaction rescans the affected session and preserves prompt and us
     f
       .history('hermes')
       .filter((r) => r.item === 'messages/1')
-      .map((r) => JSON.parse(r.text).active),
+      .map((r) => object(parse(r.text)).active),
     [1, 0],
   );
   assert.deepEqual(
     f
       .history('hermes')
       .filter((r) => r.item === 'session_model_usage/1')
-      .map((r) => JSON.parse(r.text).total),
+      .map((r) => object(parse(r.text)).total),
     [4, 5],
   );
 });
 
-test('mid-file failure rolls back chunks and cursor while siblings commit', async (t) => {
+void test('mid-file failure rolls back chunks and cursor while siblings commit', async (t) => {
   const f = fixture(t);
   const dir = join(f.root, 'claude');
   mkdirSync(dir);
@@ -482,7 +496,7 @@ test('mid-file failure rolls back chunks and cursor while siblings commit', asyn
   assert.equal(f.db.prepare('SELECT offset FROM cursors JOIN sources ON id=source WHERE path=?').get(path)?.offset, 1600007);
 });
 
-test('unreadable subtree keeps prior sources present and siblings ingest', async (t) => {
+void test('unreadable subtree keeps prior sources present and siblings ingest', async (t) => {
   const f = fixture(t);
   const root = join(f.root, 'claude');
   const dir = join(root, 'private');
@@ -498,13 +512,13 @@ test('unreadable subtree keeps prior sources present and siblings ingest', async
       f.history('claude').map((r) => r.text),
       ['first\n', 'second\n'],
     );
-    assert.equal(f.db.prepare('SELECT count(*) AS n FROM sources WHERE source_gone_at IS NOT NULL').get()?.n, 0);
+    assert.equal(f.db.prepare(selectCountASNFROMSources).get()?.n, 0);
   } finally {
     chmodSync(dir, 0o700);
   }
 });
 
-test('--once is refused by the lock while the daemon waits for an Orca response', async (t) => {
+void test('--once is refused by the lock while the daemon waits for an Orca response', async (t) => {
   const f = fixture(t);
   const cli = join(f.root, 'orca');
   const gate = join(f.root, 'waiting');
@@ -519,12 +533,17 @@ test('--once is refused by the lock while the daemon waits for an Orca response'
   case "$2"`,
     ),
   );
-  const env = { ...process.env, ...f.env, AGENT_LEDGER_HOME: join(f.root, 'ledger'), WAIT_PATH: gate };
+  const env = { ...processEnv, ...f.env, AGENT_LEDGER_HOME: join(f.root, 'ledger'), WAIT_PATH: gate };
   const script = new URL('../daemon.ts', import.meta.url).pathname;
   const child = spawn(process.execPath, [script], { env: { ...env, STALL: 'yes' }, stdio: 'ignore' });
   const stopped = once(child, 'exit');
   try {
-    for (let i = 0; i < 200 && !existsSync(gate); i++) await sleep(25);
+    for await (const i of attempts()) {
+      if (!(i < 200 && !existsSync(gate))) {
+        break;
+      }
+      await sleep(25);
+    }
     assert.ok(existsSync(gate));
     f.db.exec('PRAGMA busy_timeout=100; BEGIN IMMEDIATE; COMMIT');
     // The daemon holds ingest.lock, so a second host exits cleanly (75) without touching the ledger.
@@ -541,23 +560,23 @@ test('--once is refused by the lock while the daemon waits for an Orca response'
   }
 });
 
-test('explicit run status selects the settled schedule and unknown status stays open', async (t) => {
+void test('explicit run status selects the settled schedule and unknown status stays open', async (t) => {
   const f = fixture(t);
   const cli = join(f.root, 'orca');
   const script = readFileSync(cli, 'utf8').replace('{"dispatchId":"dispatch1"}', '{"dispatchId":"dispatch1","dispatchStatus":"completed"}');
-  for (const [status, minutes] of [
+  for await (const [status, minutes] of sequence([
     ['closed', 10],
     ['succeeded', 10],
     ['done', 10],
     ['unrecognized', 5],
-  ] as const) {
+  ] as const)) {
     writeFileSync(cli, script.replace('{"id":"one"}', JSON.stringify({ id: 'one', status })));
     await f.run();
     assert.equal(f.db.prepare('SELECT (next_poll_at-last_polled_at)/60000 AS delay FROM orca_runs').get()?.delay, minutes);
   }
 });
 
-test('round-one ledger migrates in place and checks the archived cursor tail', async (t) => {
+void test('round-one ledger migrates in place and checks the archived cursor tail', async (t) => {
   const f = fixture(t);
   const dir = join(f.root, 'codex');
   mkdirSync(dir);
@@ -586,21 +605,27 @@ const nodeBin = process.execPath;
 async function probe() {
   const { hostStatus } = await import('../../src/ledger-host.ts');
   const st = hostStatus().ingest;
-  if (!st) return null;
+  if (!st) {
+    return null;
+  }
   return { ok: !!st.lastPass && st.lastPass.errors.length === 0 && st.lock === 'held', lock: st.lock, host: st.host, startedAt: st.startedAt };
 }
 /** The host must never hold a TCP listener: no server handle is alive in this process. */
-const noListener = (message: string) => assert.ok(!process.getActiveResourcesInfo().includes('TCPServerWrap'), message);
+const noListener = (message: string) => {
+  assert.ok(!process.getActiveResourcesInfo().includes('TCPServerWrap'), message);
+};
 async function holder(home: string) {
   const child = spawn(nodeBin, [join(here, 'lock-child.ts'), home], { stdio: ['pipe', 'pipe', 'inherit'] });
-  const [line] = await once(child.stdout, 'data');
+  const [line]: unknown[] = await once(child.stdout, 'data').then((args: unknown[]) => args);
   return { child, said: String(line).trim(), stopped: once(child, 'exit') };
 }
 
-test('a host test that fails an assertion still tears the host down and its process exits within the deadline', async (t) => {
+void test('a host test that fails an assertion still tears the host down and its process exits within the deadline', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'teardown-parent-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { NODE_TEST_CONTEXT: _inherited, ...env } = process.env; // a child of the runner would otherwise report as a subtest
+  t.after(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+  const { NODE_TEST_CONTEXT: _inherited, ...env } = processEnv; // a child of the runner would otherwise report as a subtest
   const started = Date.now();
   // Own process group: the runner spawns the test file as a grandchild, and a deadline kill must reach it too.
   const child = spawn(nodeBin, ['--test', '--test-timeout=30000', join(here, 'teardown-child.ts')], {
@@ -610,22 +635,28 @@ test('a host test that fails an assertion still tears the host down and its proc
   });
   const killGroup = () => {
     try {
-      process.kill(-child.pid!, 'SIGKILL');
-    } catch {} // already gone
+      process.kill(-required(child.pid), 'SIGKILL');
+    } catch {
+      /* The child may already have exited. */
+    } // already gone
   };
   t.after(async () => {
     killGroup();
     await sleep(200);
-    assert.throws(() => process.kill(-child.pid!, 0), { code: 'ESRCH' }, 'no process of the child group is left, even after a failed run');
+    assert.throws(() => process.kill(-required(child.pid), 0), { code: 'ESRCH' }, 'no process of the child group is left, even after a failed run');
   });
   let stdout = '';
-  child.stdout.on('data', (d) => (stdout += d));
-  child.stderr.on('data', (d) => (stdout += d));
+  child.stdout.on('data', (d: Buffer) => {
+    stdout += d.toString();
+  });
+  child.stderr.on('data', (d: Buffer) => {
+    stdout += d.toString();
+  });
   const deadline = setTimeout(killGroup, 60_000);
-  const [code, signal] = await once(child, 'exit');
+  const [code, signal]: unknown[] = await once(child, 'exit').then((args: unknown[]) => args);
   clearTimeout(deadline);
   killGroup();
-  const out = { stdout, code: code ?? 1, signal: signal as string | null };
+  const out = { stdout, code: typeof code === 'number' ? code : 1, signal: signal as string | null };
   assert.equal(out.signal, null, 'the process exited by itself, not killed at the deadline');
   assert.ok(Date.now() - started < 30_000, 'it exited well inside the deadline');
   assert.notEqual(out.code, 0, 'the forced failure fails the run');
@@ -634,7 +665,7 @@ test('a host test that fails an assertion still tears the host down and its proc
   assert.match(out.stdout, /FORCED-FAILURE/, 'the failure comes from the forced assertion');
 });
 
-test('start() ingests under a lock, trigger() coalesces to one pass, stop() releases', async (t) => {
+void test('start() ingests under a lock, trigger() coalesces to one pass, stop() releases', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'host');
   const passes: string[] = [];
@@ -642,7 +673,7 @@ test('start() ingests under a lock, trigger() coalesces to one pass, stop() rele
   f.defer(stop);
   start({
     home,
-    env: { ...process.env, ...f.env, AGENT_LEDGER_HOME: home },
+    env: { ...processEnv, ...f.env, AGENT_LEDGER_HOME: home },
     intervalMs: 60_000,
     debounceMs: 50,
     minGapMs: 0,
@@ -650,13 +681,25 @@ test('start() ingests under a lock, trigger() coalesces to one pass, stop() rele
     onPass: (p) => passes.push(p.reason),
   });
   try {
-    for (let i = 0; i < 200 && passes.length < 1; i++) await sleep(25);
+    for await (const i of attempts()) {
+      if (!(i < 200 && passes.length < 1)) {
+        break;
+      }
+      await sleep(25);
+    }
     assert.deepEqual(passes, ['start']);
     assert.equal(status()?.lock, 'held');
-    assert.ok(existsSync(join(home, 'ingest.lock.db')));
+    assert.ok(existsSync(join(home, ingestLockDb)));
     assert.ok(Object.keys(status()?.counts?.sources ?? {}).length);
-    for (let i = 0; i < 5; i++) trigger('event');
-    for (let i = 0; i < 200 && passes.length < 2; i++) await sleep(25);
+    for (let i = 0; i < 5; i++) {
+      trigger('event');
+    }
+    for await (const i of attempts()) {
+      if (!(i < 200 && passes.length < 2)) {
+        break;
+      }
+      await sleep(25);
+    }
     await sleep(300);
     assert.deepEqual(passes, ['start', 'event']);
   } finally {
@@ -668,7 +711,7 @@ test('start() ingests under a lock, trigger() coalesces to one pass, stop() rele
   again.held.release();
 });
 
-test('lock: simultaneous acquisition by several processes has exactly one winner', async (t) => {
+void test('lock: simultaneous acquisition by several processes has exactly one winner', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'race');
   mkdirSync(home);
@@ -677,12 +720,14 @@ test('lock: simultaneous acquisition by several processes has exactly one winner
     assert.equal(racers.filter((r) => r.said.startsWith('held')).length, 1);
     assert.equal(racers.filter((r) => r.said.startsWith('refused')).length, 5);
   } finally {
-    for (const r of racers) r.child.kill('SIGKILL');
+    for (const r of racers) {
+      r.child.kill('SIGKILL');
+    }
     await Promise.all(racers.map((r) => r.stopped));
   }
 });
 
-test('lock: a crashed holder (SIGKILL) frees it at once; a live holder keeps it past the old five-minute threshold', async (t) => {
+void test('lock: a crashed holder (SIGKILL) frees it at once; a live holder keeps it past the old five-minute threshold', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'crash');
   mkdirSync(home);
@@ -691,10 +736,12 @@ test('lock: a crashed holder (SIGKILL) frees it at once; a live holder keeps it 
   assert.match(first.said, /^held/);
   // Make every file look ten minutes idle: the old design would have evicted the live holder here.
   const old = new Date(Date.now() - 10 * 60_000);
-  for (const name of ['ingest.lock.db', 'ingest.lock.info']) utimesSync(join(home, name), old, old);
+  for (const name of [ingestLockDb, ingestLockInfo]) {
+    utimesSync(join(home, name), old, old);
+  }
   const refused = acquire(home, 'second');
   assert.ok('by' in refused);
-  assert.match((refused as { by: string }).by, /child-\d+ pid \d+/);
+  assert.match(refused.by, /child-\d+ pid \d+/);
   first.child.kill('SIGKILL');
   await first.stopped;
   const taken = acquire(home, 'second');
@@ -705,12 +752,12 @@ test('lock: a crashed holder (SIGKILL) frees it at once; a live holder keeps it 
   assert.ok('held' in acquire(home, 'fourth'));
 });
 
-test('--once exits 75 with the holder named, then runs once the holder is gone', async (t) => {
+void test('--once exits 75 with the holder named, then runs once the holder is gone', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'once');
   mkdirSync(home);
   const first = await holder(home);
-  const env = { ...process.env, ...f.env, AGENT_LEDGER_HOME: home };
+  const env = { ...processEnv, ...f.env, AGENT_LEDGER_HOME: home };
   const script = join(here, '..', 'daemon.ts');
   await assert.rejects(
     promisify(execFile)(nodeBin, [script, '--once'], { env }),
@@ -722,27 +769,29 @@ test('--once exits 75 with the holder named, then runs once the holder is gone',
   assert.match(ok.stdout, /wall_ms/);
 });
 
-test('private: an existing group-readable home and its files are tightened before use', async (t) => {
+void test('private: an existing group-readable home and its files are tightened before use', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'shared');
   mkdirSync(home, { mode: 0o755 });
   chmodSync(home, 0o755);
-  for (const name of ['ledger.sqlite', 'archive.sqlite']) {
+  for (const name of ['ledger.sqlite', archiveSqlite]) {
     writeFileSync(join(home, name), '');
     chmodSync(join(home, name), 0o644);
   }
   const store = new Store(home);
   store.db.close();
   assert.equal(statSync(home).mode & 0o777, 0o700);
-  for (const name of ['ledger.sqlite', 'archive.sqlite']) assert.equal(statSync(join(home, name)).mode & 0o777, 0o600);
+  for (const name of ['ledger.sqlite', archiveSqlite]) {
+    assert.equal(statSync(join(home, name)).mode & 0o777, 0o600);
+  }
   const { acquire } = await import('../lock.ts');
   const got = acquire(home, 'p');
   assert.ok('held' in got);
-  assert.equal(statSync(join(home, 'ingest.lock.db')).mode & 0o077, 0);
+  assert.equal(statSync(join(home, ingestLockDb)).mode & 0o077, 0);
   (got as { held: { release(): void } }).held.release();
 });
 
-test('scheduler: the periodic pass keeps its deadline under a stream of events, and event passes keep their spacing', async (t) => {
+void test('scheduler: the periodic pass keeps its deadline under a stream of events, and event passes keep their spacing', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'sched');
   const passes: { reason: string; at: number }[] = [];
@@ -751,7 +800,7 @@ test('scheduler: the periodic pass keeps its deadline under a stream of events, 
   const t0 = Date.now();
   start({
     home,
-    env: { ...process.env, ...f.env, AGENT_LEDGER_HOME: home },
+    env: { ...processEnv, ...f.env, AGENT_LEDGER_HOME: home },
     intervalMs: 700,
     debounceMs: 20,
     minGapMs: 150,
@@ -759,7 +808,9 @@ test('scheduler: the periodic pass keeps its deadline under a stream of events, 
     onPass: (p) => passes.push({ reason: p.reason, at: Date.now() - t0 }),
   });
   try {
-    const burst = setInterval(() => trigger('event'), 10); // a continuous stream below the debounce
+    const burst = setInterval(() => {
+      trigger('event');
+    }, 10); // a continuous stream below the debounce
     await sleep(2300);
     clearInterval(burst);
     await sleep(100);
@@ -769,10 +820,10 @@ test('scheduler: the periodic pass keeps its deadline under a stream of events, 
   assert.ok(passes.filter((p) => p.reason === 'interval').length >= 2, 'interval passes keep running: ' + JSON.stringify(passes));
   const events = passes.filter((p) => p.reason === 'event');
   assert.ok(events.length >= 3, 'a stream of events still gets event passes: ' + JSON.stringify(passes));
-  assert.ok(events.length <= 2300 / 150 + 1, 'event passes are rate limited: ' + events.length);
+  assert.ok(events.length <= 2300 / 150 + 1, 'event passes are rate limited: ' + String(events.length));
 });
 
-test('stop() twice during a delayed Orca call drains once, releases the lock last, and a stopped runner cannot be restarted early', async (t) => {
+void test('stop() twice during a delayed Orca call drains once, releases the lock last, and a stopped runner cannot be restarted early', async (t) => {
   const f = fixture(t);
   const cli = join(f.root, 'orca');
   const gate = join(f.root, 'gate');
@@ -791,13 +842,20 @@ test('stop() twice during a delayed Orca call drains once, releases the lock las
   const { start, stop } = await import('../ingest.ts');
   const { acquire } = await import('../lock.ts');
   f.defer(stop);
-  process.env.GATE = gate; // the Orca CLI child inherits the test process's environment
+  processEnv.GATE = gate; // the Orca CLI child inherits the test process's environment
   f.defer(() => {
-    delete process.env.GATE;
+    delete processEnv.GATE;
   });
-  f.defer(() => rmSync(gate, { force: true })); // a stalled pass must be released before stop() can drain
-  start({ home, env: { ...process.env, ...f.env, AGENT_LEDGER_HOME: home }, host: 'test' });
-  for (let i = 0; i < 200 && !existsSync(gate); i++) await sleep(25);
+  f.defer(() => {
+    rmSync(gate, { force: true });
+  }); // a stalled pass must be released before stop() can drain
+  start({ home, env: { ...processEnv, ...f.env, AGENT_LEDGER_HOME: home }, host: 'test' });
+  for await (const i of attempts()) {
+    if (!(i < 200 && !existsSync(gate))) {
+      break;
+    }
+    await sleep(25);
+  }
   assert.ok(existsSync(gate));
   let done = 0;
   const a = stop().then(() => done++),
@@ -814,15 +872,10 @@ test('stop() twice during a delayed Orca call drains once, releases the lock las
   (got as { held: { release(): void } }).held.release();
 });
 
-test('plugin host: deactivating during activation starts nothing; a later activation runs ingest with no listener and shuts down clean', async (t) => {
+void test('plugin host: deactivating during activation starts nothing; a later activation runs ingest with no listener and shuts down clean', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'plugin-host');
-  const saved = { ...process.env };
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home });
-  f.defer(() => {
-    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
-    Object.assign(process.env, saved);
-  });
+  setEnvironment(f.defer, f.env, { AGENT_LEDGER_HOME: home });
   const { run, shutdown, dashboardData, skillDoc, cliTools, hostStatus } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   const listeners: Record<string, () => void> = {};
@@ -840,58 +893,64 @@ test('plugin host: deactivating during activation starts nothing; a later activa
   await shutdown();
   await first;
   assert.equal(await probe(), null, 'the cancelled activation never started ingest');
-  assert.equal(existsSync(join(home, 'ingest.lock.db')), false, 'and never touched the ledger');
+  assert.equal(existsSync(join(home, ingestLockDb)), false, 'and never touched the ledger');
   // A later activation works, and a reload (shutdown + run) hands the lock over.
   await run(orca);
   let now = await probe();
-  for (let i = 0; i < 200 && !now?.ok; i++) {
+  for await (const i of attempts()) {
+    if (!(i < 200 && !now?.ok)) {
+      break;
+    }
     await sleep(25);
     now = await probe();
   }
   assert.equal(now?.host, 'orca-plugin');
-  assert.equal(now?.lock, 'held');
+  assert.equal(now.lock, 'held');
   noListener('the running host holds no listener');
   // The panel's three requests are answered in process.
-  let data: Record<string, unknown> | undefined;
-  for (let i = 0; i < 100 && !data; i++) {
-    data = await dashboardData(7).catch(() => undefined);
-    if (!data) await sleep(100);
-  }
+  const data = await waitForDashboard(() => dashboardData(7));
   assert.equal(data?.days, 7, 'tasks.open reads the snapshot');
   assert.equal((await skillDoc('team-builder')).name, 'team-builder', 'team.skill reads a skill document');
   assert.ok(Array.isArray((await cliTools()).tools), 'cli.tools reads the inventory');
-  assert.ok(listeners['agent.status.changed'] && listeners['workspace.created'] && listeners['workspace.removed']);
+  assert.deepEqual(Object.keys(listeners).sort(), ['agent.status.changed', 'workspace.created', 'workspace.removed']);
   await shutdown();
   assert.equal(await probe(), null);
   noListener('and none after shutdown');
   assert.equal(hostStatus().apiReady, false, 'the API is no longer ready after shutdown');
   await assert.rejects(dashboardData(7), /chưa sẵn sàng/, 'the panel is told the dashboard is offline');
   await run(orca);
-  for (let i = 0; i < 200 && !(await probe())?.ok; i++) await sleep(25);
+  for await (const i of attempts()) {
+    if (!(i < 200 && !(await probe())?.ok)) {
+      break;
+    }
+    await sleep(25);
+  }
   assert.equal((await probe())?.lock, 'held');
   await shutdown();
 });
 
-test('plugin host: a failed startup is visible in the host status and the log', async (t) => {
+void test('plugin host: a failed startup is visible in the host status and the log', async (t) => {
   const f = fixture(t);
-  const saved = { ...process.env };
-  // An unwritable home makes the ledger refuse to start its pass; a missing ledger module would fail the same way.
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: '/proc/definitely/not/writable' });
-  f.defer(() => {
-    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
-    Object.assign(process.env, saved);
-  });
+  setEnvironment(f.defer, f.env, { AGENT_LEDGER_HOME: '/proc/definitely/not/writable' });
   const { run, shutdown } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   const logs: string[] = [];
   await run({ log: (m: string) => void logs.push(m), host: { call: async () => {} }, events: { on() {} } });
   try {
     let now = await probe();
-    for (let i = 0; i < 100 && !now; i++) {
+    for await (const i of attempts()) {
+      if (!(i < 100 && !now)) {
+        break;
+      }
       await sleep(25);
       now = await probe();
     }
-    for (let i = 0; i < 100 && !logs.some((l) => l.includes('1 errors')); i++) await sleep(25);
+    for await (const i of attempts()) {
+      if (!(i < 100 && !logs.some((l) => l.includes('1 errors')))) {
+        break;
+      }
+      await sleep(25);
+    }
     assert.equal(now?.ok, false, 'the failed start is visible in the host status');
     assert.ok(
       logs.some((l) => /ledger pass .* [1-9]\d* errors/.test(l)),
@@ -903,25 +962,30 @@ test('plugin host: a failed startup is visible in the host status and the log', 
   }
 });
 
-test('a leftover ingest.lock file from an older build is removed once the lock is held, and ingest runs', async (t) => {
+void test('a leftover ingest.lock file from an older build is removed once the lock is held, and ingest runs', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'leftover');
   mkdirSync(home);
-  writeFileSync(join(home, 'ingest.lock'), JSON.stringify({ pid: process.pid, host: 'launchd', token: 'old' }));
+  writeFileSync(join(home, ingestLock), JSON.stringify({ pid: process.pid, host: 'launchd', token: 'old' }));
   const { start, stop, status } = await import('../ingest.ts');
   f.defer(stop);
-  start({ home, env: { ...process.env, ...f.env, AGENT_LEDGER_HOME: home }, host: 'new' });
+  start({ home, env: { ...processEnv, ...f.env, AGENT_LEDGER_HOME: home }, host: 'new' });
   try {
-    for (let i = 0; i < 200 && !status()?.passes; i++) await sleep(25);
+    for await (const i of attempts()) {
+      if (!(i < 200 && !status()?.passes)) {
+        break;
+      }
+      await sleep(25);
+    }
     assert.equal(status()?.lock, 'held');
     assert.ok((status()?.passes ?? 0) >= 1, 'a pass ran');
-    assert.equal(existsSync(join(home, 'ingest.lock')), false);
+    assert.equal(existsSync(join(home, ingestLock)), false);
   } finally {
     await stop();
   }
 });
 
-test('a failure after the lock is taken closes the connection: the very next acquire succeeds, in this process too', async (t) => {
+void test('a failure after the lock is taken closes the connection: the very next acquire succeeds, in this process too', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'initfail');
   const { acquire } = await import('../lock.ts');
@@ -937,36 +1001,36 @@ test('a failure after the lock is taken closes the connection: the very next acq
   (got as { held: { release(): void } }).held.release();
 });
 
-test('a store that fails to initialise leaves no open connection, and once() frees the lock', async (t) => {
+void test('a store that fails to initialise leaves no open connection, and once() frees the lock', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'badstore');
   mkdirSync(home, { mode: 0o700 });
-  writeFileSync(join(home, 'archive.sqlite'), 'this is not a database'.repeat(50));
+  writeFileSync(join(home, archiveSqlite), 'this is not a database'.repeat(50));
   const { once: runOnce } = await import('../ingest.ts');
   const { acquire } = await import('../lock.ts');
-  await assert.rejects(runOnce({ home, env: { ...process.env, ...f.env } }));
+  await assert.rejects(runOnce({ home, env: { ...processEnv, ...f.env } }));
   const got = acquire(home, 'after');
   assert.ok('held' in got, 'the lock was released');
   (got as { held: { release(): void } }).held.release();
   assert.throws(() => new Store(home));
-  rmSync(join(home, 'archive.sqlite'));
+  rmSync(join(home, archiveSqlite));
   const store = new Store(home); // the ledger database is not stuck behind a leaked handle
   store.db.close();
 });
 
-test('tightening tolerates files that are not there', async (t) => {
+void test('tightening tolerates files that are not there', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'vanish');
   mkdirSync(home, { mode: 0o700 });
   const { tightenFiles } = await import('../private.ts');
   tightenFiles(home);
-  writeFileSync(join(home, 'ingest.lock.info'), 'x');
-  chmodSync(join(home, 'ingest.lock.info'), 0o644);
-  unlinkSync(join(home, 'ingest.lock.info'));
+  writeFileSync(join(home, ingestLockInfo), 'x');
+  chmodSync(join(home, ingestLockInfo), 0o644);
+  unlinkSync(join(home, ingestLockInfo));
   tightenFiles(home);
 });
 
-test('scheduler: event passes keep their spacing at dispatch even when a slow pass or a queued rerun is in the way', async (t) => {
+void test('scheduler: event passes keep their spacing at dispatch even when a slow pass or a queued rerun is in the way', async (t) => {
   const f = fixture(t);
   const cli = join(f.root, 'orca');
   writeFileSync(
@@ -977,14 +1041,14 @@ test('scheduler: event passes keep their spacing at dispatch even when a slow pa
   case "$2"`,
     ),
   );
-  for (const interval of [60_000, 450]) {
-    const home = join(f.root, 'spacing' + interval);
+  for await (const interval of sequence([60_000, 450])) {
+    const home = join(f.root, 'spacing' + String(interval));
     const starts: { reason: string; at: number }[] = [];
     const { start, stop, trigger } = await import('../ingest.ts');
     f.defer(stop);
     start({
       home,
-      env: { ...process.env, ...f.env, AGENT_LEDGER_HOME: home },
+      env: { ...processEnv, ...f.env, AGENT_LEDGER_HOME: home },
       intervalMs: interval,
       debounceMs: 10,
       minGapMs: 600,
@@ -992,7 +1056,9 @@ test('scheduler: event passes keep their spacing at dispatch even when a slow pa
       onPass: (p) => starts.push({ reason: p.reason, at: Date.parse(p.startedAt) }),
     });
     try {
-      const burst = setInterval(() => trigger('event'), 20);
+      const burst = setInterval(() => {
+        trigger('event');
+      }, 20);
       await sleep(4500);
       clearInterval(burst);
       await sleep(900);
@@ -1002,24 +1068,21 @@ test('scheduler: event passes keep their spacing at dispatch even when a slow pa
     const ordered = starts.sort((a, b) => a.at - b.at);
     const events = ordered.filter((p) => p.reason === 'event');
     // With a 450 ms period the periodic passes already cover the events; the spacing must hold for any event pass that does run.
-    if (interval > 1000) assert.ok(events.length >= 3, `interval ${interval}: ${JSON.stringify(ordered)}`);
+    if (interval > 1000) {
+      assert.ok(events.length >= 3, `interval ${String(interval)}: ${JSON.stringify(ordered)}`);
+    }
     for (const e of events) {
       const previous = ordered[ordered.indexOf(e) - 1];
       assert.ok(previous, 'an event pass follows the first pass');
-      assert.ok(e.at - previous.at >= 600 - 25, `interval ${interval}: event pass ${e.at - previous.at} ms after the previous pass started`);
+      assert.ok(e.at - previous.at >= 600 - 25, `interval ${String(interval)}: event pass ${String(e.at - previous.at)} ms after the previous pass started`);
     }
   }
 });
 
-test('plugin host: a second activation without a shutdown replaces the first cleanly (one ingest, old handlers inert)', async (t) => {
+void test('plugin host: a second activation without a shutdown replaces the first cleanly (one ingest, old handlers inert)', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'twice');
-  const saved = { ...process.env };
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home });
-  f.defer(() => {
-    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
-    Object.assign(process.env, saved);
-  });
+  setEnvironment(f.defer, f.env, { AGENT_LEDGER_HOME: home });
   const { run, shutdown } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   const { status } = await import('../ingest.ts');
@@ -1041,18 +1104,28 @@ test('plugin host: a second activation without a shutdown replaces the first cle
   const one = make(),
     two = make();
   await run(one.orca);
-  for (let i = 0; i < 200 && !(await probe())?.ok; i++) await sleep(25);
+  for await (const i of attempts()) {
+    if (!(i < 200 && !(await probe())?.ok)) {
+      break;
+    }
+    await sleep(25);
+  }
   assert.equal((await probe())?.lock, 'held');
   const firstPid = (await probe())?.startedAt;
   await run(two.orca); // no shutdown in between
-  for (let i = 0; i < 200 && !(await probe())?.ok; i++) await sleep(25);
+  for await (const i of attempts()) {
+    if (!(i < 200 && !(await probe())?.ok)) {
+      break;
+    }
+    await sleep(25);
+  }
   const second = await probe();
   assert.equal(second?.lock, 'held');
-  assert.notEqual(second?.startedAt, firstPid, 'a new ingest runner replaced the first');
-  const passes = status()!.passes;
+  assert.notEqual(second.startedAt, firstPid, 'a new ingest runner replaced the first');
+  const passes = required(status()).passes;
   one.handlers['agent.status.changed']();
   await sleep(300);
-  assert.equal(status()!.passes, passes, "the first activation's event handler does nothing now");
+  assert.equal(required(status()).passes, passes, "the first activation's event handler does nothing now");
   await shutdown();
   assert.equal(await probe(), null, 'nothing is left running');
   noListener('and no listener');
@@ -1077,35 +1150,19 @@ function stalled(f: ReturnType<typeof fixture>) {
 }
 function hostFixture(f: ReturnType<typeof fixture>, name: string) {
   const home = join(f.root, name);
-  const saved = { ...process.env };
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home });
-  f.defer(() => {
-    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
-    Object.assign(process.env, saved);
-  });
+  setEnvironment(f.defer, f.env, { AGENT_LEDGER_HOME: home });
   const logs: string[] = [];
   const make = () => ({
-    log: (m: string) => void logs.push(String(m)),
+    log: (m: string) => void logs.push(m),
     host: { call: async () => {} },
     events: { on() {} },
   });
   return { home, logs, make, probe };
 }
 
-test('plugin host: shutdown and a new activation overlapping a delayed pass run in order, and the activation is not lost', async (t) => {
+void test('plugin host: shutdown and a new activation overlapping a delayed pass run in order, and the activation is not lost', async (t) => {
   const f = fixture(t);
-  const gate = stalled(f);
-  process.env.GATE = gate;
-  f.defer(() => {
-    delete process.env.GATE;
-  });
-  const h = hostFixture(f, 'overlap');
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  f.defer(() => rmSync(gate, { force: true })); // a stalled pass must be released before shutdown can drain
-  await run(h.make());
-  for (let i = 0; i < 200 && !existsSync(gate); i++) await sleep(25);
-  assert.ok(existsSync(gate), 'a pass is in flight');
+  const { gate, h, run, shutdown } = await stalledHost(f, 'overlap');
   let shutDown = false,
     reactivated = false;
   const sd = shutdown().then(() => {
@@ -1119,9 +1176,13 @@ test('plugin host: shutdown and a new activation overlapping a delayed pass run 
   assert.equal(reactivated, false, 'the new activation waits for the shutdown');
   unlinkSync(gate);
   await Promise.all([sd, re]);
-  assert.ok(shutDown && reactivated);
+  assert.equal(shutDown, true);
+  assert.equal(reactivated, true);
   let health: { ok: boolean; lock: string } | null = null;
-  for (let i = 0; i < 200 && !health?.ok; i++) {
+  for await (const i of attempts()) {
+    if (!(i < 200 && !health?.ok)) {
+      break;
+    }
     await sleep(25);
     health = await h.probe();
   }
@@ -1131,20 +1192,9 @@ test('plugin host: shutdown and a new activation overlapping a delayed pass run 
   assert.equal(await h.probe(), null);
 });
 
-test('plugin host: two overlapping shutdowns both wait for the drain, in order', async (t) => {
+void test('plugin host: two overlapping shutdowns both wait for the drain, in order', async (t) => {
   const f = fixture(t);
-  const gate = stalled(f);
-  process.env.GATE = gate;
-  f.defer(() => {
-    delete process.env.GATE;
-  });
-  const h = hostFixture(f, 'twoshut');
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  f.defer(() => rmSync(gate, { force: true })); // a stalled pass must be released before shutdown can drain
-  await run(h.make());
-  for (let i = 0; i < 200 && !existsSync(gate); i++) await sleep(25);
-  assert.ok(existsSync(gate));
+  const { gate, h, shutdown } = await stalledHost(f, 'twoshut');
   const order: string[] = [];
   const a = shutdown().then(() => order.push('a')),
     b = shutdown().then(() => order.push('b'));
@@ -1160,17 +1210,17 @@ test('plugin host: two overlapping shutdowns both wait for the drain, in order',
   (got as { held: { release(): void } }).held.release();
 });
 
-test('lock: only a missing ingest.lock is ignored; any other failure to remove it fails the acquire and frees the connection', async (t) => {
+void test('lock: only a missing ingest.lock is ignored; any other failure to remove it fails the acquire and frees the connection', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'stuck');
-  mkdirSync(join(home, 'ingest.lock'), { recursive: true });
-  writeFileSync(join(home, 'ingest.lock', 'inside'), 'x'); // a non-empty directory cannot be unlinked
+  mkdirSync(join(home, ingestLock), { recursive: true });
+  writeFileSync(join(home, ingestLock, 'inside'), 'x'); // a non-empty directory cannot be unlinked
   const { acquire } = await import('../lock.ts');
   assert.throws(
     () => acquire(home, 'x'),
     (e: NodeJS.ErrnoException) => ['EISDIR', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(String(e.code)),
   );
-  rmSync(join(home, 'ingest.lock'), { recursive: true });
+  rmSync(join(home, ingestLock), { recursive: true });
   const got = acquire(home, 'x'); // the failed attempt left no open connection behind
   assert.ok('held' in got);
   (got as { held: { release(): void } }).held.release();
@@ -1178,16 +1228,20 @@ test('lock: only a missing ingest.lock is ignored; any other failure to remove i
 
 /** The environment a host test needs: its own ledger home and port, the repo as team root, restored afterwards. */
 function hostEnv(f: ReturnType<typeof fixture>, extra: Record<string, string> = {}) {
-  const saved = { ...process.env };
+  const saved = { ...processEnv };
   const repo = join(here, 'fixtures/team');
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: join(f.root, 'ledger-host'), AGENT_TEAM_HOME: repo }, extra);
+  Object.assign(processEnv, f.env, { AGENT_LEDGER_HOME: join(f.root, 'ledger-host'), AGENT_TEAM_HOME: repo }, extra);
   f.defer(() => {
-    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
-    Object.assign(process.env, saved);
+    for (const k of Object.keys(processEnv)) {
+      if (!(k in saved)) {
+        Reflect.deleteProperty(processEnv, k);
+      }
+    }
+    Object.assign(processEnv, saved);
   });
   const logs: string[] = [];
   const orca = {
-    log: (m: string) => void logs.push(String(m)),
+    log: (m: string) => void logs.push(m),
     host: { call: async () => {} },
     events: { on() {} },
   };
@@ -1195,13 +1249,18 @@ function hostEnv(f: ReturnType<typeof fixture>, extra: Record<string, string> = 
   return { logs, orca, up, repo };
 }
 
-test('plugin host: an API request in flight during shutdown does not hang the shutdown', async (t) => {
+void test('plugin host: an API request in flight during shutdown does not hang the shutdown', async (t) => {
   const f = fixture(t);
   const h = hostEnv(f);
   const { run, shutdown, cliTools } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   await run(h.orca);
-  for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
+  for await (const i of attempts()) {
+    if (!(i < 200 && !(await h.up()))) {
+      break;
+    }
+    await sleep(25);
+  }
   assert.ok(await h.up());
   const inflight = cliTools().then(
     () => 'answered',
@@ -1216,19 +1275,28 @@ test('plugin host: an API request in flight during shutdown does not hang the sh
   noListener('no listener after shutdown');
 });
 
-test('plugin host: an API module that cannot be imported leaves ingest running and says so', async (t) => {
+void test('plugin host: an API module that cannot be imported leaves ingest running and says so', async (t) => {
   const f = fixture(t);
   const h = hostEnv(f);
   const { run, shutdown, setModuleLoader, hostStatus, dashboardData } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   setModuleLoader(async (file: string) => {
-    if (file === 'api.ts') throw new SyntaxError('Unexpected token in api.ts');
+    if (file === 'api.ts') {
+      throw new SyntaxError('Unexpected token in api.ts');
+    }
     return import(new URL('../' + file, import.meta.url).href);
   });
-  f.defer(() => setModuleLoader());
+  f.defer(() => {
+    setModuleLoader();
+  });
   await run(h.orca);
   try {
-    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
+    for await (const i of attempts()) {
+      if (!(i < 200 && !(await h.up()))) {
+        break;
+      }
+      await sleep(25);
+    }
     assert.equal(await h.up(), true, 'ingest runs');
     assert.match(hostStatus().apiError ?? '', /Unexpected token in api\.ts/);
     assert.equal(hostStatus().apiReady, false);
@@ -1238,14 +1306,19 @@ test('plugin host: an API module that cannot be imported leaves ingest running a
   }
 });
 
-test('plugin host: an API that cannot start (bad team root) leaves ingest running and says so', async (t) => {
+void test('plugin host: an API that cannot start (bad team root) leaves ingest running and says so', async (t) => {
   const f = fixture(t);
   const h = hostEnv(f, { AGENT_TEAM_HOME: join(f.root, 'no-team-here') });
   const { run, shutdown, hostStatus } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   await run(h.orca);
   try {
-    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
+    for await (const i of attempts()) {
+      if (!(i < 200 && !(await h.up()))) {
+        break;
+      }
+      await sleep(25);
+    }
     assert.equal(await h.up(), true);
     assert.match(hostStatus().apiError ?? '', /AGENT_TEAM_HOME/);
   } finally {
@@ -1253,8 +1326,8 @@ test('plugin host: an API that cannot start (bad team root) leaves ingest runnin
   }
 });
 
-test('plugin host: a deactivation during a slow optional API import starts nothing, whether the import succeeds or fails', async (t) => {
-  for (const outcome of ['loads', 'fails']) {
+void test('plugin host: a deactivation during a slow optional API import starts nothing, whether the import succeeds or fails', async (t) => {
+  for await (const outcome of sequence(['loads', 'fails'])) {
     const f = fixture(t);
     const h = hostEnv(f);
     const { run, shutdown, setModuleLoader } = await import('../../src/ledger-host.ts');
@@ -1266,7 +1339,9 @@ test('plugin host: a deactivation during a slow optional API import starts nothi
     setModuleLoader(async (file: string) => {
       if (file === 'api.ts') {
         await gate;
-        if (outcome === 'fails') throw new SyntaxError('late failure');
+        if (outcome === 'fails') {
+          throw new SyntaxError('late failure');
+        }
       }
       return import(new URL('../' + file, import.meta.url).href);
     });
@@ -1276,7 +1351,7 @@ test('plugin host: a deactivation during a slow optional API import starts nothi
       const stopping = shutdown();
       release();
       await Promise.all([activation, stopping]);
-      assert.equal(existsSync(join(process.env.AGENT_LEDGER_HOME!, 'ingest.lock.db')), false, `${outcome}: ingest never started`);
+      assert.equal(existsSync(join(required(processEnv.AGENT_LEDGER_HOME), ingestLockDb)), false, `${outcome}: ingest never started`);
       assert.equal(await probe(), null, `${outcome}: nothing is running`);
       assert.deepEqual(
         h.logs.filter((l) => /failed to start/.test(l)),
@@ -1288,3 +1363,26 @@ test('plugin host: a deactivation during a slow optional API import starts nothi
     }
   }
 });
+
+async function stalledHost(f: ReturnType<typeof fixture>, name: string) {
+  const gate = stalled(f);
+  processEnv.GATE = gate;
+  f.defer(() => {
+    delete processEnv.GATE;
+  });
+  const h = hostFixture(f, name);
+  const { run, shutdown } = await import('../../src/ledger-host.ts');
+  f.defer(shutdown);
+  f.defer(() => {
+    rmSync(gate, { force: true });
+  });
+  await run(h.make());
+  for await (const attempt of attempts()) {
+    if (attempt >= 200 || existsSync(gate)) {
+      break;
+    }
+    await sleep(25);
+  }
+  assert.ok(existsSync(gate), 'a pass is in flight');
+  return { gate, h, run, shutdown };
+}

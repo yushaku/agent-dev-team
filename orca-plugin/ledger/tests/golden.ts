@@ -16,8 +16,8 @@ import { join, relative } from 'node:path';
 const fixtures = join(import.meta.dirname, 'fixtures');
 const tilde = (path: string) => (path.startsWith(homedir() + '/') ? '~' + path.slice(homedir().length) : path);
 
-// The caller names the shape it expects; the frozen JSON is trusted test data, so it is not validated.
-export function golden<T = unknown>(label: string, root: string): T {
+// Frozen JSON is trusted test data; callers check the fields they read.
+export function golden(label: string, root: string): unknown {
   const replacements: [string, string][] = [
     ['$FIXTURES', tilde(fixtures)],
     ['$HOME_TO_ROOT', relative(homedir(), '/')],
@@ -25,13 +25,17 @@ export function golden<T = unknown>(label: string, root: string): T {
     ['$ROOT', root],
   ];
   const fill = (text: string) => replacements.reduce((out, [from, to]) => out.split(from).join(to), text);
-  const walk = (value: unknown): unknown =>
-    typeof value === 'string'
-      ? fill(value)
-      : Array.isArray(value)
-        ? value.map(walk)
-        : value && typeof value === 'object'
-          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [fill(key), walk(item)]))
-          : value;
-  return walk(JSON.parse(readFileSync(join(import.meta.dirname, 'golden', label + '.json'), 'utf8'))) as T;
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      return fill(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map(walk);
+    }
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [fill(key), walk(item)]));
+    }
+    return value;
+  };
+  return walk(JSON.parse(readFileSync(join(import.meta.dirname, 'golden', label + '.json'), 'utf8')));
 }

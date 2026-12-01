@@ -1,3 +1,5 @@
+import { required, object, parse, text } from './json.ts';
+import { env as processEnv } from './config.ts';
 import type { TeamSkill } from './protocol.ts';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
@@ -7,7 +9,7 @@ import { teamRoot } from './roots.ts';
 
 export const home = homedir(),
   teams = teamRoot();
-export const skills = process.env.AGENT_SKILLS_DIR || join(home, '.agents/skills');
+const skills = processEnv.AGENT_SKILLS_DIR || join(home, '.agents/skills');
 /** PO-invoked senior roles: skills/<role>/SKILL.md, each session works its own Task (`team solo`). */
 export const SENIOR = ['senior-backend', 'senior-frontend'];
 /** Every `team solo` role: the senior builders and qc (skills/qc, tests a branch). */
@@ -42,13 +44,16 @@ export function roleConfig() {
       const role = name.slice(5);
       known.push(role);
       const text = read(join(teams, 'skills', name, 'SKILL.md')).match(/\*\*Runs on:\*\*\s*(.+)/)?.[1];
-      if (text)
+      if (text) {
         roles[role] = {
           agent: null,
           tier: text.match(/tier (top|work|fast)/)?.[1] || null,
           text: text.trim().slice(0, 200),
         };
-    } else if (['orchestrator', 'researcher', 'solution-architect', ...SOLO].includes(name)) known.push(name);
+      }
+    } else if (['orchestrator', 'researcher', 'solution-architect', ...SOLO].includes(name)) {
+      known.push(name);
+    }
   }
   return {
     roles_cfg: { tiers: {}, order: ['fast', 'work', 'top'], roles },
@@ -57,11 +62,15 @@ export function roleConfig() {
   };
 }
 export function checkout(cwd: string) {
-  if (!cwd) return null;
+  if (!cwd) {
+    return null;
+  }
   for (let root = resolve(cwd); ; root = dirname(root)) {
     const git = join(root, '.git'),
       st = statSync(git, { throwIfNoEntry: false });
-    if (st?.isDirectory()) return root;
+    if (st?.isDirectory()) {
+      return root;
+    }
     if (st?.isFile()) {
       const target = resolve(
         root,
@@ -72,14 +81,20 @@ export function checkout(cwd: string) {
       const common = read(join(target, 'commondir')).trim();
       return common ? dirname(resolve(target, common)) : null;
     }
-    if (dirname(root) === root) return null;
+    if (dirname(root) === root) {
+      return null;
+    }
   }
 }
 export function repoOf(cwd: string) {
-  if (!cwd) return ['?', '?'];
+  if (!cwd) {
+    return ['?', '?'];
+  }
   const p = normalize(cwd),
     root = checkout(p);
-  if (root) return [basename(root), p === root || p.startsWith(root + '/') ? '(main)' : basename(p)];
+  if (root) {
+    return [basename(root), p === root || p.startsWith(root + '/') ? '(main)' : basename(p)];
+  }
   for (const [prefix, worktree] of [
     ['/orca/workspaces/', true],
     ['/orca/projects/', false],
@@ -89,7 +104,9 @@ export function repoOf(cwd: string) {
       return [r, (worktree && w) || '(main)'];
     }
   }
-  if (dirname(p) === home) return [basename(p), '(main)'];
+  if (dirname(p) === home) {
+    return [basename(p), '(main)'];
+  }
   const parts = p.split('/').filter(Boolean);
   return parts.length >= 2 ? parts.slice(-2) : [parts[0] || '?', '?'];
 }
@@ -97,7 +114,9 @@ const orcaSkills = new Map<string, { at: number; text: string }>();
 function orcaSkill(name = '') {
   const now = Date.now(),
     cached = orcaSkills.get(name);
-  if (cached && now - cached.at < 600000) return cached.text;
+  if (cached && now - cached.at < 600000) {
+    return cached.text;
+  }
   let text = '';
   try {
     text = execFileSync('orca', ['skills', ...(name ? ['get', name] : ['list'])], {
@@ -105,7 +124,9 @@ function orcaSkill(name = '') {
       timeout: name ? 15000 : 10000,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-  } catch {}
+  } catch {
+    /* Optional skill metadata may be unavailable. */
+  }
   orcaSkills.set(name, { at: now, text });
   return text;
 }
@@ -116,58 +137,28 @@ function listed(name: string) {
 }
 /** `skillRoots` are extra directories under the home directory (an Agent's own skills, shown as `label`) searched when no other lookup finds the skill. */
 export function skillDoc(name: string, skillRoots: { path: string; label: string }[] = []): TeamSkill | null {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) return null;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name)) {
+    return null;
+  }
   const path = join(skills, name, 'SKILL.md');
   let body = read(path),
     source = 'không tìm thấy',
     origin = 'missing',
-    where = null,
+    where: string | null = null,
     refs: string[] = [];
   const local = statSync(path, { throwIfNoEntry: false })?.isFile();
   if (local) {
-    origin = 'dl';
-    const real = dirname(realpathSync(path)),
-      lockPath = process.env.AGENT_SKILL_LOCK || join(dirname(skills), '.skill-lock.json');
-    let lock: { source?: string } | undefined;
-    try {
-      lock = JSON.parse(read(lockPath)).skills?.[name];
-    } catch {}
-    if (real.startsWith(join(teams, 'skills') + '/')) {
-      origin = 'own';
-      source = 'đội tự viết';
-    } else if (lock) source = lock.source || 'skill-lock';
-    else {
-      source = 'không rõ nguồn';
-      for (let p = real; p.startsWith(dirname(realpathSync(skills)) + '/'); p = dirname(p))
-        if (dir(join(p, '.git'))) {
-          source = basename(p) + ' (git clone)';
-          break;
-        }
-    }
-    if (source === 'không rõ nguồn' && listed(name)) source = 'Orca';
-    where = path.startsWith(home + '/') ? '~/' + relative(home, path) : path;
-    refs = ls(join(dirname(path), 'references'))
-      .filter((x) => !x.startsWith('.'))
-      .sort();
+    ({ origin, source, where, refs } = localSkill(name, path));
   } else {
     if (listed(name)) {
       origin = 'orca';
       source = 'orca skills get';
       body = orcaSkill(name);
-      if (body) where = 'orca skills get ' + name;
-    } else {
-      const stack = skillRoots.map((root) => ({ dir: join(home, root.path), label: root.label }));
-      while (stack.length) {
-        const { dir: p, label } = stack.pop()!;
-        if (basename(p) === name && read(join(p, 'SKILL.md'))) {
-          source = 'chỉ ở ' + label;
-          where = '~/' + relative(home, join(p, 'SKILL.md'));
-          break;
-        }
-        try {
-          for (const e of readdirSync(p, { withFileTypes: true })) if (e.isDirectory()) stack.push({ dir: join(p, e.name), label });
-        } catch {}
+      if (body) {
+        where = 'orca skills get ' + name;
       }
+    } else {
+      ({ source, where } = findAgentSkill(skillRoots, name, source, where));
     }
   }
   const front = /^---\s*\n([\s\S]*?)\n---\s*\n/.exec(body);
@@ -184,4 +175,65 @@ export function skillDoc(name: string, skillRoots: { path: string; label: string
         }
       : {}),
   };
+}
+
+function findAgentSkill(skillRoots: { path: string; label: string }[], name: string, source: string, where: string | null) {
+  const stack = skillRoots.map((root) => ({ dir: join(home, root.path), label: root.label }));
+  while (stack.length) {
+    const { dir: p, label } = required(stack.pop());
+    if (basename(p) === name && read(join(p, 'SKILL.md'))) {
+      source = 'chỉ ở ' + label;
+      where = '~/' + relative(home, join(p, 'SKILL.md'));
+      break;
+    }
+    try {
+      for (const e of readdirSync(p, { withFileTypes: true })) {
+        if (e.isDirectory()) {
+          stack.push({ dir: join(p, e.name), label });
+        }
+      }
+    } catch {
+      /* Optional skill metadata may be unavailable. */
+    }
+  }
+  return { source, where };
+}
+
+function localSkill(name: string, path: string) {
+  let origin = 'dl',
+    source: string;
+  const real = dirname(realpathSync(path)),
+    lockPath = processEnv.AGENT_SKILL_LOCK || join(dirname(skills), '.skill-lock.json');
+  let lock: { source?: string } | undefined;
+  try {
+    const entry = object(object(parse(read(lockPath))).skills)[name];
+    if (entry) {
+      lock = { source: text(object(entry).source) };
+    }
+  } catch {
+    /* Optional skill metadata may be unavailable. */
+  }
+  if (real.startsWith(join(teams, 'skills') + '/')) {
+    origin = 'own';
+    source = 'đội tự viết';
+  } else if (lock) {
+    source = lock.source || 'skill-lock';
+  } else {
+    source = 'không rõ nguồn';
+    for (let p = real; p.startsWith(dirname(realpathSync(skills)) + '/'); p = dirname(p)) {
+      if (dir(join(p, '.git'))) {
+        source = basename(p) + ' (git clone)';
+        break;
+      }
+    }
+  }
+  if (source === 'không rõ nguồn' && listed(name)) {
+    source = 'Orca';
+  }
+  const where = path.startsWith(home + '/') ? '~/' + relative(home, path) : path;
+  const refs = ls(join(dirname(path), 'references'))
+    .filter((x) => !x.startsWith('.'))
+    .sort();
+
+  return { origin, source, where, refs };
 }

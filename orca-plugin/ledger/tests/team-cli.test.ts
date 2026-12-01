@@ -57,14 +57,14 @@ function codex(command: string, result: string) {
   ];
 }
 
-test('a team call followed by its marker attaches the coordinator to the Run (pi, claude, codex)', () => {
+void test('a team call followed by its marker attaches the coordinator to the Run (pi, claude, codex)', () => {
   assert.deepEqual(runs('pi', pi(call, output('run_aaaa'))), ['run_aaaa']);
   assert.deepEqual(runs('claude', claude(call, output('run_bbbb'))), ['run_bbbb']);
   assert.deepEqual(runs('codex', codex(call, output('run_cccc'))), ['run_cccc']);
   assert.equal(parseFile('pi', '/logs/s.jsonl', lines(pi(call, output('run_aaaa')))).dispatcher, true);
 });
 
-test('init, task, fix, rereview and solo markers count; status, board and other commands do not make a team call', () => {
+void test('init, task, fix, rereview and solo markers count; status, board and other commands do not make a team call', () => {
   assert.deepEqual(runs('pi', pi('team init greet --objective "Greet"', output('run_dddd', 'init'))), ['run_dddd']);
   assert.deepEqual(runs('pi', pi('bin/team task greet s.md --title x', output('run_eeee', 'task'))), ['run_eeee']);
   assert.deepEqual(runs('pi', pi('team fix greet --cause defect', output('run_abab'))), ['run_abab']);
@@ -75,13 +75,13 @@ test('init, task, fix, rereview and solo markers count; status, board and other 
   assert.deepEqual(runs('pi', pi('cat routing.jsonl', output('run_ffff'))), []);
 });
 
-test('a marker in a failed result, inline in other text or only in the call arguments does not count', () => {
+void test('a marker in a failed result, inline in other text or only in the call arguments does not count', () => {
   assert.deepEqual(runs('pi', pi(call, output('run_aaaa'), { isError: true })), []);
   assert.deepEqual(runs('pi', pi(call, 'quoted: ' + marker('run_aaaa') + '\n')), []);
   assert.deepEqual(runs('claude', claude(call + ' && echo ' + JSON.stringify(marker('run_aaaa')), 'nothing printed\n')), []);
 });
 
-test('a later team call on another Run starts a new attribution boundary', () => {
+void test('a later team call on another Run starts a new attribution boundary', () => {
   const rows = [...pi(call, output('run_aaaa')), ...pi(call, output('run_bbbb')).slice(1)];
   assert.deepEqual(runs('pi', rows), ['run_aaaa', 'run_bbbb']);
 });

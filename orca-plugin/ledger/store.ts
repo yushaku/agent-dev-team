@@ -84,7 +84,9 @@ export class Store {
 
   source(kind: string, path: string) {
     const row = this.db.prepare('SELECT * FROM sources WHERE kind=? AND path=?').get(kind, path);
-    if (row) return Number(row.id);
+    if (row) {
+      return Number(row.id);
+    }
     const id = Number(this.db.prepare('INSERT INTO sources(kind,path) VALUES(?,?)').run(kind, path).lastInsertRowid);
     this.db.prepare('INSERT INTO cursors(source) VALUES(?)').run(id);
     return id;
@@ -93,7 +95,9 @@ export class Store {
   record(source: number, generation: number, item: string, bytes: Buffer) {
     const digest = hash(bytes);
     const changed = this.version.run(source, generation, item, digest).changes;
-    if (!changed) return false;
+    if (!changed) {
+      return false;
+    }
     this.blob.run(digest, bytes);
     this.log.run(source, generation, item, digest);
     return true;

@@ -10,13 +10,16 @@ import { renderRtkCommands } from "./tabs/tokens.js";
 import { renderSearch, renderTaskRoleSearch, toggleSearchKind, setSearchView } from "./tabs/search.js";
 import { renderOverall } from "./tabs/overall.js";
 import { showCliTools } from "./tabs/cli-tools.js";
+const tkTheoRepo = "tk-theo-repo";
 
 async function load() {
   C.state.loading = true;
   setAuto();
   try {
     const r = await fetch("/api/data?days=" + C.state.days, { cache: "no-store" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) {
+      throw new Error("HTTP " + r.status);
+    }
     C.state.data = await r.json();
     setAgents(C.state.data);
     C.state.err = "";
@@ -33,7 +36,6 @@ async function load() {
     } catch (e) {
       C.state.err = e.message;
       C.state.errKind = "render";
-      console.error("Dashboard render failed:", e);
     }
   }
   C.state.loading = false;
@@ -51,8 +53,9 @@ function render() {
   renderFilterBar();
   const S = sessionsF();
   const view = views.find((v) => !v.hidden)?.id || "tk-tong-quan";
-  if (view === "tk-tong-quan") renderOverview(S);
-  else if (view === "tk-theo-repo") {
+  if (view === "tk-tong-quan") {
+    renderOverview(S);
+  } else if (view === tkTheoRepo) {
     renderOverall(S);
     renderRoles(S);
     renderRoleSkills(S);
@@ -78,16 +81,24 @@ function renderRunFilter(d) {
   );
   const runs = (d.orca.runs || []).filter((r) => ids.has(r.id)).sort((a, b) => b.created - a.created);
   const run = runs.find((r) => r.id === C.state.runF);
-  if (!run) C.state.runF = "";
+  if (!run) {
+    C.state.runF = "";
+  }
   const tasks = run ? run.tasks.filter((t) => t.id) : [];
-  if (!tasks.some((t) => t.id === C.state.taskF)) C.state.taskF = "";
+  if (!tasks.some((t) => t.id === C.state.taskF)) {
+    C.state.taskF = "";
+  }
 }
 function filterText(k) {
   const v = C.state[k],
     runs = C.state.data?.orca.runs || [],
     run = runs.find((r) => r.id === C.state.runF);
-  if (k === "agent") return AG[v];
-  if (k === "runF") return run ? run.objective || v : v;
+  if (k === "agent") {
+    return AG[v];
+  }
+  if (k === "runF") {
+    return run ? run.objective || v : v;
+  }
   if (k === "taskF") {
     const t = run?.tasks.find((t) => t.id === v);
     return t ? t.title || v : v;
@@ -106,15 +117,20 @@ function applyFilter(spec) {
     const j = v.indexOf("/"),
       repo = v.slice(0, j),
       wt = v.slice(j + 1);
-    if (C.state.repo === repo && C.state.wt === wt) C.state.wt = "";
-    else {
+    if (C.state.repo === repo && C.state.wt === wt) {
+      C.state.wt = "";
+    } else {
       C.state.repo = repo;
       C.state.wt = wt;
     }
   } else if (k in FLABEL) {
     C.state[k] = C.state[k] === v ? "" : v;
-    if (k === "repo") C.state.wt = "";
-  } else return;
+    if (k === "repo") {
+      C.state.wt = "";
+    }
+  } else {
+    return;
+  }
   persist();
   render();
 }
@@ -123,8 +139,12 @@ function clearFilter(k) {
     C.state.repo = C.state.agent = C.state.role = C.state.wt = C.state.runF = C.state.taskF = "";
   } else {
     C.state[k] = "";
-    if (k === "repo") C.state.wt = "";
-    if (k === "runF") C.state.taskF = "";
+    if (k === "repo") {
+      C.state.wt = "";
+    }
+    if (k === "runF") {
+      C.state.taskF = "";
+    }
   }
   persist();
   render();
@@ -159,28 +179,33 @@ function setAuto() {
     at = C.state.data ? new Date(C.state.data.generated_at * 1000).toLocaleString("vi-VN") : "";
   btn.setAttribute("aria-pressed", String(C.state.auto));
   dot.style.display = "inline-block";
-  dot.style.background = C.state.err ? "var(--red)" : C.state.auto ? "var(--green)" : "var(--overlay2)";
-  $("#updated").textContent = C.state.loading
-    ? "Đang tải"
-    : C.state.err
-      ? C.state.errKind === "render"
-        ? "Lỗi hiển thị"
-        : "Lỗi tải dữ liệu"
-      : C.state.auto
-        ? "Tự động"
-        : "Tạm dừng";
+  dot.style.background = statusColour();
+  $("#updated").textContent = updateLabel();
   btn.title =
     (at ? "Cập nhật lúc " + at + ". " : "") +
     (C.state.err ? "Lỗi: " + C.state.err + ". " : "") +
     (C.state.auto ? "Đang tự làm mới mỗi 60 giây. Bấm để tắt" : "Bấm để tự làm mới mỗi 60 giây");
   $("#refresh").disabled = !!C.state.loading;
 }
+function statusColour() {
+  if (C.state.err) {
+    return "var(--red)";
+  }
+  if (C.state.auto) {
+    return "var(--green)";
+  }
+  return "var(--overlay2)";
+}
+
 function setTimer() {
   clearInterval(C.state.timer);
-  if (C.state.auto)
+  if (C.state.auto) {
     C.state.timer = setInterval(() => {
-      if (!document.hidden && !$("#detail").open && !$("#token").hidden) load();
+      if (!document.hidden && !$("#detail").open && !$("#token").hidden) {
+        load();
+      }
     }, 60000);
+  }
 }
 $("#auto").addEventListener("click", () => {
   C.state.auto = !C.state.auto;
@@ -189,18 +214,26 @@ $("#auto").addEventListener("click", () => {
   setTimer();
 });
 function activate(el) {
-  if (el.dataset.toggle?.startsWith("search-view:") && setSearchView(el.dataset.toggle.slice(12))) return render();
+  if (el.dataset.toggle?.startsWith("search-view:") && setSearchView(el.dataset.toggle.slice(12))) {
+    return render();
+  }
   if (el.dataset.toggle === "skills:all") {
     toggleSkills();
     return render();
   }
-  if (el.dataset.clear) return clearFilter(el.dataset.clear);
-  if (el.dataset.f) return applyFilter(el.dataset.f);
+  if (el.dataset.clear) {
+    return clearFilter(el.dataset.clear);
+  }
+  if (el.dataset.f) {
+    return applyFilter(el.dataset.f);
+  }
   if (el.dataset.toggle?.startsWith("search:") && toggleSearchKind(el.dataset.toggle.slice(7))) {
     persist();
     return render();
   }
-  if (el.dataset.sid) return showSession(el.dataset.sid);
+  if (el.dataset.sid) {
+    return showSession(el.dataset.sid);
+  }
 }
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-clear], [data-f], [data-toggle], [data-sid]");
@@ -219,25 +252,39 @@ document.addEventListener("keydown", (e) => {
 let resizeTimer = null,
   lastW = window.innerWidth;
 window.addEventListener("resize", () => {
-  if (window.innerWidth === lastW) return;
+  if (window.innerWidth === lastW) {
+    return;
+  }
   lastW = window.innerWidth;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (C.state.data) render();
+    if (C.state.data) {
+      render();
+    }
   }, 150);
 });
 $("#detail-close").addEventListener("click", () => $("#detail").close());
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !$("#token").hidden && C.state.auto && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) load();
+  if (!document.hidden && !$("#token").hidden && C.state.auto && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) {
+    load();
+  }
 });
 
 /* Sub-views inside the Token tab: hidden views measure 0 px wide, so redraw at the real width when one opens. */
 const views = [...document.querySelectorAll(".dash-view")];
 export function showView(id) {
-  if (id === "tk-skills" || id === "tk-search") id = "tk-agents-tools";
-  if (id === "tk-toan-dien" || id === "tk-theo-vai") id = "tk-theo-repo";
-  if (id === "tk-runs" || id === "tk-dang-chay") id = "tk-theo-repo";
-  if (!views.some((v) => v.id === id)) id = views[0].id;
+  if (id === "tk-skills" || id === "tk-search") {
+    id = "tk-agents-tools";
+  }
+  if (id === "tk-toan-dien" || id === "tk-theo-vai") {
+    id = tkTheoRepo;
+  }
+  if (id === "tk-runs" || id === "tk-dang-chay") {
+    id = tkTheoRepo;
+  }
+  if (!views.some((v) => v.id === id)) {
+    id = views[0].id;
+  }
   views.forEach((v) => {
     v.hidden = v.id !== id;
   });
@@ -252,8 +299,12 @@ export function showView(id) {
     }
   });
   $(".dash-head").hidden = id === "tk-cli-tools";
-  if (id === "tk-cli-tools") showCliTools();
-  if (C.state.data) render();
+  if (id === "tk-cli-tools") {
+    showCliTools();
+  }
+  if (C.state.data) {
+    render();
+  }
 }
 let started = false;
 /* Opens the view `el` sits in (the panel passes the tab's section); the first call starts the load and refresh timer. */
@@ -263,5 +314,17 @@ export function show(el) {
     started = true;
     setTimer();
     load();
-  } else if (C.state.auto && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) load();
+  } else if (C.state.auto && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) {
+    load();
+  }
+}
+
+function updateLabel() {
+  if (C.state.loading) {
+    return "Đang tải";
+  }
+  if (C.state.err) {
+    return C.state.errKind === "render" ? "Lỗi hiển thị" : "Lỗi tải dữ liệu";
+  }
+  return C.state.auto ? "Tự động" : "Tạm dừng";
 }
