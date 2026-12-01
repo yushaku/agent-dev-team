@@ -35,7 +35,7 @@ Feature commits stay off the default branch, merge commits stay unsquashed. An o
 
 ## Close and retro
 
-- Read `curl -s localhost:4747/api/agent/run?id=<run>` from `local.team-dashboard`; fix each high-severity issue or record why not in the delivery report.
+- Read `node <team root>/orca-plugin/ledger/run-report.ts <run>` (Node 24.15+, older releases can print experimental warnings on stderr; exit 1: unknown Run, stderr says so); fix each high-severity issue or record why not in the delivery report.
 - The Gate 2 operator records each return to work as `- Gate 2 finding: <what>` in `decisions.md`, or `- Gate 2: no findings`. The dashboard computes the other metrics.
 - Retro after more than one fix round, any Gate 2 finding or a high-severity close issue; clean Runs skip it. Assign the Run's Reviewer read-only at tier work, `--kind other`, absolute `retro` skill. Input: feature artifacts, dashboard Run metrics, close output and worker sessions; output `reports/NN-reviewer-retro.md`. The PO picks which candidates change process, skills or project.
 - After Gate 2, complete the close Task and keep reports, decisions and logs until explicit cleanup. A new request during another Run's Gate 2 gets its own Run (`start.md` "Run selection"); keep the older gate's testing resources and ask only about blocking dependency or ownership.

@@ -20,6 +20,7 @@ import { summary, markdown, runDetail } from '../insights.ts';
 import { createApi } from '../api.ts';
 import { discover } from '../commands.ts';
 import { skillDoc } from '../metadata.ts';
+import { calls, now } from './orca-run-calls.ts';
 
 const web = resolve(import.meta.dirname, '../../dashboard-web'),
   fixtures = join(import.meta.dirname, 'fixtures/branch-switch');
@@ -142,46 +143,6 @@ test('HTTP handler serves the web bundle and local endpoints', async (t) => {
 });
 test('archived Orca requests and agent run match Python JSON and Markdown', (t) => {
   const { root, store } = scratch(t);
-  const date = '2026-11-13T00:00:00Z',
-    now = Date.parse(date) / 1000 + 600;
-  const calls = {
-    'run-list': { runs: [{ id: 'run_a', created_at: date, objective: 'sample' }] },
-    'task-list': {
-      tasks: [
-        {
-          id: 'task_a',
-          task_title: 'builder: fix test',
-          status: 'completed',
-          created_at: date,
-          spec: 'Measurement: {"kind":"fix","round":2,"cause":"defect"}',
-        },
-      ],
-    },
-    'worker-list': { workers: [{ dispatchId: 'd', taskId: 'task_a', agentTerminalHandle: 'term' }] },
-    'worker-show': {
-      dispatch: { taskId: 'task_a', dispatchedAt: date, status: 'completed' },
-      worker: {
-        worktreeId: 'root::/sample/repo',
-        startOptions: { launch: { effective: { agent: 'codex', model: 'test' } } },
-      },
-    },
-    'gate-list': {
-      gates: [
-        {
-          id: 'g',
-          task_id: 'task_a',
-          question: 'Ready?',
-          status: 'resolved',
-          resolution: 'approve',
-          created_at: date,
-          resolved_at: date,
-        },
-      ],
-    },
-    inbox: {
-      messages: [{ id: 'm', from_handle: 'dispatch:d', to_handle: 'run:run_a', created_at: date, body: 'sent' }],
-    },
-  };
   for (const [cmd, data] of Object.entries(calls)) {
     const args = cmd === 'run-list' ? ['--page', '0'] : cmd === 'worker-show' ? ['--dispatch', 'd'] : ['--run', 'run_a'];
     store.record(store.source('orca', JSON.stringify([cmd, ...args])), 1, 'result', Buffer.from(JSON.stringify(data)));

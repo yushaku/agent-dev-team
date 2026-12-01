@@ -23,6 +23,17 @@ Run the tests as the plugin README says ("Verify").
 Use absolute paths for overrides. Choose a private output directory outside
 the inputs. Raw archives contain complete conversations and command lines.
 
+## Run report
+
+`node orca-plugin/ledger/run-report.ts <run-id> [--days N]` prints a Run's report as Markdown (Node 24.15 or newer; the same text `/api/agent/run` returned) and needs no port. Run it plainly, with no `--disable-warning`: from Node 24.15.0 neither type stripping (warning removed in 24.3.0, [#58643](https://github.com/nodejs/node/pull/58643)) nor `node:sqlite` (marked release candidate in 24.15.0, [#61262](https://github.com/nodejs/node/pull/61262)) prints an ExperimentalWarning; older releases can print experimental warnings on stderr before the one-line message. See the [Node 24 changelog](https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md) (24.3.0 and 24.15.0). It opens the ledger read-only and never takes the ingest lock, so it works while Orca's plugin worker is ingesting. It reads what the worker has already projected. The ledger is `AGENT_LEDGER_HOME` or `~/.agents/ledger`; `--days` (1 to 90, default 7, as the old route) is how far back sessions count.
+
+| Exit | Meaning | stderr |
+|---|---|---|
+| 0 | report printed on stdout | empty |
+| 1 | unknown Run id | one line |
+| 2 | usage error (no id, bad `--days`) | one line |
+| 3 | ledger missing or unreadable | one line |
+
 ## Dashboard API
 
 With an ingested ledger, run `node orca-plugin/ledger/serve.ts --port 4748` on Node 24 or 26 (a standalone server for the same API; the plugin's worker normally serves it on 4747).
