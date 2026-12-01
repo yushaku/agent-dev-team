@@ -6,7 +6,7 @@ import { setApiRoutes, setDataSource } from './ledger-host'
 process.env.TEAM_DASHBOARD_NO_LEDGER = '1'
 
 /** The fields of a snapshot these tests read. */
-type Snapshot = { sessions: unknown[]; rtk: unknown; skills_installed: unknown; features: Record<string, unknown>; orca: { runs: unknown[] } }
+type Snapshot = { sessions: unknown[]; rtk: unknown; skills_installed: unknown; unread: Record<string, unknown>; orca: { runs: unknown[] } }
 const CAP = 1_048_576
 const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 /** The Tasks snapshot comes from the in-process API; tests stand in for it. */
@@ -30,7 +30,7 @@ test('hands the trimmed dashboard snapshot over in chunks', async () => {
       generated_at: 1,
       rtk: { available: true },
       skills_installed: ['tdd'],
-      features: { big: 1 },
+      unread: { big: 1 },
       sessions: [{ id: 's', ctx: [1] }],
       orca: { runs: [] },
     }),
@@ -40,7 +40,7 @@ test('hands the trimmed dashboard snapshot over in chunks', async () => {
   assert.deepEqual(data.sessions, [{ id: 's' }])
   assert.deepEqual(data.rtk, { available: true }, 'the Agents tools view reads rtk and the installed skills')
   assert.deepEqual(data.skills_installed, ['tdd'])
-  assert.equal(data.features.big, undefined, 'a key the panels do not read is still cut')
+  assert.equal(data.unread, undefined, 'a key the panels do not read is still cut')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
   setDataSource()

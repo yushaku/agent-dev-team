@@ -4,7 +4,7 @@ import { chunks, prepare, REPLY_LIMIT, trim } from './trim'
 const CAP = 1_048_576 // Orca's cap on one worker answer
 const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 /** The fields of a trimmed snapshot these tests read. */
-type Trimmed = { features: unknown; sessions: unknown[]; orca: { runs: { events: { body?: string }[] }[] } }
+type Trimmed = { sessions: unknown[]; orca: { runs: { events: { body?: string }[] }[] } }
 
 const run = (n: number, events = 1, body = 5000) => ({
   id: 'r' + n,
@@ -26,7 +26,6 @@ const busy = (sessions: number, runs: number) => ({
   known_roles: [],
   rtk: { big: 1 },
   skills_installed: [],
-  features: { runs: [{ repo: 'f1', big: 'x'.repeat(5000) }, { repo: 'f1' }, { repo: 'f2' }] },
   sessions: Array.from({ length: sessions }, (_, i) => ({
     id: 's' + i,
     run_id: 'r' + (i % runs),
@@ -40,7 +39,7 @@ const busy = (sessions: number, runs: number) => ({
   orca: { available: true, runs: Array.from({ length: runs }, (_, i) => run(i, 40, 3000)) },
 })
 
-test('keeps what the Tasks tab reads, drops the rest, keeps repo names of feature runs', () => {
+test('keeps what the Tasks tab reads, drops the rest', () => {
   const out = trim(
     {
       generated_at: 1,
@@ -51,25 +50,14 @@ test('keeps what the Tasks tab reads, drops the rest, keeps repo names of featur
       rtk: { available: true },
       skills_installed: ['tdd'],
       skills_available: ['x'],
-      features: { runs: [{ repo: 'a', big: 1 }, { repo: 'a' }, { repo: 'b' }] },
+      unread: { big: 1 },
       sessions: [{ id: 's', run_id: 'r1', feature_segments: [1], ctx: [1], cwd: '/x', models: {} }],
       orca: { available: true, runs: [run(1)] },
     },
     100,
   ) as Trimmed
-  assert.deepEqual(Object.keys(out).sort(), [
-    'dates',
-    'days',
-    'features',
-    'generated_at',
-    'known_roles',
-    'orca',
-    'roles_cfg',
-    'rtk',
-    'sessions',
-    'skills_installed',
-  ])
-  assert.deepEqual(out.features, { runs: [{ repo: 'a' }, { repo: 'b' }] })
+  assert.deepEqual(Object.keys(out).sort(), ['dates', 'days', 'generated_at', 'known_roles', 'orca', 'roles_cfg', 'rtk', 'sessions', 'skills_installed'])
+  assert.equal('unread' in out, false, 'a key the panels do not read is cut')
   assert.deepEqual(out.sessions, [{ id: 's', run_id: 'r1' }])
   assert.equal(out.orca.runs[0].events[0].body?.length, 101)
   assert.equal((trim({ sessions: [], orca: { runs: [run(1)] } }, 0) as Trimmed).orca.runs[0].events[0].body, undefined)

@@ -8,7 +8,7 @@
 4. Deliver per mode. Branch: leave the feature commits, push only with `delivery.push`. PR: the Builder runs `team pr-preflight <target>`, you push, open a draft with `delivery.pr_title` and the Builder's `## Commit body` verbatim, wait for green CI and attach the PR via Orca.
 5. Record delivery as a completed Orchestrator Task (`--kind delivery`) and report link or branch, outcome, risks, pending human checks and any ticket G-Reply draft.
 
-Feature commits stay off the default branch, merge commits stay unsquashed. An optional `Fixes-feature: <branch>` trailer overrides dashboard blame. Interrupted delivery: reconcile branch, remote, Orca and Run-owned server state, then continue authorized work and report done and pending actions.
+Feature commits stay off the default branch, merge commits stay unsquashed. Interrupted delivery: reconcile branch, remote, Orca and Run-owned server state, then continue authorized work and report done and pending actions.
 
 ## Local test before Gate 2
 

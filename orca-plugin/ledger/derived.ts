@@ -18,7 +18,6 @@ export function projectionStatus({ db }: Store) {
 
 export function projections({ db }: Store, version = PARSER_VERSION) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS dashboard_git(repo TEXT,head TEXT,version INTEGER,value TEXT,PRIMARY KEY(repo,head,version));
     CREATE TABLE IF NOT EXISTS dashboard_cursor(version INTEGER PRIMARY KEY, last_id INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS dashboard_jobs(version INTEGER,source INTEGER,generation INTEGER,first_id INTEGER,target INTEGER,
       PRIMARY KEY(version,source,generation));

@@ -86,21 +86,15 @@ latest `time_updated` wins, so a row rewritten under a new rowid counts once.
 
 All `dashboard_*` tables in `ledger.sqlite` are derived and safe to drop
 with the API stopped. Restarting the API rebuilds them from `ledger.sqlite`
-and `archive.sqlite`. Git metrics come from each available checkout.
+and `archive.sqlite`. Older ledgers may keep `dashboard_git` and `dashboard_git_attempts` tables from a removed feature; nothing reads or writes them.
 Parser cleanup retains the current version and its immediate predecessor
 after catch-up. History in the archive survives deletions from live files
 and databases, including Hermes messages.
 
-The API reads current Git metadata, report files, installed skills and CLI
-metadata. A background worker analyzes Git defects per checkout and
-default-branch head. A cached result stays visible during a Git update.
-`features.repositories[repo].loading` marks work in progress, `stale`
-marks a previous head, and `error` names a failed probe or analysis.
-Failed heads retry after five minutes. The worker warms known repositories
-at startup. Git timings are logged per repository and stored in
-`dashboard_git_attempts`. CLI discovery runs in a separate worker and
+The API reads report files, installed skills and CLI
+metadata. CLI discovery runs in a separate worker and
 shares a result for 60 seconds. The query worker caches up to four
-serialized date windows, refreshing them on projection or Git changes or
+serialized date windows, refreshing them on projection changes or
 after 30 seconds. If the query worker takes over 10 seconds to answer, the
 API answers 503 with `{"loading":true}`.
 

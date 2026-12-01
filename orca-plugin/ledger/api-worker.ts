@@ -4,18 +4,14 @@ import { projections, projectionStatus } from './derived.ts';
 import { build } from './dashboard.ts';
 import { skillDoc } from './metadata.ts';
 import { skillRoots } from './registry.ts';
-import { GitMetrics } from './git-metrics.ts';
 
 const store = new Store(workerData.home);
 const refresh = projections(store);
-const git = new GitMetrics(store.db);
 let revision = -1;
 function tick() {
   let delay = 1000;
   try {
     const step = refresh.step();
-    // On a fresh ledger, warm repository metrics once the startup projection has caught up.
-    if (!step.pending && revision !== step.revision) git.warm();
     revision = step.revision;
     if (step.pending) delay = 0;
   } catch (error) {
@@ -44,7 +40,7 @@ function cliTools() {
   }));
 }
 
-const snapshots = new Map<number, { revision: number; gitRevision: number; at: number; body: string; errors: number; lag: number }>();
+const snapshots = new Map<number, { revision: number; at: number; body: string; errors: number; lag: number }>();
 const json = 'application/json',
   plain = 'text/plain';
 async function answer(url: string) {
@@ -59,18 +55,10 @@ async function answer(url: string) {
   const now = Date.now();
   const projection = projectionStatus(store);
   let snap = snapshots.get(days);
-  if (
-    !snap ||
-    snap.revision !== revision ||
-    snap.gitRevision !== git.revision ||
-    snap.errors !== projection.errors ||
-    snap.lag !== projection.lag ||
-    now - snap.at >= 30000
-  ) {
-    const data = build(store, days, undefined, git);
+  if (!snap || snap.revision !== revision || snap.errors !== projection.errors || snap.lag !== projection.lag || now - snap.at >= 30000) {
+    const data = build(store, days);
     snap = {
       revision,
-      gitRevision: git.revision,
       at: Date.now(),
       ...projection,
       body: JSON.stringify({ ...data, projection }),

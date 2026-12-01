@@ -134,11 +134,6 @@
    "worker_tokens": 0,
    "orchestrator_tokens": 0
   },
-  "features": {
-   "orca_loading": false,
-   "runs": [],
-   "repositories": {}
-  },
   "tasks": [
    {
     "id": "task_a",

@@ -259,10 +259,10 @@ export function splitWhy(s) {
   if (s.calls > 1 && s.ctx_med >= SPLIT_CTX) r.push(`Context trung vị ${Math.round(s.ctx_med / 1e3)}k`);
   return r.join(", ");
 }
-export function sessionsF(featureBranches = false) {
+export function sessionsF() {
   return state.data.sessions.filter(
     (s) =>
-      (!state.repo || s.repo === state.repo || (featureBranches && (s.feature_segments || []).some((p) => p.repo === state.repo))) &&
+      (!state.repo || s.repo === state.repo) &&
       (!state.agent || s.agent === state.agent) &&
       (!state.role || s.role === state.role) &&
       (!state.wt || s.worktree === state.wt) &&

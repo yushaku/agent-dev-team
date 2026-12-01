@@ -138,15 +138,14 @@ Checks are references of `team-reviewer` and `team-builder`, plus the `anti-ai` 
 
 ## Metrics
 
-The dashboard computes metrics per feature Run (repo + branch), for direct sessions and Orca Runs. Compare Runs before changing the process.
+The dashboard computes token and fix-round metrics per Orca Run and per session. Compare Runs before changing the process.
 
-- Fix rounds: distinct round numbers in `.team/<feature>/reports/*-builder-r<N>*.md`, falling back to code-review skill loads minus one (minimum zero), then Orca Task Measurement rounds.
-- Gate 2 findings: count of `- Gate 2 finding: <what>` lines in `.team/<feature>/decisions.md`. Whoever ran Gate 2 records each problem that sent work back using that line. This is the only manual metric input; a missing file or a file without the convention means unknown. Record `- Gate 2: no findings` when Gate 2 sends no work back. The convention starts on 2026-11-23.
-- Tokens: observed branch segments plus tokens attributed to linked Orca Run IDs, including workers and Orchestrators on other branches, counted once per feature within the selected time range.
-- Escaped defects: distinct fix commits within 30 days after the feature merge, estimated from blame and merge ancestry. A `Fixes-feature: <branch>` trailer overrides blame; fixes without a traceable feature stay unattributed.
+- Fix rounds: distinct round numbers in `.team/<feature>/reports/*-builder-r<N>*.md`; a Run without reports uses its Orca Task Measurement rounds.
+- Gate 2 findings: count of `- Gate 2 finding: <what>` lines in `.team/<feature>/decisions.md`. Whoever ran Gate 2 records each problem that sent work back using that line. Record `- Gate 2: no findings` when Gate 2 sends no work back. The dashboard no longer counts them; the retro reads them.
+- Tokens: session usage plus tokens attributed to linked Orca Run IDs, including workers and Orchestrators on other branches, within the selected time range.
 
 ## Dashboard
 
-The local dashboard shows feature Run metrics and token usage. For the process itself, see the [Vietnamese docs site](https://yushaku.github.io/agent-dev-team/).
+The local dashboard shows Run metrics and token usage. For the process itself, see the [Vietnamese docs site](https://yushaku.github.io/agent-dev-team/).
 
 The Orca plugin `local.team-dashboard` shows it in Orca's sidebar panel while Orca runs (`orca plugin open local.team-dashboard --panel tasks`); the Orchestrator's close report is `node orca-plugin/ledger/run-report.ts <run-id>`. Layout, how to run and how to verify (tests, `orca plugin check`, type check): `orca-plugin/README.md`, the only place those commands are written down.

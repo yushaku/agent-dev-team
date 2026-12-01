@@ -21,7 +21,7 @@ const KEEP = [
   'rtk',
   'skills_installed',
 ]
-/** Per-session fields only the Runs tab or nothing reads. */
+/** Per-session fields no panel view reads. */
 const SESSION_DROP = ['feature_segments', 'ctx', 'cwd', 'models']
 /** Orca run events carry whole inbox messages in `body`; the modal shows it, so it is cut, not dropped. */
 const BODY_CAPS = [600, 300, 120, 0]
@@ -54,9 +54,6 @@ export function trim(data: Json, bodyCap: number): Json {
       }),
     })),
   }
-  // The repo filter (dash.js) also lists repos of feature runs: keep their names, not the records.
-  const repos = [...new Set((((data.features as Json)?.runs as Json[]) || []).map((r) => r.repo).filter(Boolean))]
-  out.features = { runs: repos.map((repo) => ({ repo })) }
   return out
 }
 

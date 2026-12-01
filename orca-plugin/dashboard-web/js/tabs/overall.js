@@ -1,6 +1,6 @@
 import * as C from "../lib/charts.js";
 import { $ } from "../lib/charts.js";
-import { runDetail, renderRunTimeline } from "./runs.js";
+import { runDetail, renderRunTimeline } from "./run-timeline.js";
 
 const text = (v) => String(v == null ? "" : v).replace(/[–—]/g, "-");
 

@@ -35,7 +35,7 @@ globalThis.document = {
   getElementById() {
     return null;
   },
-  querySelectorAll: (s) => (s === ".dash-view" ? ["tk-tong-quan", "tk-features", "tk-theo-repo", "tk-agents-tools", "tk-cli-tools"].map(element) : []),
+  querySelectorAll: (s) => (s === ".dash-view" ? ["tk-tong-quan", "tk-theo-repo", "tk-agents-tools", "tk-cli-tools"].map(element) : []),
   addEventListener() {},
 };
 globalThis.window = { innerWidth: 1000, addEventListener() {} };
@@ -52,7 +52,7 @@ const C = await import("../dashboard-web/js/lib/charts.js");
 const { repoTree, renderRepos } = await import("../dashboard-web/js/tabs/repos.js");
 const { renderRoles, roleStats } = await import("../dashboard-web/js/tabs/roles.js");
 const { renderRoleSkills } = await import("../dashboard-web/js/tabs/role-skills.js");
-const { runDetail, renderRunTimeline, communicationDiagram, renderFeatures, featureTimeline } = await import("../dashboard-web/js/tabs/runs.js");
+const { runDetail, renderRunTimeline, communicationDiagram } = await import("../dashboard-web/js/tabs/run-timeline.js");
 const { renderOverall } = await import("../dashboard-web/js/tabs/overall.js");
 const { renderCliTools, showCliTools } = await import("../dashboard-web/js/tabs/cli-tools.js");
 const { renderTaskRoleSearch, renderSearch, toggleSearchKind, setSearchView } = await import("../dashboard-web/js/tabs/search.js");
@@ -360,9 +360,6 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
       specifier === "./lib/charts.js"
         ? C
         : {
-            renderFeatures() {
-              rendered.push("features");
-            },
             renderOverall() {
               rendered.push("timeline");
             },
@@ -440,6 +437,48 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
     assert.doesNotMatch(element("#auto").title, /Lỗi/);
     assert.equal(C.state.err, "");
     assert.equal(element("#refresh").disabled, false);
+    // The repo filter lists the repos of sessions and Orca Runs; the snapshot has no `features`.
+    data.sessions = [
+      {
+        repo: "alpha",
+        agent: "codex",
+        role: "builder",
+        worktree: "w",
+        total: 1,
+        mix: {},
+        fin: 1,
+        cr: 0,
+        cw: 0,
+        out: 0,
+        models: {},
+        days: {},
+        calls: 1,
+        start: 1,
+        end: 2,
+        search: {},
+        skills: {},
+        hooks: {},
+      },
+    ];
+    data.orca.runs = [
+      {
+        repo: "beta",
+        id: "r",
+        tasks: [],
+        gates: [],
+        events: [],
+        tokens: {},
+        window_tokens: {},
+        orchestrator_by_agent: {},
+        fix_tokens_by_cause: {},
+        orchestrator_activity: [],
+      },
+    ];
+    await load();
+    assert.match(element("#f-repo").innerHTML, /alpha/);
+    assert.match(element("#f-repo").innerHTML, /beta/);
+    data.sessions = [];
+    data.orca.runs = [];
     rendered.length = 0;
     dash.namespace.showView("tk-theo-repo");
     assert.deepEqual(rendered.sort(), ["repos", "role-skills", "roles", "sessions", "task-search", "timeline"]);
@@ -886,7 +925,6 @@ test("the Agents tools view renders the same from the worker's trimmed snapshot 
         { cmd: "rg", n: 3, saved: 900, pct: 40 },
       ],
     },
-    features: { repositories: {}, runs: [] },
     orca: { runs: [] },
     roles_cfg: { roles: {} },
   };
@@ -931,167 +969,6 @@ test("Overview renders only summary metrics and charts", async () => {
     assert.match(element(id).innerHTML, /class="empty"/);
     assert.doesNotMatch(element(id).innerHTML, /<table|<figcaption/);
   }
-});
-
-test("feature Runs compare variants, preserve unknowns and escape branch and skill names", () => {
-  C.state.repo = "";
-  const feature = {
-    repo: "sample",
-    branch: "feat/<example>",
-    variant: "direct",
-    tokens: 100,
-    first_activity: 10,
-    last_activity: 20,
-    lead_seconds: 10,
-    session_count: 2,
-    agents: ["codex"],
-    loaded_skills: { "<skill>": 1 },
-    run_ids: [],
-    fix_rounds: { count: 0, source: "code-review" },
-    gate2_findings: null,
-    delivered: null,
-  };
-  C.state.data = {
-    features: {
-      runs: [
-        feature,
-        { ...feature, branch: "feat/orca", variant: "orca", tokens: 300, gate2_findings: 0, delivered: false, orchestrator_tokens: 50, worker_tokens: 250 },
-      ],
-    },
-  };
-  const sessions = C.state.data.features.runs.map((f) => ({ repo: f.repo, branch: f.branch }));
-  renderFeatures(sessions);
-  assert.match(element("#feature-tokens").innerHTML, /Trực tiếp/);
-  assert.match(element("#feature-tokens").innerHTML, /Có Orca/);
-  assert.match(element("#feature-findings").innerHTML, /Chưa rõ/);
-  assert.match(element("#feature-findings").innerHTML, /Trực tiếp: 0\/1 Run có dữ liệu/);
-  const html = element("#feature-runs").innerHTML;
-  assert.match(html, /feat\/&lt;example&gt;/);
-  assert.match(html, /&lt;skill&gt;/);
-  assert.match(html, /Chưa merge/);
-  assert.match(html, /Điều phối: 50/);
-  assert.doesNotMatch(html, /<skill>|<example>|undefined|NaN/);
-  renderFeatures([sessions[0]]);
-  assert.doesNotMatch(element("#feature-runs").innerHTML, /feat\/orca/);
-  renderFeatures([]);
-  assert.match(element("#feature-runs").innerHTML, /Không có Run/);
-  for (const id of ["tokens", "fixes", "findings", "distribution", "time"]) {
-    assert.doesNotMatch(element("#feature-" + id).innerHTML, /<svg/);
-    assert.match(element("#feature-" + id).innerHTML, /Không có dữ liệu/);
-  }
-});
-
-test("feature charts preserve fractional medians, round buckets and delivery mark states", () => {
-  C.state.repo = "";
-  const rows = [0, 1, 2, 3, 7].map((count, i) => ({
-    repo: "r",
-    branch: "feat/<" + i + ">",
-    variant: i < 2 ? "direct" : "orca",
-    tokens: (i + 1) * 100,
-    last_activity: 1795265470 + i * 86400,
-    fix_rounds: { count, source: "reports" },
-    gate2_findings: i,
-    delivered: [true, false, null, false, true][i],
-    loaded_skills: {},
-    run_ids: [],
-    agents: [],
-    session_count: 1,
-  }));
-  C.state.data = { features: { runs: rows } };
-  renderFeatures(rows);
-  assert.match(element("#feature-fixes").innerHTML, />0\.5<\/text>/);
-  assert.match(element("#feature-tokens").innerHTML, /Trực tiếp: 2 Run · Có Orca: 3 Run/);
-  const distribution = element("#feature-distribution").innerHTML;
-  assert.match(distribution, /3\+ vòng sửa/);
-  assert.match(distribution, /Có Orca: 2 Run/);
-  assert.equal((distribution.match(/<rect /g) || []).length, 4);
-  const time = featureTimeline(rows, 500);
-  assert.equal((time.match(/class="feature-point"/g) || []).length, 5);
-  assert.equal((time.match(/tabindex="0"/g) || []).length, 5);
-  assert.equal((time.match(/fill:var\(--mantle\)/g) || []).length, 3);
-  assert.equal((time.match(/stroke-dasharray:2 2/g) || []).length, 1);
-  assert.match(time, /feat\/&lt;0&gt;/);
-  assert.match(time, /Vòng sửa: 7 · report Builder/);
-  assert.match(time, /Lỗi Gate 2: 4/);
-  assert.doesNotMatch(time, /NaN|undefined|Infinity/);
-  assert.doesNotMatch(featureTimeline([{ ...rows[0], tokens: 0 }], 280), /NaN|Infinity/);
-  renderFeatures([{ repo: "r", branch: "main", feature_segments: [rows[1]] }]);
-  assert.match(element("#feature-runs").innerHTML, /feat\/&lt;1&gt;/);
-  assert.doesNotMatch(element("#feature-runs").innerHTML, /feat\/&lt;2&gt;/);
-  C.state.data.sessions = [{ repo: "original", feature_segments: [rows[1]] }];
-  Object.assign(C.state, { repo: "r", agent: "", role: "", wt: "", runF: "", taskF: "" });
-  assert.equal(C.sessionsF().length, 0);
-  assert.equal(C.sessionsF(true).length, 1);
-  renderFeatures(C.sessionsF(true));
-  assert.match(element("#feature-runs").innerHTML, /feat\/&lt;1&gt;/);
-  C.state.repo = "";
-});
-
-test("feature comparison waits for Orca's first load", () => {
-  C.state.data = { features: { orca_loading: true, runs: [] } };
-  renderFeatures([]);
-  assert.match(element("#feature-tokens").innerHTML, /Đang tải dữ liệu Orca/);
-  assert.doesNotMatch(element("#feature-tokens").innerHTML, /<svg/);
-});
-
-test("post-merge metrics say a repository's Git history is still being analysed", () => {
-  C.state.repo = "";
-  const run = {
-    repo: "slow-repo",
-    branch: "feat/x",
-    variant: "direct",
-    tokens: 10,
-    fix_rounds: { count: 0, source: "reports" },
-    loaded_skills: {},
-    run_ids: [],
-    agents: [],
-    session_count: 1,
-    escaped_defects: null,
-    median_days_to_surface: null,
-    fix_commits: [],
-  };
-  const done = { ...run, repo: "ready-repo", branch: "feat/y", escaped_defects: 0 };
-  C.state.data = { features: { runs: [run, done], repositories: { "slow-repo": { loading: true }, "ready-repo": { loading: false } } } };
-  renderFeatures(C.state.data.features.runs);
-  assert.match(element("#feature-escaped").innerHTML, /Đang phân tích Git \(slow-repo\)/);
-  assert.doesNotMatch(element("#feature-escaped").innerHTML, /ready-repo\)/);
-  assert.match(element("#feature-surface").innerHTML, /Đang phân tích Git \(slow-repo\)/);
-  assert.match(element("#feature-runs").innerHTML, /Đang phân tích Git…/);
-  assert.equal((element("#feature-runs").innerHTML.match(/Đang phân tích Git…/g) || []).length, 1, "only the repository still loading");
-  C.state.data = { features: { runs: [run], repositories: { "slow-repo": { loading: false } } } };
-  renderFeatures(C.state.data.features.runs);
-  assert.doesNotMatch(element("#feature-escaped").innerHTML, /Đang phân tích Git/);
-  assert.match(element("#feature-runs").innerHTML, /Chưa rõ/);
-});
-
-test("escaped defect charts preserve unknowns and escape fix subjects", () => {
-  C.state.repo = "";
-  const known = {
-    repo: "r",
-    branch: "feat/test",
-    variant: "direct",
-    tokens: 10,
-    fix_rounds: { count: 0, source: "reports" },
-    loaded_skills: {},
-    run_ids: [],
-    agents: [],
-    session_count: 1,
-    escaped_defects: 2,
-    median_days_to_surface: 4,
-    source: "szz",
-    fix_commits: [
-      { sha: "abcdef", subject: "fix: <unsafe>", date: "2026-11-23", days_after_merge: 1, source: "szz" },
-      { sha: "fedcba", subject: "fix: explicit", date: "2026-11-23", days_after_merge: 7, source: "trailer" },
-    ],
-  };
-  C.state.data = { features: { runs: [known, { ...known, variant: "orca", branch: "feat/unknown", escaped_defects: null, fix_commits: [] }] } };
-  renderFeatures(C.state.data.features.runs);
-  assert.match(element("#feature-escaped").innerHTML, /ước tính SZZ/);
-  assert.match(element("#feature-escaped").innerHTML, /Có Orca: 0\/1 Run có dữ liệu/);
-  assert.match(element("#feature-surface").innerHTML, /1 đến &lt;7 ngày/);
-  assert.match(element("#feature-runs").innerHTML, /2 lỗi · 4 ngày/);
-  assert.match(element("#feature-runs").innerHTML, /fix: &lt;unsafe&gt;/);
-  assert.doesNotMatch(element("#feature-runs").innerHTML, /<unsafe>|NaN|undefined/);
 });
 
 test("every tab renders an agent outside the legacy four with a label and a stable colour", async () => {
@@ -1163,33 +1040,12 @@ test("every tab renders an agent outside the legacy four with a label and a stab
   C.state.agent = "";
 });
 
-test("Feature Runs and the Run timeline show Orca's agent names, and the Tasks view falls back to raw ids", () => {
-  const feature = {
-    repo: "sample",
-    branch: "feat/names",
-    variant: "orca",
-    tokens: 100,
-    first_activity: 10,
-    last_activity: 20,
-    lead_seconds: 10,
-    session_count: 2,
-    agents: ["pi", "mystery"],
-    loaded_skills: {},
-    run_ids: [],
-    fix_rounds: { count: 0, source: "code-review" },
-    gate2_findings: null,
-    delivered: null,
-    orchestrator_tokens: 1,
-    worker_tokens: 99,
-  };
+test("the Run timeline shows Orca's agent names, and falls back to raw ids", () => {
   const task = { id: "t1", title: "Build", role: "builder", status: "completed", agent: "pi", created: 100, started: 100, completed: 200, tokens: { pi: 7 } };
   const run = { id: "named", objective: "Named", created: 100, repo: "sample", tasks: [task], gates: [], tokens: {}, orchestrator_by_agent: {}, events: [] };
   C.state.repo = "";
-  C.state.data = { generated_at: 1000, features: { runs: [feature] }, orca: { runs: [run] }, agents: [{ id: "pi", name: "Pi" }] };
+  C.state.data = { generated_at: 1000, orca: { runs: [run] }, agents: [{ id: "pi", name: "Pi" }] };
   C.setAgents(C.state.data);
-  renderFeatures([{ repo: "sample", branch: "feat/names" }]);
-  assert.match(element("#feature-runs").innerHTML, /2 phiên · Pi, mystery/, "the table shows the Orca name, and the raw id for an agent Orca does not list");
-  assert.doesNotMatch(element("#feature-runs").innerHTML, /· pi/);
   assert.match(
     communicationDiagram(
       {
@@ -1201,8 +1057,6 @@ test("Feature Runs and the Run timeline show Orca's agent names, and the Tasks v
     /<span>Pi · #/,
   );
   C.setAgents({ ...C.state.data, agents: [] });
-  renderFeatures([{ repo: "sample", branch: "feat/names" }]);
-  assert.match(element("#feature-runs").innerHTML, /pi, mystery/);
 });
 
 test("code search groups by agent id and names the row when drawn", () => {

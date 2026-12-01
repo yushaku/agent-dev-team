@@ -2,7 +2,6 @@ import './team-env.ts'; // first, and bare: a named import that nothing uses is 
 import { golden } from './golden.ts';
 import { type TestContext, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { hostname, tmpdir, type as osType } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +12,6 @@ import { projections, PARSER_VERSION } from '../derived.ts';
 import { parseHermes } from '../adapters/hermes.ts';
 import { parseFile } from '../registry.ts';
 import { build } from '../dashboard.ts';
-import { GitMetrics } from '../git-metrics.ts';
 import { summary, markdown, runDetail } from '../insights.ts';
 import { createApi } from '../api.ts';
 import { discover } from '../commands.ts';
@@ -187,67 +185,92 @@ test('SQLite row corrections update only the affected session and RTK commands m
   assert.equal(JSON.parse(String(corrected.data)).preview, 'after');
 });
 
-test('feature defect history matches Python across merge, fix, and a cached rebuild', async (t) => {
-  const { root, store } = scratch(t),
-    repo = join(root, 'repo');
-  mkdirSync(repo);
-  function git(...args: string[]) {
-    // Fixed identity and dates make the commit ids reproducible, so the frozen Python answer stays valid.
-    const when = '2026-11-01T00:00:00+0000';
-    return execFileSync('git', ['-C', repo, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        GIT_AUTHOR_DATE: when,
-        GIT_COMMITTER_DATE: when,
-        GIT_AUTHOR_NAME: 'A',
-        GIT_AUTHOR_EMAIL: 'a@example.test',
-        GIT_COMMITTER_NAME: 'A',
-        GIT_COMMITTER_EMAIL: 'a@example.test',
-      },
-    }).trim();
+/** A checkout with a linked worktree directory `alias` on branch feat/feature-name, a Codex session in it and the golden Orca Run linked to it. */
+function aliasWorld(t: TestContext, withReports: boolean) {
+  const { root, store } = scratch(t);
+  const checkout = join(root, 'proj');
+  mkdirSync(join(checkout, '.git/worktrees/alias'), { recursive: true });
+  writeFileSync(join(checkout, '.git/worktrees/alias/commondir'), '../..');
+  const worktree = join(root, 'wt/alias');
+  mkdirSync(worktree, { recursive: true });
+  writeFileSync(join(worktree, '.git'), 'gitdir: ' + join(checkout, '.git/worktrees/alias'));
+  if (withReports) {
+    // The reports folder is named for the branch (feature-name), not for the worktree directory (alias).
+    mkdirSync(join(checkout, '.team/feature-name/reports'), { recursive: true });
+    for (const n of ['04-builder-r1.md', '06-builder-r2.md', '05-reviewer-r1.md']) writeFileSync(join(checkout, '.team/feature-name/reports', n), 'report');
+    // Sessions of the same Run on the default branch must not let that branch's folder (six rounds) override the feature's.
+    mkdirSync(join(checkout, '.team/main/reports'), { recursive: true });
+    for (let i = 1; i <= 6; i++) writeFileSync(join(checkout, '.team/main/reports', `0${i}-builder-r${i}.md`), 'report');
+    const onMain = join(root, 'codex-main.jsonl');
+    writeFileSync(
+      onMain,
+      [
+        { type: 'session_meta', timestamp: '2026-11-13T00:00:30Z', payload: { id: 'm', cwd: worktree, git: { branch: 'main' } } },
+        { type: 'token_usage_record', timestamp: '2026-11-13T00:00:40Z', payload: { usage: { input_tokens: 2 } } },
+      ]
+        .map((x) => JSON.stringify(x))
+        .join('\n') + '\n',
+    );
+    ingestFile(store, 'codex', onMain);
   }
-  git('init', '--object-format=sha1', '-b', 'main');
-  git('config', 'user.name', 'A');
-  git('config', 'user.email', 'a@example.test');
-  const content = join(repo, 'file');
-  writeFileSync(content, 'first\n');
-  git('add', 'file');
-  git('commit', '-m', 'initial');
-  git('checkout', '-b', 'feat/test');
-  appendFileSync(content, 'wrong\n');
-  git('commit', '-am', 'feat: sample');
-  git('checkout', 'main');
-  git('merge', '--no-ff', 'feat/test', '-m', "Merge branch 'feat/test'");
-  writeFileSync(content, 'first\ncorrect\n');
-  git('commit', '-am', 'fix: sample');
-  const path = join(root, 'session.jsonl'),
-    timestamp = new Date().toISOString(),
-    cwd = repo;
+  const session = join(root, 'codex.jsonl');
   writeFileSync(
-    path,
+    session,
     [
-      { type: 'session_meta', timestamp, payload: { id: 's', cwd, git: { branch: 'feat/test' } } },
-      { type: 'token_usage_record', timestamp, payload: { usage: { input_tokens: 9 } } },
+      { type: 'session_meta', timestamp: '2026-11-13T00:00:10Z', payload: { id: 's', cwd: worktree, git: { branch: 'feat/feature-name' } } },
+      { type: 'token_usage_record', timestamp: '2026-11-13T00:00:20Z', payload: { usage: { input_tokens: 5 } } },
     ]
-      .map((r) => JSON.stringify(r))
+      .map((x) => JSON.stringify(x))
       .join('\n') + '\n',
   );
-  ingestFile(store, 'codex', path);
-  projections(store)();
-  const expected = golden('repo-defects', root);
-  const gitMetrics = new GitMetrics(store.db);
-  try {
-    gitMetrics.warm();
-    await t.waitFor(() => assert.equal(gitMetrics.lookup(repo).metrics.loading, false), { timeout: 5000 });
-  } finally {
-    gitMetrics.close();
+  ingestFile(store, 'codex', session);
+  const recorded = structuredClone(calls);
+  recorded['worker-show'].worker.worktreeId = 'root::' + worktree;
+  for (const [cmd, data] of Object.entries(recorded)) {
+    const args = cmd === 'run-list' ? ['--page', '0'] : cmd === 'worker-show' ? ['--dispatch', 'd'] : ['--run', 'run_a'];
+    store.record(store.source('orca', JSON.stringify([cmd, ...args])), 1, 'result', Buffer.from(JSON.stringify(data)));
   }
-  for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(JSON.stringify(build(store, 7).features.repositories.repo)), expected);
-  assert.equal(store.db.prepare('SELECT count(*) n FROM dashboard_git').get()?.n, 1);
+  projections(store)();
+  const data = build(store, 7, now);
+  assert.ok(data.sessions.length >= 1 && data.sessions.every((x) => x.run_id === 'run_a'), 'the sessions are linked to the Run');
+  assert.equal(data.orca.runs[0].tasks[0].worktree, 'alias', 'the worktree directory differs from the branch');
+  return data;
+}
+
+test('a Run finds its reports-based fix rounds through the recorded branch when the worktree directory has another name', (t) => {
+  const data = aliasWorld(t, true);
+  const run = data.orca.runs[0];
+  assert.deepEqual(run.fix_rounds, { count: 2, source: 'reports' }, "two feature rounds, not the default branch folder's six");
+  assert.equal(runDetail(data, 'run_a')?.run.fix_rounds, 2);
+  assert.equal(runDetail(data, 'run_a')?.run.fix_rounds_source, 'reports');
+  assert.equal(run.stage, 'unknown', 'no Git ancestry marks it merged');
+  assert.equal('delivered' in run, false);
+  assert.equal('feature_runs' in run, false);
+  assert.equal('features' in data, false, 'the snapshot has no features');
 });
 
+test('a Run without reports keeps the Task Measurement rounds, from no Git source', (t) => {
+  const data = aliasWorld(t, false);
+  assert.equal(data.orca.runs[0].fix_rounds, undefined, 'no reports: nothing is recorded as a report count');
+  const detail = runDetail(data, 'run_a');
+  assert.equal(detail?.run.fix_rounds, 1, 'the measured round of the one fix Task');
+  assert.equal(detail?.run.fix_rounds_source, 'measurement');
+  assert.equal(data.orca.runs[0].stage, 'unknown');
+  assert.equal('features' in data, false);
+});
+
+test('a ledger that still has dashboard_git tables from an older build ingests and builds', (t) => {
+  const { root, store } = scratch(t);
+  store.db.exec(`CREATE TABLE dashboard_git(repo TEXT,head TEXT,version INTEGER,value TEXT,PRIMARY KEY(repo,head,version));
+    CREATE TABLE dashboard_git_attempts(repo TEXT PRIMARY KEY,at INTEGER);
+    INSERT INTO dashboard_git VALUES('r','h',1,'{}')`);
+  const path = join(root, 'codex.jsonl');
+  writeFileSync(path, '{"type":"token_usage_record","timestamp":"2026-11-13T00:00:20Z","payload":{"usage":{"input_tokens":3}}}\n');
+  ingestFile(store, 'codex', path);
+  projections(store)();
+  assert.equal(build(store, 7, now).sessions.length, 1);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM dashboard_git').get()?.n, 1, 'the old rows are left alone');
+});
 test('OpenCode sessions come from its SQLite tables and follow rows updated in place', (t) => {
   const { root, store } = scratch(t),
     path = join(root, 'opencode.db'),
