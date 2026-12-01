@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { ADAPTERS, SOURCES, sourceOf } from './registry.ts';
+import { SOURCES, adapters, sourceOf } from './registry.ts';
 import type { Store } from './store.ts';
 
 /** Where each source lives under the home directory, from the registry. `AGENT_LEDGER_<KIND>` overrides it (cycle.ts and the dashboard use the same rule). */
@@ -38,7 +38,7 @@ export function readSources(db: DatabaseSync): SourceInfo[] {
   const shown = (path: string) => (path === home || path.startsWith(home + '/') ? '~' + path.slice(home.length) : path);
   return [...SOURCES.map((s) => s.kind), 'orca'].map((kind) => {
     const n = Number(count.get(kind)?.n ?? 0),
-      adapter = ADAPTERS.find((a) => a.kind === kind);
+      adapter = adapters().find((a) => a.kind === kind);
     return {
       kind,
       id: adapter?.id ?? kind,

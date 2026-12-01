@@ -1,6 +1,6 @@
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import type { Store } from './store.ts';
-import { adapterOf, parseFile, sourceOf } from './registry.ts';
+import { SOURCES, adapterOf, parseFile, sourceOf } from './registry.ts';
 import { mergeLines } from './replay.ts';
 
 export const PARSER_VERSION = 14;
@@ -30,7 +30,6 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
     CREATE TABLE IF NOT EXISTS dashboard_sessions(version INTEGER,source INTEGER,generation INTEGER,sid TEXT,data TEXT,
       PRIMARY KEY(version,source,generation,sid));
     CREATE INDEX IF NOT EXISTS dashboard_session_identity ON dashboard_sessions(version,source,sid);
-    DROP TABLE IF EXISTS dashboard_hermes; -- the former name of dashboard_rows: derived data, rebuilt from the archive
     CREATE TABLE IF NOT EXISTS dashboard_rows(version INTEGER,source INTEGER,generation INTEGER,item TEXT,sid TEXT,hash TEXT,
       PRIMARY KEY(version,source,generation,item));
     CREATE INDEX IF NOT EXISTS dashboard_rows_logical ON dashboard_rows(version,source,sid,item,generation);
@@ -40,6 +39,7 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
     CREATE INDEX IF NOT EXISTS dashboard_command_identity ON dashboard_commands(version,source,item,timestamp);
     CREATE TABLE IF NOT EXISTS dashboard_orca(version INTEGER,source INTEGER,generation INTEGER,path TEXT,data TEXT,
       PRIMARY KEY(version,source,generation));
+    CREATE TABLE IF NOT EXISTS dashboard_registry(version INTEGER PRIMARY KEY,kinds TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS dashboard_ingest_source ON ingest_log(source,generation,id);`);
   const cursor = db.prepare('SELECT last_id FROM dashboard_cursor WHERE version=?');
   const latest = db.prepare('SELECT coalesce(max(id),0) AS id FROM ingest_log');
@@ -153,14 +153,57 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
   }
   let pruned = false;
   function prune() {
-    for (const name of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'cursor'])
+    for (const name of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'cursor', 'registry'])
       db.prepare(`DELETE FROM dashboard_${name} WHERE version<?`).run(version - 1);
+    // The row cache a previous version kept under its former name stays while that version's cursor does.
+    try {
+      db.prepare('DELETE FROM dashboard_hermes WHERE version<?').run(version - 1);
+    } catch {}
+  }
+  /**
+   * The registry decides what is projected. When the set of registered Source Kinds differs from the one this version last
+   * projected, the sources of a removed kind lose their derived rows (the archive stays) and the sources of an added kind are
+   * projected again from the archive.
+   */
+  function reconcile() {
+    const kinds = ['orca', ...SOURCES.map((s) => s.kind)].sort();
+    const stored = db.prepare('SELECT kinds FROM dashboard_registry WHERE version=?').get(version);
+    if (stored?.kinds === JSON.stringify(kinds)) return;
+    if (stored) {
+      const before: string[] = JSON.parse(String(stored.kinds));
+      for (const kind of before.filter((k) => !kinds.includes(k))) {
+        const ids = '(SELECT id FROM sources WHERE kind=?)';
+        for (const table of ['sessions', 'commands', 'orca', 'rows', 'files'])
+          db.prepare(`DELETE FROM dashboard_${table} WHERE version=? AND source IN ${ids}`).run(version, kind);
+      }
+      const added = kinds.filter((k) => !before.includes(k));
+      for (const kind of added) {
+        const jobs = db
+          .prepare(
+            `SELECT s.id AS source,l.generation,s.kind,s.path FROM sources s JOIN (SELECT DISTINCT source,generation FROM ingest_log) l ON l.source=s.id
+          WHERE s.kind=? ORDER BY s.id,l.generation`,
+          )
+          .all(kind);
+        for (const job of jobs) {
+          db.exec('SAVEPOINT reconcile');
+          try {
+            project(job, 0);
+          } catch (error) {
+            db.exec('ROLLBACK TO reconcile');
+            db.prepare('INSERT OR REPLACE INTO dashboard_errors VALUES(?,?,?,?,CURRENT_TIMESTAMP)').run(version, job.source, job.generation, String(error));
+          }
+          db.exec('RELEASE reconcile');
+        }
+      }
+    }
+    db.prepare('INSERT OR REPLACE INTO dashboard_registry VALUES(?,?)').run(version, JSON.stringify(kinds));
   }
   function step() {
     let last = Number(cursor.get(version)?.last_id || 0);
     if (pruned && last === Number(latest.get()!.id)) return { revision: last, pending: false };
     db.exec('BEGIN IMMEDIATE');
     try {
+      reconcile();
       last = Number(cursor.get(version)?.last_id || 0);
       const high = Number(latest.get()!.id);
       let job = next.get(version);
