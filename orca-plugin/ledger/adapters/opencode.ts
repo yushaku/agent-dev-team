@@ -18,6 +18,10 @@ export type OpenCodeSession = {
 };
 /** An OpenCode `session_message` or `session_part` row: `data` is the JSON body. */
 export type OpenCodeRow = { id?: string; message_id?: string; type: string; seq?: number; ordinal?: number; time_created: number; data: string };
+/** OpenCode's usage buckets, named; `output` excludes reasoning. */
+type Usage = { fresh: number; cacheRead: number; cacheWrite: number; output: number; reasoning: number };
+const usageKeys = ['fresh', 'cacheRead', 'cacheWrite', 'output', 'reasoning'] as const;
+const zero = (): Usage => ({ fresh: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 });
 type OpenCodeModel = { id?: string; providerID?: string; variant?: string };
 const modelName = (m: OpenCodeModel | null | undefined) => (m?.id ? (m.providerID ? m.providerID + '/' + m.id : m.id) : null);
 /** OpenCode 2 names a skill in `input.id` (older builds used `input.name`) of its `skill` tool. */
@@ -49,7 +53,8 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
     else byMessage.set(p.message_id || '', [p]);
   }
   let first = '';
-  const sum = [0, 0, 0, 0, 0];
+  // OpenCode's own accounting: `output` here excludes reasoning, which the Span adds back into its `output`.
+  const sum = zero();
   for (const m of [...messages].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
     const d = json(m.data) || {};
     const ts = sec(d.time?.completed ?? d.time?.created ?? m.time_created);
@@ -60,16 +65,16 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
       if (!first && !txt.trimStart().startsWith('<')) first = txt;
     } else if (m.type === 'assistant') {
       const t = d.tokens || {},
-        u = [t.input || 0, t.cache?.read || 0, t.cache?.write || 0, t.output || 0, t.reasoning || 0];
-      u.forEach((n, i) => (sum[i] += n));
-      if (u.some((n) => n > 0)) {
+        u: Usage = { fresh: t.input || 0, cacheRead: t.cache?.read || 0, cacheWrite: t.cache?.write || 0, output: t.output || 0, reasoning: t.reasoning || 0 };
+      for (const k of usageKeys) sum[k] += u[k];
+      if (usageKeys.some((k) => u[k] > 0)) {
         const variant = d.model?.variant;
         s.spans.push(
           span(
             ts,
             modelName(d.model) || '?',
             variant && variant !== 'default' ? variant : null,
-            { fresh: u[0], cacheRead: u[1], cacheWrite: u[2], output: u[3] + u[4], reasoning: u[4] },
+            { ...u, output: u.output + u.reasoning },
             'oc:' + m.id,
             'call',
           ),
@@ -86,19 +91,18 @@ export function parseOpenCode(r: OpenCodeSession, messages: OpenCodeRow[], parts
       if (typeof out === 'string' && out) applyTool(s, [{ kind: 'result', text: JSON.stringify(out) }], at);
     }
   }
-  const rest = [r.tokens_input, r.tokens_cache_read, r.tokens_cache_write, r.tokens_output, r.tokens_reasoning].map((n, i) => Math.max(0, (n || 0) - sum[i]));
-  if (rest.some((n) => n > 0)) {
+  const total: Usage = {
+    fresh: r.tokens_input || 0,
+    cacheRead: r.tokens_cache_read || 0,
+    cacheWrite: r.tokens_cache_write || 0,
+    output: r.tokens_output || 0,
+    reasoning: r.tokens_reasoning || 0,
+  };
+  const rest = zero();
+  for (const k of usageKeys) rest[k] = Math.max(0, total[k] - sum[k]);
+  if (usageKeys.some((k) => rest[k] > 0)) {
     const model = json(r.model);
-    s.spans.unshift(
-      span(
-        s.start,
-        modelName(model) || '?',
-        null,
-        { fresh: rest[0], cacheRead: rest[1], cacheWrite: rest[2], output: rest[3] + rest[4], reasoning: rest[4] },
-        'oc:' + r.id + ':rest',
-        'residual',
-      ),
-    );
+    s.spans.unshift(span(s.start, modelName(model) || '?', null, { ...rest, output: rest.output + rest.reasoning }, 'oc:' + r.id + ':rest', 'residual'));
   }
   delete s.tool_count;
   s.discussion_read ??= null;

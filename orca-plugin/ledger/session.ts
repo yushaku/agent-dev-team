@@ -277,8 +277,10 @@ export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
     }
   }
   const commandEvent = events.find((e) => e.kind === 'command');
-  if (!commandEvent) return;
-  const cmd = commandEvent.command;
+  const named = events.find((e) => e.kind === 'search' || e.kind === 'read');
+  // Only a tool call has more to record: a batch of skills, results and receipts is done.
+  if (!commandEvent && !named) return;
+  const cmd = commandEvent?.command ?? '';
   if ((s.tool_count || 0) < 5 && !s.discussion_read) {
     const read = events.find((e) => e.kind === 'read' && e.name === 'Read'),
       m = read?.kind === 'read' && roleFile.exec(read.path);
@@ -289,7 +291,6 @@ export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
   }
   s.tool_count = (s.tool_count || 0) + 1;
   const search = (k: string) => (s.search ??= []).push([k, ts]);
-  const named = events.find((e) => e.kind === 'search' || e.kind === 'read');
   if (
     (named?.kind === 'search' && named.mode === 'codegraph') ||
     /(?:^|[;&|(\s'"`])codegraph\s+(?:explore|query|node|callers|callees|impact|affected|files|context|search)\b|codegraph_/.test(cmd)
@@ -306,13 +307,13 @@ export function applyTool(s: Session, events: ToolEvent[], ts: Time) {
       read_part: /(?:^|[;&(\s'"`])(?:head|tail|sed\s+-n)\s+[^|]*[\p{L}\p{N}_/.]+\.[\p{L}\p{N}_]+/u,
     }))
       if (re.test(cmd)) search(kind);
-    const symbol = /(?:^|[;&|(\s'"`])(?:rg|grep)\s/.test(cmd) ? symbolSearch(cmd, s.cwd, commandEvent.workdir) : null;
+    const symbol = /(?:^|[;&|(\s'"`])(?:rg|grep)\s/.test(cmd) ? symbolSearch(cmd, s.cwd, commandEvent?.workdir ?? null) : null;
     if (symbol) {
       search('rg_symbol');
       if (symbol.indexed) search('rg_symbol_indexed'); // evidence that the worktree had an index when this was parsed
     }
   }
-  const text = commandEvent.text;
+  const text = commandEvent?.text ?? null;
   if (teamCall.test(cmd) || (text !== null && teamCall.test(text))) teamCallers.add(s);
   for (const m of cmd.matchAll(
     /(?:^|[;&|(\n]|\bsh\s+-l?c\s+['"])\s*(?:rtk\s+(?:proxy\s+)?)?orca\s+orchestration\s+(worker-start|task-create|dispatch|run-use)\b(?![^;&|\n]*--help)/g,

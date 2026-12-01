@@ -7,7 +7,7 @@ import { type TestContext, test } from 'node:test';
 import type { AgentAdapter } from '../adapter.ts';
 import { cycle } from '../cycle.ts';
 import { build } from '../dashboard.ts';
-import { projections } from '../derived.ts';
+import { projectionStatus, projections } from '../derived.ts';
 import { SOURCES } from '../registry.ts';
 import { applyTool, finish, json, newSession, span, standardTools, tsOf } from '../session.ts';
 import { Store } from '../store.ts';
@@ -16,6 +16,7 @@ import { Store } from '../store.ts';
 // adding it to SOURCES) and has to reach the snapshot with no shared module edited.
 const now = Date.parse('2026-11-13T12:00:00Z') / 1000;
 const stamp = (n: number) => new Date((now - 3600 + n) * 1000).toISOString();
+let broken = false;
 const fake: AgentAdapter = {
   kind: 'fakeagent',
   id: 'fake-agent',
@@ -25,6 +26,7 @@ const fake: AgentAdapter = {
   capture: { strategy: 'jsonl-append', extension: '.jsonl' },
   tools: standardTools,
   parse(path, text) {
+    if (broken) throw Error('fixture parser failure');
     const s = newSession(
       'fake-agent',
       path
@@ -122,4 +124,47 @@ test('removing an adapter drops the Agent from the dashboard and keeps its archi
   SOURCES.push(fake);
   projections(store)();
   assert.equal(build(store, 7, now).sessions.find((s) => s.agent === 'fake-agent')?.total, 180);
+});
+
+test('a read or search Tool Event alone is counted, without any command event', () => {
+  const s = newSession('fake-agent', 'events');
+  applyTool(s, [{ kind: 'read', name: 'Read', path: 'a.ts', partial: false }], 1);
+  applyTool(s, [{ kind: 'read', name: 'Read', path: 'a.ts', partial: true }], 2);
+  applyTool(s, [{ kind: 'search', mode: 'grep' }], 3);
+  applyTool(s, [{ kind: 'search', mode: 'codegraph' }], 4);
+  applyTool(s, [{ kind: 'skill', name: 'tdd' }], 5);
+  assert.deepEqual(s.search, [
+    ['read_full', 1],
+    ['read_part', 2],
+    ['grep', 3],
+    ['codegraph', 4],
+  ]);
+  assert.equal(s.tool_count, 4, 'skills alone are not tool calls');
+  assert.deepEqual(s.skills, [['tdd', 5]]);
+});
+
+test('re-registering an Agent replays its archive in bounded jobs and clears the errors of a removed one', async (t) => {
+  const { root, store, env } = world(t);
+  writeFileSync(join(env.AGENT_LEDGER_FAKEAGENT!, 's2.jsonl'), JSON.stringify({ id: 'u1', at: stamp(3), model: 'fake-model', in: 1, out: 1 }) + '\n');
+  t.after(() => {
+    broken = false;
+  });
+  await cycle(store, env);
+  // The fake's parser fails: its sources record projection errors.
+  broken = true;
+  projections(store)();
+  assert.ok(projectionStatus(store).errors > 0);
+  // Removing the adapter takes its errors away with its rows.
+  SOURCES.splice(SOURCES.indexOf(fake), 1);
+  projections(store)();
+  assert.equal(projectionStatus(store).errors, 0);
+  // Adding it back with a working parser: one source per step (bounded), then no errors are left.
+  broken = false;
+  SOURCES.push(fake);
+  const refresh = projections(store);
+  assert.deepEqual(refresh.step().pending, true, 'the first of two sources, not both in one transaction');
+  assert.deepEqual(refresh.step().pending, false);
+  assert.equal(projectionStatus(store).errors, 0);
+  assert.equal(build(store, 7, now).sessions.filter((x) => x.agent === 'fake-agent').length, 2);
+  assert.ok(root);
 });

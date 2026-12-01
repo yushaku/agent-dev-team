@@ -39,6 +39,7 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
     CREATE INDEX IF NOT EXISTS dashboard_command_identity ON dashboard_commands(version,source,item,timestamp);
     CREATE TABLE IF NOT EXISTS dashboard_orca(version INTEGER,source INTEGER,generation INTEGER,path TEXT,data TEXT,
       PRIMARY KEY(version,source,generation));
+    CREATE TABLE IF NOT EXISTS dashboard_replay(version INTEGER,source INTEGER,generation INTEGER,PRIMARY KEY(version,source,generation));
     CREATE TABLE IF NOT EXISTS dashboard_registry(version INTEGER PRIMARY KEY,kinds TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS dashboard_ingest_source ON ingest_log(source,generation,id);`);
   const cursor = db.prepare('SELECT last_id FROM dashboard_cursor WHERE version=?');
@@ -153,7 +154,7 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
   }
   let pruned = false;
   function prune() {
-    for (const name of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'cursor', 'registry'])
+    for (const name of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'cursor', 'registry', 'replay'])
       db.prepare(`DELETE FROM dashboard_${name} WHERE version<?`).run(version - 1);
     // The row cache a previous version kept under its former name stays while that version's cursor does.
     try {
@@ -173,28 +174,23 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
       const before: string[] = JSON.parse(String(stored.kinds));
       for (const kind of before.filter((k) => !kinds.includes(k))) {
         const ids = '(SELECT id FROM sources WHERE kind=?)';
-        for (const table of ['sessions', 'commands', 'orca', 'rows', 'files'])
+        for (const table of ['sessions', 'commands', 'orca', 'rows', 'files', 'errors', 'jobs', 'replay'])
           db.prepare(`DELETE FROM dashboard_${table} WHERE version=? AND source IN ${ids}`).run(version, kind);
       }
+      // The sources of an added kind are projected again from the archive by the ordinary bounded jobs, one generation per step.
       const added = kinds.filter((k) => !before.includes(k));
-      for (const kind of added) {
-        const jobs = db
-          .prepare(
-            `SELECT s.id AS source,l.generation,s.kind,s.path FROM sources s JOIN (SELECT DISTINCT source,generation FROM ingest_log) l ON l.source=s.id
-          WHERE s.kind=? ORDER BY s.id,l.generation`,
-          )
-          .all(kind);
-        for (const job of jobs) {
-          db.exec('SAVEPOINT reconcile');
-          try {
-            project(job, 0);
-          } catch (error) {
-            db.exec('ROLLBACK TO reconcile');
-            db.prepare('INSERT OR REPLACE INTO dashboard_errors VALUES(?,?,?,?,CURRENT_TIMESTAMP)').run(version, job.source, job.generation, String(error));
-          }
-          db.exec('RELEASE reconcile');
-        }
-      }
+      const generations = db
+        .prepare(
+          `SELECT s.id AS source,l.generation FROM sources s JOIN (SELECT DISTINCT source,generation FROM ingest_log) l ON l.source=s.id
+          WHERE s.kind IN (${added.map(() => '?').join(',')}) ORDER BY s.id,l.generation`,
+        )
+        .all(...added);
+      const target = Number(latest.get()!.id),
+        first = Number(cursor.get(version)?.last_id || 0) + 1;
+      generations.forEach((g, i) => {
+        db.prepare('INSERT OR IGNORE INTO dashboard_jobs VALUES(?,?,?,?,?)').run(version, g.source, g.generation, first + i, target);
+        db.prepare('INSERT OR REPLACE INTO dashboard_replay VALUES(?,?,?)').run(version, g.source, g.generation);
+      });
     }
     db.prepare('INSERT OR REPLACE INTO dashboard_registry VALUES(?,?)').run(version, JSON.stringify(kinds));
   }
@@ -219,7 +215,8 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
         const failed = db.prepare('SELECT 1 FROM dashboard_errors WHERE version=? AND source=? AND generation=?').get(...keys);
         db.exec('SAVEPOINT projection');
         try {
-          project(job, failed ? 0 : last);
+          const replay = db.prepare('SELECT 1 FROM dashboard_replay WHERE version=? AND source=? AND generation=?').get(...keys);
+          project(job, failed || replay ? 0 : last);
           db.prepare('DELETE FROM dashboard_errors WHERE version=? AND source=? AND generation=?').run(...keys);
         } catch (error) {
           db.exec('ROLLBACK TO projection');
@@ -227,6 +224,7 @@ export function projections({ db }: Store, version = PARSER_VERSION) {
         }
         db.exec('RELEASE projection');
         db.prepare('DELETE FROM dashboard_jobs WHERE version=? AND source=? AND generation=?').run(...keys);
+        db.prepare('DELETE FROM dashboard_replay WHERE version=? AND source=? AND generation=?').run(...keys);
         const remaining = next.get(version);
         last = remaining ? Number(remaining.first_id) - 1 : Number(job.target);
         db.prepare('INSERT OR REPLACE INTO dashboard_cursor VALUES(?,?)').run(version, last);
