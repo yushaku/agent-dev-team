@@ -1,62 +1,4 @@
 type Counts = Record<string, number>;
-export interface FeatureRun {
-  id: string;
-  repo: string;
-  branch: string;
-  variant: 'orca' | 'direct' | null;
-  orca_loading: boolean;
-  run_ids: string[];
-  first_activity: number | null;
-  last_activity: number | null;
-  lead_seconds: number | null;
-  tokens: number;
-  orchestrator_tokens: number | null;
-  worker_tokens: number | null;
-  session_count: number;
-  agents: string[];
-  loaded_skills: Counts;
-  fix_rounds: { count: number; source: string };
-  gate2_findings: number | null;
-  delivered: boolean | null;
-  escaped_defects: number | null;
-  fix_commits: FixCommit[];
-  median_days_to_surface: number | null;
-  source: string | null;
-  merge_sha?: string;
-  merged_at?: number;
-  sources: Record<string, string | string[] | number>;
-  heuristics: string[];
-}
-interface FixCommit {
-  sha: string;
-  subject: string;
-  date: string;
-  source: string;
-  days_after_merge?: number;
-}
-export interface RepositoryMetrics {
-  stale?: boolean;
-  loading?: boolean;
-  analysis_ms?: number;
-  features: Record<
-    string,
-    {
-      merge_sha: string;
-      merged_at: number;
-      fix_commits: FixCommit[];
-      escaped_defects: number;
-      median_days_to_surface: number | null;
-      source: string;
-    }
-  >;
-  unattributed_fix_commits: FixCommit[];
-  error: string | null;
-}
-interface FeatureScope {
-  orca_loading: boolean;
-  runs: FeatureRun[];
-  repositories: Record<string, RepositoryMetrics>;
-}
 type RtkTotals = { n: number; input: number; output: number; saved: number; pct: number };
 export interface DashboardData {
   generated_at: number;
@@ -72,17 +14,6 @@ export interface DashboardData {
     inferred: number;
     aggregate: number;
     undated: number;
-  };
-  features: FeatureScope & {
-    comparison: {
-      variant: string;
-      count: number;
-      median_tokens: number | null;
-      median_fix_rounds: number | null;
-      gate2_findings: number | null;
-      gate2_known: number;
-    }[];
-    attribution: { total: number; assigned: number; unassigned: number };
   };
   /** Orca's installed agents (id, name), cached; empty when Orca has not answered. Labels only: charts show agents with usage. */
   agents: { id: string; name: string }[];
@@ -156,7 +87,6 @@ export interface AgentSummary {
     cache_write: number;
     out: number;
   };
-  features: FeatureScope;
   tokens_by_role: {
     role: string;
     tokens: number;
@@ -177,7 +107,6 @@ export interface AgentSummary {
 }
 export interface AgentRun {
   run: RunSummary;
-  features: FeatureScope;
   tasks: (Pick<RunTask, 'id' | 'title' | 'role' | 'status' | 'agent' | 'model' | 'effort'> & {
     kind: string;
     round: number | null;
@@ -224,8 +153,6 @@ export interface CliTools {
 }
 export interface DashboardEndpoints {
   '/api/data': DashboardData & { projection: { errors: number; lag: number } };
-  '/api/agent/summary': AgentSummary;
-  '/api/agent/run': AgentRun;
   '/api/team/skill': TeamSkill;
   '/api/cli-tools': CliTools;
 }
@@ -362,6 +289,5 @@ export interface DashboardRun {
   worker_tokens: number;
   orchestrator_activity: { agent: string; start: number; end: number; tokens: number }[];
   fix_tokens_by_cause: Record<string, Record<string, number>>;
-  feature_runs?: { repo: string; branch: string }[];
   fix_rounds?: { count: number; source: string };
 }

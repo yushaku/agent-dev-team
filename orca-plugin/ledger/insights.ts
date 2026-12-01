@@ -28,16 +28,6 @@ const dur = (n: number | null | undefined) => {
 };
 const ids = (xs: string[]) => xs.slice(0, 3).join(', ') + (xs.length > 3 ? ' +' + (xs.length - 3) : '');
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-function featureScope(d: DashboardData, repo: string | null, run: string | null) {
-  const runs = d.features.runs.filter((f) => (!repo || f.repo === repo) && (!run || f.run_ids.includes(run)));
-  return {
-    orca_loading: d.features.orca_loading,
-    runs,
-    repositories: Object.fromEntries(
-      Object.entries(d.features.repositories).filter(([name]) => (!repo || name === repo) && (!run || runs.some((r) => r.repo === name))),
-    ),
-  };
-}
 function runSummary(r: DashboardRun): RunSummary {
   const fixes = r.tasks.filter((t) => t.measurement.kind === 'fix'),
     unknown = fixes.filter((t) => !t.measurement.round).length;
@@ -338,7 +328,6 @@ export function summary(d: DashboardData, q: URLSearchParams): AgentSummary {
       cache_write: sum(sessions, 'cw'),
       out: sum(sessions, 'out'),
     },
-    features: featureScope(d, repo, run),
     tokens_by_role: tokens_by_role.sort((a, b) => b.tokens - a.tokens),
     search_by_role: search_by_role.sort((a, b) => b.rg_symbol - a.rg_symbol || b.codegraph + b.rg_grep - a.codegraph - a.rg_grep),
     skills_by_role,
@@ -378,7 +367,6 @@ export function runDetail(d: DashboardData, id: string | null): AgentRun | null 
     });
   return {
     run: runSummary(r),
-    features: featureScope(d, null, id),
     tasks,
     gates: r.gates.map((g) => ({
       id: g.id,
@@ -583,13 +571,6 @@ export function markdown(s: AgentSummary | AgentRun) {
           ]),
         )
       : 'No Runs in scope.',
-    '',
-    '## Feature Runs',
-    '',
-    table(
-      ['Repo / branch', 'Variant', 'Escaped defects', 'Median days', 'Source'],
-      s.features.runs.map((f) => [f.repo + ' / ' + f.branch, f.variant, f.escaped_defects, f.median_days_to_surface, f.source]),
-    ),
     '',
     '## Issues (' + s.issues.length + ')',
     '',

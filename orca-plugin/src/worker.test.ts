@@ -2,11 +2,11 @@ import { assert, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 import { setApiRoutes, setDataSource } from './ledger-host'
 
-// The ledger host (real ingest, port 4747) stays off in tests.
+// The ledger host (real ingest) stays off in tests.
 process.env.TEAM_DASHBOARD_NO_LEDGER = '1'
 
 /** The fields of a snapshot these tests read. */
-type Snapshot = { sessions: unknown[]; rtk: unknown; skills_installed: unknown; features: Record<string, unknown>; orca: { runs: unknown[] } }
+type Snapshot = { sessions: unknown[]; rtk: unknown; skills_installed: unknown; unread: Record<string, unknown>; orca: { runs: unknown[] } }
 const CAP = 1_048_576
 const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 /** The Tasks snapshot comes from the in-process API; tests stand in for it. */
@@ -30,7 +30,7 @@ test('hands the trimmed dashboard snapshot over in chunks', async () => {
       generated_at: 1,
       rtk: { available: true },
       skills_installed: ['tdd'],
-      features: { big: 1 },
+      unread: { big: 1 },
       sessions: [{ id: 's', ctx: [1] }],
       orca: { runs: [] },
     }),
@@ -40,7 +40,7 @@ test('hands the trimmed dashboard snapshot over in chunks', async () => {
   assert.deepEqual(data.sessions, [{ id: 's' }])
   assert.deepEqual(data.rtk, { available: true }, 'the Agents tools view reads rtk and the installed skills')
   assert.deepEqual(data.skills_installed, ['tdd'])
-  assert.equal(data.features.big, undefined, 'a key the panels do not read is still cut')
+  assert.equal(data.unread, undefined, 'a key the panels do not read is still cut')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
   setDataSource()
@@ -69,7 +69,7 @@ test('an unknown or old snapshot id says expired', async () => {
   await worker.deactivate()
 })
 
-test('says so when the dashboard on 4747 is down', async () => {
+test('says so when the dashboard API is down', async () => {
   setDataSource(async () => {
     throw Object.assign(new Error('Dashboard API chưa sẵn sàng (HTTP 503, đang tải).'), { code: 'offline' })
   })
@@ -149,12 +149,33 @@ test('a skill document over the reply limit is a specific error; one under it go
     setApiRoutes({ '/api/team/skill': async () => Response.json(doc(400_000)) }) // about 1.2 MB of UTF-8
     await assert.rejects(worker.request('team.skill', { name: 'big-skill' }), (e: unknown) => {
       const error = e as { code?: string; message: string }
-      return error.code === 'too_large' && /quá lớn/.test(error.message) && /900000/.test(error.message)
+      return error.code === 'too_large' && /quá lớn/.test(error.message) && /900000/.test(error.message) && !/trình duyệt/.test(error.message)
     })
     setApiRoutes({ '/api/team/skill': async () => Response.json(doc(200_000)) }) // about 600 KB
     const ok = (await worker.request('team.skill', { name: 'big-skill' })) as { body: string }
     assert.equal(ok.body.length, 200_000)
     assert.ok(size({ output: ok }) < 1_048_576)
+  } finally {
+    setApiRoutes()
+    await worker.deactivate()
+  }
+})
+
+test('the CLI tools tab reads the discovered tools through the worker; too large and API failures are errors', async () => {
+  const worker = await mountWorker(main)
+  try {
+    const tools = { machine: 'local', tools: [{ name: 'rg' }] }
+    setApiRoutes({ '/api/cli-tools': async () => Response.json(tools) })
+    assert.deepEqual(await worker.request('cli.tools', {}), tools)
+    setApiRoutes({ '/api/cli-tools': async () => Response.json({ tools: [{ name: 'ế'.repeat(400_000) }] }) })
+    await assert.rejects(
+      worker.request('cli.tools', {}),
+      (e: unknown) => (e as { code?: string }).code === 'too_large' && /quá lớn/.test(String((e as Error).message)),
+    )
+    setApiRoutes({ '/api/cli-tools': async () => new Response('Dashboard request failed', { status: 500 }) })
+    await assert.rejects(worker.request('cli.tools', {}), (e: unknown) => (e as { code?: string }).code === 'http_500')
+    setApiRoutes()
+    await assert.rejects(worker.request('cli.tools', {}), /chưa sẵn sàng/)
   } finally {
     setApiRoutes()
     await worker.deactivate()

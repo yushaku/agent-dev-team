@@ -1,10 +1,9 @@
-import type { GitMetrics } from './git-metrics.ts';
 import type { DashboardData, DashboardRun, RunTask, UsageRow } from './protocol.ts';
 import { relative, normalize } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './store.ts';
 import { PARSER_VERSION } from './derived.ts';
-import { featureData, featureDir, median, rounds } from './features.ts';
+import { featureDir, median, rounds } from './features.ts';
 import { home, checkout, repoOf, roleConfig, SOLO } from './metadata.ts';
 import { aliases, tsOf, type Session } from './session.ts';
 import { readAgents } from './agents.ts';
@@ -75,7 +74,7 @@ function rtk(db: DatabaseSync, start: string): DashboardData['rtk'] {
     })),
   };
 }
-export function build({ db }: Store, days: number, now = Date.now() / 1000, gitMetrics?: GitMetrics): DashboardData {
+export function build({ db }: Store, days: number, now = Date.now() / 1000): DashboardData {
   const begin = performance.now(),
     midnight = new Date(now * 1000);
   midnight.setHours(0, 0, 0, 0);
@@ -343,6 +342,9 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
       sessions.push(row);
     }
   }
+  // As before the Git removal, the default branch and a detached HEAD name no feature: their folder must not stand in for the worktree's own.
+  const isFeatureBranch = (b: Segment) => !['', 'main', 'master', 'HEAD'].includes((b.branch || '').trim()) && b.repo !== '?';
+  const branches = sessions.flatMap((s) => s.feature_segments);
   for (const r of runs.values()) {
     const sum = (o: Record<string, number>) => Object.values(o).reduce<number>((a, b) => a + Number(b), 0);
     // Every run got its activity map and session set in the first loop.
@@ -356,18 +358,16 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
           totals = (r.fix_tokens_by_cause[cause] ??= dict());
         for (const [agent, n] of Object.entries(t.tokens)) inc(totals, agent, n);
       }
-      const count = rounds(featureDir(roots.get(t.repo), t.worktree));
-      if (count !== null && count >= (r.fix_rounds?.count ?? -1)) r.fix_rounds = { count, source: 'reports' };
+      // The reports folder is named for the feature branch, which can differ from the worktree's directory name:
+      // also try the branches the Run's sessions recorded in that repository.
+      const folders = new Set([t.worktree, ...branches.filter((b) => b.run_id === r.id && b.repo === t.repo && isFeatureBranch(b)).map((b) => b.branch)]);
+      for (const name of folders) {
+        const count = rounds(featureDir(roots.get(t.repo), name));
+        if (count !== null && count >= (r.fix_rounds?.count ?? -1)) r.fix_rounds = { count, source: 'reports' };
+      }
     }
   }
   sessions.sort((a, b) => (b.start || 0) - (a.start || 0));
-  const features = featureData(
-    sessions.flatMap((s) => s.feature_segments),
-    orcaRuns,
-    orca.available,
-    db,
-    gitMetrics,
-  );
   return {
     generated_at: now,
     days,
@@ -375,7 +375,6 @@ export function build({ db }: Store, days: number, now = Date.now() / 1000, gitM
     dates: Array.from({ length: days }, (_, i) => date(start + 86400 * i + 3600)),
     sessions,
     attribution,
-    features,
     agents: readAgents(db, now * 1000),
     sources: readSources(db),
     orca: { available: orca.available, error: orca.error, fetched_at: orca.fetched_at, runs: orcaRuns },

@@ -175,6 +175,9 @@ test('extra routes (the skill sheet) are answered by their own handler and a ref
     ok: () => {},
     fail: () => {},
     extra: {
+      '/api/cli-tools': async () => {
+        throw Object.assign(new Error('too big'), { code: 'too_large' })
+      },
       '/api/team/skill': async (url) => {
         asked.push(url.searchParams.get('name'))
         if (url.searchParams.get('name') === '..') throw Object.assign(new Error('bad name'), { code: 'http_400' })
@@ -188,7 +191,8 @@ test('extra routes (the skill sheet) are answered by their own handler and a ref
   assert.deepEqual(await ok.json(), { name: 'ok' })
   assert.equal((await withExtra('/api/team/skill?name=..')).status, 400)
   assert.equal((await withExtra('/api/team/skill?name=x')).status, 503)
-  assert.equal(await withExtra('/api/cli-tools'), 'real')
+  assert.equal((await withExtra('/api/cli-tools')).status, 413)
+  assert.equal(await withExtra('/api/other'), 'real')
   assert.deepEqual(asked, ['team-builder', '..', 'x'])
   void fetchLike
 })

@@ -1,4 +1,7 @@
-// Python's output for the existing fixtures, frozen as committed JSON in tests/golden/. The Python
+// Python's output for the existing fixtures, frozen as committed JSON in tests/golden/.
+// Not Python parity any more: build-branch-switch.json and orca-runs-run-detail.json had their `features` fields and the
+// "Feature Runs" Markdown section removed by hand when the Runs tab and Git defect backend were deleted (panel-only, 2026-12-01);
+// every other file is still the frozen Python output. repo-defects.json went with the Git defect code. The Python
 // dashboard produced these once, against the team fixture in tests/fixtures/team and reproducible git
 // commits; its sources and the recorders are in git history (the commit that adds this directory, and its
 // parent). Placeholders: $ROOT and $REALROOT stand for the scratch directory, $FIXTURES for tests/fixtures

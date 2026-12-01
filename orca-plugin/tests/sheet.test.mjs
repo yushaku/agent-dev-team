@@ -77,29 +77,18 @@ test('a skill document is shown in the sheet', async () => {
   assert.equal(el('sheet').open, true)
 })
 
-test("a too-large document shows the worker's message as text, with a way to read it in the browser", async () => {
-  const message = 'Tài liệu của skill quá lớn để mở trong panel (1200123 byte, tối đa 900000). Mở trên trình duyệt.'
-  const opened = []
-  globalThis.orca = {
-    shell: {
-      openExternal: (url) => {
-        opened.push(url)
-        return Promise.resolve({ opened: true })
-      },
-    },
-  }
+test("a too-large document shows the worker's message as text and no browser button", async () => {
+  const message = 'Tài liệu của skill quá lớn để mở trong panel (1200123 byte, tối đa 900000).'
+  globalThis.orca = { shell: { openExternal: () => assert.fail('nothing opens a browser') } }
   globalThis.fetch = async () => refusal(413, message)
   const nodes = await open('big-skill')
   assert.equal(nodes[0].textContent, 'Lỗi: ' + message, 'the message is text, not HTML')
   assert.equal(nodes[0].innerHTML, '', 'it is never put through innerHTML')
-  const button = nodes.find((n) => n.tag === 'button')
-  assert.ok(button, 'a browser fallback is offered')
-  assert.match(button.textContent, /trình duyệt/)
-  button.onclick()
-  assert.deepEqual(opened, ['http://127.0.0.1:4747/#tk-agents-tools'])
+  assert.equal(nodes.length, 1)
+  assert.doesNotMatch(message, /trình duyệt/)
 })
 
-test('an HTML-looking refusal text is shown literally, other refusals have no browser button, and a body without an error falls back to the status', async () => {
+test('an HTML-looking refusal text is shown literally, no refusal has a browser button, and a body without an error falls back to the status', async () => {
   globalThis.orca = { shell: { openExternal: () => Promise.resolve({ opened: true }) } }
   globalThis.fetch = async () => refusal(413, '<img src=x onerror=alert(1)> quá lớn')
   let nodes = await open('evil')
@@ -110,7 +99,7 @@ test('an HTML-looking refusal text is shown literally, other refusals have no br
   assert.equal(
     nodes.some((n) => n.tag === 'button'),
     false,
-    'only a too-large document gets the browser button',
+    'a refusal never adds a button',
   )
   globalThis.fetch = async () => refusal(503, undefined)
   nodes = await open('x')

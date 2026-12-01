@@ -1,47 +1,18 @@
-// Boots the dashboard's own dash.js inside an Orca HTML panel (main.js loads this when window.orca exists). A panel cannot fetch the network,
+// Boots the dashboard's own dash.js inside an Orca HTML panel (main.js loads it). A panel cannot fetch the network,
 // so dash.js's fetch("/api/data?days=N") is answered by the plugin worker through plugin.request.
 import { show, showView } from './dash.js'
 import { state } from './lib/charts.js'
+import { VIEWS, wireTabs } from './panel-tabs.js'
 import { barView, makeAsk, makeFetch, viewHasCharts } from './orca-source.js'
 
-const DASHBOARD = 'http://127.0.0.1:4747'
-/* The page's own top bar is hidden in the sidebar, so the panel has its
-   own tab bar plus a button that opens the full web UI in the browser. The last tab is remembered per panel. */
-const VIEWS = [
-  ['tk-tong-quan', 'Overview'],
-  ['tk-theo-repo', 'Tasks'],
-  ['tk-agents-tools', 'Agents tools'],
-]
-const TAB_KEY = 'team-dashboard-plugin:tab'
-let current = VIEWS[0][0]
-try {
-  const saved = localStorage.getItem(TAB_KEY)
-  if (VIEWS.some(([id]) => id === saved)) current = saved
-} catch {}
-
-/* ---- tab bar and the full web UI ---- */
+const BASE = 'http://localhost' // makeFetch needs a base to build URLs; no request leaves the panel
+/* ---- tab bar: the panel's own, the last tab is remembered per panel ---- */
 const tabs = document.createElement('nav')
 tabs.id = 'plugin-tabs'
 tabs.setAttribute('aria-label', 'Mục dashboard')
-tabs.innerHTML =
-  '<div class="seg" role="group">' +
-  VIEWS.map(([id, label]) => `<button type="button" data-tab="${id}">${label}</button>`).join('') +
-  '</div>' +
-  '<button type="button" id="plugin-open" title="Mở dashboard đầy đủ trên trình duyệt">Giao diện web ↗</button>'
-const tabButtons = [...tabs.querySelectorAll('[data-tab]')]
-const mark = () => tabButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === current)))
-tabButtons.forEach((b) =>
-  b.addEventListener('click', () => {
-    current = b.dataset.tab
-    try {
-      localStorage.setItem(TAB_KEY, current)
-    } catch {}
-    mark()
-    showView(current)
-  }),
-)
-tabs.querySelector('#plugin-open').addEventListener('click', () => orca.shell.openExternal(`${DASHBOARD}/#${current}`))
-mark()
+tabs.innerHTML = '<div class="seg" role="group">' + VIEWS.map(([id, label]) => `<button type="button" data-tab="${id}">${label}</button>`).join('') + '</div>'
+const storage = { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v) } // reading `localStorage` itself may throw
+const tab = wireTabs([...tabs.querySelectorAll('[data-tab]')], storage, showView)
 
 /* ---- status bar: offline message, retry ---- */
 const bar = document.createElement('div')
@@ -77,29 +48,22 @@ const firstFromCache = !!cached(state.days)
 
 window.fetch = makeFetch({
   real: window.fetch.bind(window),
-  base: DASHBOARD,
+  base: BASE,
   ask,
   cached,
   remember,
   firstDays: state.days,
   extra: {
+    '/api/cli-tools': () => request('cli.tools', {}),
     '/api/team/skill': (url) => request('team.skill', { name: url.searchParams.get('name') || '' }),
   },
-  hasCharts: () => viewHasCharts(document, current), // the tab on screen, not always the Tasks treemap
+  hasCharts: () => viewHasCharts(document, tab.current), // the tab on screen, not always the Tasks treemap
   ok: () => view.ok(),
   fail: (e, hadCharts) =>
     view.fail(e.code === 'offline' ? e.message + ' Bấm Thử lại sau ít giây.' : `Không tải được dữ liệu (${e.code || 'error'}: ${e.message}).`, hadCharts),
 })
 
-/* A frame may refuse history.replaceState; dash.js only uses it to mirror the tab in the hash. */
-const replaceState = history.replaceState.bind(history)
-history.replaceState = (...args) => {
-  try {
-    replaceState(...args)
-  } catch {}
-}
-
 const stale = firstFromCache
-show(document.getElementById(current))
+show(document.getElementById(tab.current))
 /* A cached first paint is refreshed right after it, once dash.js finishes that load. */
 if (stale) setTimeout(() => document.getElementById('refresh').click(), 0)

@@ -8,10 +8,8 @@ import { renderSessionCharts, showSession } from "./tabs/sessions.js";
 import { renderSkills, toggleSkills } from "./tabs/skills.js";
 import { renderRtkCommands } from "./tabs/tokens.js";
 import { renderSearch, renderTaskRoleSearch, toggleSearchKind, setSearchView } from "./tabs/search.js";
-import { renderFeatures } from "./tabs/runs.js";
 import { renderOverall } from "./tabs/overall.js";
 import { showCliTools } from "./tabs/cli-tools.js";
-import { renderMethodology } from "./tabs/methodology.js";
 
 async function load() {
   C.state.loading = true;
@@ -45,18 +43,7 @@ async function load() {
 function render() {
   const d = C.state.data;
   buildMixColours();
-  const repos = [
-    ...new Set(
-      d.sessions
-        .map((s) => s.repo)
-        .concat(
-          (d.orca.runs || []).map((r) => r.repo),
-          (d.features?.runs || []).map((r) => r.repo),
-        ),
-    ),
-  ]
-    .filter(Boolean)
-    .sort();
+  const repos = [...new Set(d.sessions.map((s) => s.repo).concat((d.orca.runs || []).map((r) => r.repo)))].filter(Boolean).sort();
   const sel = $("#f-repo");
   sel.innerHTML = '<option value="">Mọi repo</option>' + repos.map((r) => `<option${r === C.state.repo ? " selected" : ""}>${esc(r)}</option>`).join("");
   $("#range").value = String(C.state.days);
@@ -65,7 +52,6 @@ function render() {
   const S = sessionsF();
   const view = views.find((v) => !v.hidden)?.id || "tk-tong-quan";
   if (view === "tk-tong-quan") renderOverview(S);
-  else if (view === "tk-features") renderFeatures(sessionsF(true));
   else if (view === "tk-theo-repo") {
     renderOverall(S);
     renderRoles(S);
@@ -77,7 +63,7 @@ function render() {
     renderSkills(S);
     renderSearch(S);
     renderRtkCommands();
-  } else if (view === "tk-cach-tinh") renderMethodology(d.sources);
+  }
 }
 
 /* ---------- cross filter ---------- */
@@ -247,9 +233,7 @@ document.addEventListener("visibilitychange", () => {
 
 /* Sub-views inside the Token tab: hidden views measure 0 px wide, so redraw at the real width when one opens. */
 const views = [...document.querySelectorAll(".dash-view")];
-const viewBtns = [...document.querySelectorAll("#tk-nav [data-view]")];
-const VKEY = "team-app:token-view";
-export function showView(id, { hash = true } = {}) {
+export function showView(id) {
   if (id === "tk-skills" || id === "tk-search") id = "tk-agents-tools";
   if (id === "tk-toan-dien" || id === "tk-theo-vai") id = "tk-theo-repo";
   if (id === "tk-runs" || id === "tk-dang-chay") id = "tk-theo-repo";
@@ -269,36 +253,12 @@ export function showView(id, { hash = true } = {}) {
   });
   $(".dash-head").hidden = id === "tk-cli-tools";
   if (id === "tk-cli-tools") showCliTools();
-  viewBtns.forEach((b) => {
-    const on = b.dataset.view === id;
-    if (b.tagName === "A") {
-      if (on) b.setAttribute("aria-current", "page");
-      else b.removeAttribute("aria-current");
-    } else b.setAttribute("aria-pressed", String(on));
-  });
-  try {
-    localStorage.setItem(VKEY, id);
-  } catch {}
-  if (hash && location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   if (C.state.data) render();
 }
-viewBtns.forEach((b) =>
-  b.addEventListener("click", (e) => {
-    e.preventDefault();
-    showView(b.dataset.view);
-  }),
-);
 let started = false;
-/* Called when the Token tab opens; el is the hash target inside it, if any. */
+/* Opens the view `el` sits in (the panel passes the tab's section); the first call starts the load and refresh timer. */
 export function show(el) {
-  const v = el?.closest?.(".dash-view");
-  let id = v ? v.id : null;
-  if (!id) {
-    try {
-      id = localStorage.getItem(VKEY);
-    } catch {}
-  }
-  showView(id || views[0].id, { hash: !!v || false });
+  showView(el?.closest?.(".dash-view")?.id || views[0].id);
   if (!started) {
     started = true;
     setTimer();

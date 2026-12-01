@@ -1,48 +1,17 @@
 // Hosts the ledger in the plugin worker: ingest (one pass now, one every 60 s, one soon after agent or
-// workspace events), the dashboard API and web UI plus GET /health on 127.0.0.1:4747 (kept retrying while
-// another server holds it).
+// workspace events) and the in-process dashboard API the panel's requests read. It opens no port (ADR 0002).
 //
-// The modules come from the plugin's own folders (../ledger, ../dashboard-web), never from outside it. They are Node-typed and Orca's plugin types carry no Node typings, so they are
+// The modules come from the plugin's own folders (../ledger), never from outside it. They are Node-typed and Orca's plugin types carry no Node typings, so they are
 // loaded by a computed specifier (tsc does not follow it) and typed by ledger/types.ts, which needs none.
-import type { ApiModule, HttpApi, IngestApi, Pass, Status } from '../ledger/types.ts'
+import type { ApiModule, IngestApi, Pass, Status } from '../ledger/types.ts'
 
 export type { Pass, Status }
-/** The dashboard's port: the API, the web UI and /health all answer here. */
-export const API_PORT = 4747
 type Env = { process?: { env: Record<string, string | undefined> } }
 const env = (name: string) => (globalThis as Env).process?.env[name]
 
-/** What is listening: the port when bound, or waiting because another server holds it, and failures. */
-export type Net = { bound: number[]; busy: number[]; error?: string; apiError?: string }
-const noNet: Net = { bound: [], busy: [] }
-
-export function health(s: Status | undefined, net: Net = noNet) {
-  if (!s) return { ok: false, error: 'ledger ingest is not running' }
-  const pass = s.lastPass
-  return {
-    ok: !!pass && pass.errors.length === 0 && s.lock === 'held',
-    host: s.host,
-    node: s.node,
-    pid: s.pid,
-    startedAt: s.startedAt,
-    home: s.home,
-    lock: s.lock,
-    lockedBy: s.lockedBy,
-    running: s.running,
-    passes: s.passes,
-    lastPass: pass && {
-      reason: pass.reason,
-      startedAt: pass.startedAt,
-      finishedAt: pass.finishedAt,
-      ms: pass.ms,
-      timings: pass.timings,
-      errors: pass.errors.slice(0, 20),
-      errorCount: pass.errors.length,
-    },
-    counts: s.counts,
-    error: s.lastError,
-    listening: { bound: net.bound, waiting: net.busy, error: net.error, apiError: net.apiError },
-  }
+/** What a test or a status line can see of the host: the ingest status and why the API did not start, if it did not. */
+export function hostStatus(): { ingest?: Status; apiError?: string; apiReady: boolean } {
+  return { ingest: ingest?.status(), apiError, apiReady: !!apiRoutes }
 }
 
 type Api = {
@@ -61,13 +30,11 @@ export const setModuleLoader = (fn?: (file: string) => Promise<unknown>) => {
   loader = fn ?? importFile
 }
 const load = <T>(file: string): Promise<T> => loader(file) as Promise<T>
-const pathOf = (url: URL) => decodeURIComponent(url.pathname).replace(/\/$/, '')
 
-let listener: Closing | undefined
 let apiHandle: Closing | undefined
 let apiRoutes: Record<string, Handler> | undefined
 let ingest: IngestApi | undefined
-let net: Net = { bound: [], busy: [] }
+let apiError: string | undefined
 /** Test hook: replaces the in-process API as the source of the Tasks snapshot. */
 let override: ((days: number) => Promise<Record<string, unknown>>) | undefined
 /** Test hook: replaces the API's routes, to drive the route-to-panel error conversion. */
@@ -94,7 +61,7 @@ export function describeFailure(status: number, body: string): string {
 /** One GET of the in-process API (no network hop): the status and the body text. */
 async function callApi(pathWithQuery: string): Promise<{ status: number; body: string }> {
   const route = apiRoutes?.[pathWithQuery.split('?')[0]]
-  if (!route) return { status: 0, body: net.apiError ?? 'chưa khởi động' }
+  if (!route) return { status: 0, body: apiError ?? 'chưa khởi động' }
   const res = (await route({ method: 'GET', headers: { host: '127.0.0.1' } }, new URL('http://127.0.0.1' + pathWithQuery))) as Response
   return { status: res.status, body: await res.text() }
 }
@@ -114,6 +81,16 @@ export async function skillDoc(name: string): Promise<Record<string, unknown>> {
   return JSON.parse(body) as Record<string, unknown>
 }
 
+/** The discovered CLI tools for the panel's CLI tools tab (`/api/cli-tools`). */
+export async function cliTools(): Promise<Record<string, unknown>> {
+  const { status, body } = await callApi('/api/cli-tools')
+  if (status !== 200)
+    throw Object.assign(new Error(status ? describeFailure(status, body) : `Dashboard API chưa sẵn sàng (${body}).`), {
+      code: status ? 'http_' + status : 'offline',
+    })
+  return JSON.parse(body) as Record<string, unknown>
+}
+
 /** Activation and shutdown run one after another on this chain, so neither can start while the other drains. */
 let chain: Promise<void> = Promise.resolve()
 let generation = 0
@@ -127,20 +104,18 @@ function enqueue(step: () => Promise<void>): Promise<void> {
 const disabled = () => env('TEAM_DASHBOARD_NO_LEDGER') === '1'
 
 /**
- * Stops what a running host holds, in order: the listener, then the API's worker, then ingest (drain, release).
+ * Stops what a running host holds, in order: the API's worker, then ingest (drain, release).
  * Every step is attempted even if an earlier one fails; the first failure is rethrown afterwards. Safe to call twice.
  */
 async function teardown() {
-  const l = listener,
-    a = apiHandle,
+  const a = apiHandle,
     i = ingest
-  listener = undefined
   apiHandle = undefined
   apiRoutes = undefined
   ingest = undefined
-  net = { bound: [], busy: [] }
+  apiError = undefined
   const failures: unknown[] = []
-  for (const stop of [() => l?.close(), () => a?.close(), () => i?.stop()]) {
+  for (const stop of [() => a?.close(), () => i?.stop()]) {
     try {
       await stop()
     } catch (e) {
@@ -161,73 +136,33 @@ export function run(orca: Api): Promise<void> {
   return enqueue(async () => {
     if (disabled()) return
     try {
-      // The port comes first: a bad override must fail before anything is started.
-      const raw = env('TEAM_DASHBOARD_PORT')
-      const port = raw === undefined || raw === '' ? API_PORT : Number(raw)
-      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`TEAM_DASHBOARD_PORT must be a port number, got "${raw}"`)
       // Modules first, before any resource is opened: the optional API import can fail or be slow, and a
       // deactivation that arrives meanwhile must find nothing started.
       const optional = load<ApiModule>('api.ts').then(
         (m) => ({ m }),
         (e: unknown) => ({ e }),
       )
-      const [ing, ht, api] = await Promise.all([load<IngestApi>('ingest.ts'), load<HttpApi>('http.ts'), optional])
+      const [ing, api] = await Promise.all([load<IngestApi>('ingest.ts'), optional])
       if (cancelled()) return
       await teardown() // the previous activation's host, if it got as far as starting one
       if (cancelled()) return
-      const mynet: Net = (net = { bound: [], busy: [] })
       ingest = ing
       const state = ing.start({
         host: 'orca-plugin',
         onPass: (p: Pass) => orca.log(`ledger pass (${p.reason}) ${p.ms} ms, ${p.errors.length} errors${p.errors[0] ? `: ${p.errors[0]}` : ''}`),
       })
-      // The dashboard API is a separate concern: if its module cannot load or it cannot start, ingest and /health still run.
-      let routes: Record<string, Handler> = {}
+      // The dashboard API is a separate concern: if its module cannot load or it cannot start, ingest still runs.
       try {
         if ('e' in api) throw api.e
-        const web = pathOf(here('../dashboard-web'))
         const e = (globalThis as Env).process!.env
-        e.AGENT_DASHBOARD_WEB ||= web
         e.AGENT_TEAM_HOME ||= `${env('HOME') ?? ''}/.agents/teams`
         const created = api.m.createApi(state.home)
         apiHandle = created
-        routes = created.routes as Record<string, Handler>
-        apiRoutes = routes
+        apiRoutes = created.routes as Record<string, Handler>
       } catch (e) {
-        mynet.apiError = String(e).split('\n')[0]
-        orca.log(`dashboard API not started: ${mynet.apiError}`)
+        apiError = String(e).split('\n')[0]
+        orca.log(`dashboard API not started: ${apiError}`)
       }
-      const retryMs = Number(env('TEAM_DASHBOARD_RETRY_MS')) || 5000
-      // The handle is kept the moment it exists, so shutdown and a failed startup can always close it.
-      // While another server holds the port the listener retries.
-      listener = ht.serve(
-        { '/health': () => health(ing.status(), mynet), ...routes },
-        {
-          port,
-          retryMs,
-          onError: (err) => {
-            const code = err.code ?? String(err)
-            if (code === 'EADDRINUSE') {
-              if (mynet.busy.includes(port)) return // still held: the retry is not news
-              mynet.busy.push(port)
-              orca.log(`listener ${port} ${code}`)
-              return
-            }
-            // Anything but a busy port is terminal: tear the whole activation down through the lifecycle chain.
-            mynet.error = `${port} ${code}`
-            orca.log(`listener ${port} ${code}: tearing the host down`)
-            // Only this activation's host is cleaned up: when a newer activation (or a shutdown) exists, it owns the
-            // cleanup (it tears down what is left before it starts), and running ours now could close its listener.
-            void enqueue(async () => {
-              if (!cancelled()) await teardown()
-            }).catch((again) => orca.log(`teardown after the listener error failed: ${again}`))
-          },
-          onListening: () => {
-            mynet.busy = mynet.busy.filter((p) => p !== port)
-            if (!mynet.bound.includes(port)) mynet.bound.push(port)
-          },
-        },
-      )
       for (const event of ['agent.status.changed', 'workspace.created', 'workspace.removed'])
         orca.events.on(event, () => {
           if (!cancelled()) ing.trigger(event)
@@ -243,7 +178,7 @@ export function run(orca: Api): Promise<void> {
   })
 }
 
-/** Deactivates: cancels an activation still loading, then (after any step ahead of it) stops the listener, the API and ingest. Overlapping calls finish in order. */
+/** Deactivates: cancels an activation still loading, then (after any step ahead of it) stops the API and ingest. Overlapping calls finish in order. */
 export function shutdown(): Promise<void> {
   generation++
   return enqueue(teardown)

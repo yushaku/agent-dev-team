@@ -24,7 +24,7 @@ export type Options = {
   debounceMs?: number;
   /** Least spacing between the starts of two passes that events ask for, ms. */
   minGapMs?: number;
-  /** Label written into the lock info and /health, e.g. "orca-plugin" or "launchd". */
+  /** Label written into the lock info, e.g. "orca-plugin" or "launchd". */
   host?: string;
   onPass?: (pass: Pass) => void;
   onState?: (state: Status) => void;
@@ -36,19 +36,7 @@ export type IngestApi = {
   trigger(reason?: string): void;
 };
 export type Route = (req: { url?: string; method?: string }, url: URL) => unknown | Promise<unknown>;
-export type HttpApi = {
-  serve(
-    routes: Record<string, Route>,
-    options?: {
-      port?: number;
-      host?: string;
-      retryMs?: number;
-      onError?: (error: Error & { code?: string }) => void;
-      onListening?: () => void;
-    },
-  ): { close(): Promise<void> };
-};
-/** createApi (api.ts): the dashboard's routes, for mounting next to /health; close() stops its worker. */
+/** createApi (api.ts): the dashboard's in-process routes; close() stops its worker. */
 export type ApiModule = {
   createApi(home: string): { routes: Record<string, Route>; close(): Promise<void> };
 };
