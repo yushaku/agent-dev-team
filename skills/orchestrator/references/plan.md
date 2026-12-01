@@ -6,6 +6,9 @@
 2. Get repo facts from a read-only fresh-context subagent or a Support Engineer Task without a worktree, and plan from its summary.
 3. Ask per `gates.md` "Asking in rounds"; record numbered PO decisions in `decisions.md`. Personal-data capabilities also use `skills/team-builder/references/data.md` "Personal data". UI tickets record the recommended reference or pattern, action placement, empty/error/loading states and mobile placement (pinned bottom, inline or sheet).
 4. Commit grill's glossary and ADRs as one `docs` commit in the feature worktree. `to-spec` writes `.team/<feature>/spec.md` with test seams; `to-tickets` writes `NN-<slug>.md` in `matt.tracker`, blockers first, with `Blocked by:` and no `Status:`.
+   Check every acceptance criterion before Gate 1:
+   - **Provable behaviour:** a test, measurement or rendered check proves it; grep or search results are supporting evidence only. Bad: "no `console.log` left (grep)". Good: "unknown event type returns an error result (test)".
+   - **Named owner:** tag each criterion `[Builder]`, `[Orchestrator]` (servers, browser, screenshots, installed-plugin checks outside the worker sandbox) or `[PO]` (human check). Bad: Builder criterion "panel screenshot matches". Good: `[Orchestrator]` "panel screenshot shows the Gate list".
 5. Gate 1 per `gates.md`. Then compact or write the handoff, create one Task per ticket and a dependency per blocking edge; Orca owns status.
 
 ## Team decisions

@@ -20,6 +20,7 @@ description: "Use only when an Orchestrator Task assigns the Builder role or the
 - **Prototype:** unmerged `prototype/<name>`, served in `DEV`; report verdict and retain only the validated decision on main.
 - **Ask first:** use Orchestrator `ask` before unresolved product/design decisions, shared-contract/schema/dependency changes or edits outside the ticket.
 - **Code search:** follow repo indexing rules; CodeGraph for structure, `rg` for literals/config/unindexed files; sync the index after large edits.
+- **Criteria:** prove each `[Builder]` (or untagged) criterion by a test, measurement or rendered check; grep alone never counts. `[Orchestrator]` and `[PO]` criteria are not yours: list them under Leftovers. A `[Builder]` criterion you cannot run: `ask` the Orchestrator.
 - **Evidence:** `## Evidence` includes failing-before/passing-after output, performance/size measurements and the `team verify` lines. Later commits require a fresh `team verify`; raw output stays in `.team/<feature>/logs/`.
 - Stage explicit paths from `git status --short`, never `git add -A`. No merge, release, deploy or shared-branch force-push.
 
