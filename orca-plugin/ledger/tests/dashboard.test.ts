@@ -5,9 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, unlinkSync, mkdirSync } from 'node:fs';
 import { hostname, tmpdir, type as osType } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer, get } from 'node:http';
-import { once } from 'node:events';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../store.ts';
 import { ingestFile } from '../files.ts';
@@ -22,8 +20,7 @@ import { discover } from '../commands.ts';
 import { skillDoc } from '../metadata.ts';
 import { calls, now } from './orca-run-calls.ts';
 
-const web = resolve(import.meta.dirname, '../../dashboard-web'),
-  fixtures = join(import.meta.dirname, 'fixtures/branch-switch');
+const fixtures = join(import.meta.dirname, 'fixtures/branch-switch');
 function scratch(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'api-golden-'));
   const store = new Store(root);
@@ -95,34 +92,17 @@ test('JCode and Hermes use the Python parser contract', (t) => {
   const expected = golden<[...Parameters<typeof parseHermes>, unknown]>('hermes-contract', root);
   assert.deepEqual(parseHermes(expected[0], expected[1]), expected[2]);
 });
-test('HTTP handler serves the web bundle and local endpoints', async (t) => {
+test('the in-process routes answer the panel: data, skill documents and CLI tools, and nothing else', async (t) => {
   const { store, root } = scratch(t);
-  const api = createApi(store),
-    server = createServer(api);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(async () => {
-    await api.close();
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-  });
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const base = 'http://127.0.0.1:' + address.port;
-  for (const path of ['/', '/js/main.js', '/vendor/marked.min.js'])
-    assert.deepEqual(Buffer.from(await (await fetch(base + path)).arrayBuffer()), readFileSync(join(web, path === '/' ? 'index.html' : path)));
-  assert.equal(
-    await new Promise((done) =>
-      get(base + '/api/data', { headers: { Host: 'example.com' } }, (r) => {
-        r.resume();
-        done(r.statusCode);
-      }),
-    ),
-    403,
-  );
-  assert.equal((await fetch(base + '/api/team/skill?name=..')).status, 400);
-  assert.equal((await fetch(base + '/api/agent/run?id=unknown')).status, 404);
-  assert.equal((await (await fetch(base + '/api/data?days=200')).json()).days, 90);
+  const api = createApi(store);
+  t.after(() => api.close());
+  const get = (path: string) => {
+    const route = api.routes[path.split('?')[0]];
+    return route ? route({ method: 'GET' }, new URL('http://x' + path)) : undefined;
+  };
+  assert.deepEqual(Object.keys(api.routes).sort(), ['/api/cli-tools', '/api/data', '/api/team/skill']);
+  assert.equal(((await get('/api/team/skill?name=..')) as Response).status, 400);
+  assert.equal((await ((await get('/api/data?days=200')) as Response).json()).days, 90);
   const p = join(root, 'bin');
   mkdirSync(p);
   writeFileSync(join(p, 'hello'), 'test', { mode: 0o755 });

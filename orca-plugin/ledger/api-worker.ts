@@ -2,7 +2,6 @@ import { parentPort, Worker, workerData } from 'node:worker_threads';
 import { Store } from './store.ts';
 import { projections, projectionStatus } from './derived.ts';
 import { build } from './dashboard.ts';
-import { runDetail, summary, markdown } from './insights.ts';
 import { skillDoc } from './metadata.ts';
 import { skillRoots } from './registry.ts';
 import { GitMetrics } from './git-metrics.ts';
@@ -79,11 +78,7 @@ async function answer(url: string) {
     snapshots.set(days, snap);
     if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
   }
-  if (pathname === '/api/data') return [200, json, snap.body];
-  const data = JSON.parse(snap.body);
-  const result = pathname === '/api/agent/run' ? runDetail(data, q.get('id')) : summary(data, q);
-  if (!result) return [404, plain, 'unknown run id'];
-  return q.get('format') === 'json' ? [200, json, JSON.stringify(result)] : [200, 'text/markdown; charset=utf-8', markdown(result)];
+  return [200, json, snap.body];
 }
 parentPort!.on('message', async ({ id, url }) => {
   try {

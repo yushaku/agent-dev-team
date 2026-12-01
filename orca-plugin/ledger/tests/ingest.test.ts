@@ -580,6 +580,15 @@ test('round-one ledger migrates in place and checks the archived cursor tail', a
 
 const here = new URL('.', import.meta.url).pathname;
 const nodeBin = process.execPath;
+/** What the plugin host says about itself (it opens no port: its status comes from the module). Null when no ingest runs. */
+async function probe() {
+  const { hostStatus } = await import('../../src/ledger-host.ts');
+  const st = hostStatus().ingest;
+  if (!st) return null;
+  return { ok: !!st.lastPass && st.lastPass.errors.length === 0 && st.lock === 'held', lock: st.lock, host: st.host, startedAt: st.startedAt };
+}
+/** The host must never hold a TCP listener: no server handle is alive in this process. */
+const noListener = (message: string) => assert.ok(!process.getActiveResourcesInfo().includes('TCPServerWrap'), message);
 async function holder(home: string) {
   const child = spawn(nodeBin, [join(here, 'lock-child.ts'), home], { stdio: ['pipe', 'pipe', 'inherit'] });
   const [line] = await once(child.stdout, 'data');
@@ -587,14 +596,13 @@ async function holder(home: string) {
 }
 
 test('a host test that fails an assertion still tears the host down and its process exits within the deadline', async (t) => {
-  const port = 20000 + Math.floor(Math.random() * 20000);
   const home = mkdtempSync(join(tmpdir(), 'teardown-parent-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const { NODE_TEST_CONTEXT: _inherited, ...env } = process.env; // a child of the runner would otherwise report as a subtest
   const started = Date.now();
   // Own process group: the runner spawns the test file as a grandchild, and a deadline kill must reach it too.
   const child = spawn(nodeBin, ['--test', '--test-timeout=30000', join(here, 'teardown-child.ts')], {
-    env: { ...env, CHILD_PORT: String(port) },
+    env,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -619,14 +627,9 @@ test('a host test that fails an assertion still tears the host down and its proc
   assert.equal(out.signal, null, 'the process exited by itself, not killed at the deadline');
   assert.ok(Date.now() - started < 30_000, 'it exited well inside the deadline');
   assert.notEqual(out.code, 0, 'the forced failure fails the run');
-  assert.match(out.stdout, /HOST-READY/, 'the host was live (listener, held lock, ready API) before the failure: ' + out.stdout.slice(-600));
+  assert.match(out.stdout, /HOST-READY/, 'the host was live (held lock, ready API) before the failure: ' + out.stdout.slice(-600));
   assert.doesNotMatch(out.stdout, /HOST-NOT-UP/);
   assert.match(out.stdout, /FORCED-FAILURE/, 'the failure comes from the forced assertion');
-  await assert.rejects(
-    fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) }),
-    (e: Error & { cause?: { code?: string } }) => e.cause?.code === 'ECONNREFUSED',
-    'the port is released: connections are refused, not timed out',
-  );
 });
 
 test('start() ingests under a lock, trigger() coalesces to one pass, stop() releases', async (t) => {
@@ -809,52 +812,16 @@ test('stop() twice during a delayed Orca call drains once, releases the lock las
   (got as { held: { release(): void } }).held.release();
 });
 
-test('http: bad URL is 400, inherited names are 404, a failing route is 500, POST is 405', async (t) => {
-  const { serve } = await import('../http.ts');
-  const hits: string[] = [];
-  const srv = serve(
-    {
-      '/ok': () => ({ ok: true }),
-      '/boom': () => {
-        throw new Error('nope');
-      },
-    },
-    { port: 0, onListening: () => hits.push('up') },
-  );
-  t.after(() => srv.close());
-  for (let i = 0; i < 100 && !srv.server.listening; i++) await sleep(10);
-  const { port } = srv.server.address() as { port: number };
-  const get = (path: string, method = 'GET') =>
-    new Promise<{ status: number; body: string }>((resolve) => {
-      import('node:http').then(({ request }) => {
-        const r = request({ port, host: '127.0.0.1', path, method }, (res) => {
-          let b = '';
-          res.on('data', (d) => (b += d));
-          res.on('end', () => resolve({ status: res.statusCode!, body: b }));
-        });
-        r.end();
-      });
-    });
-  assert.equal((await get('/ok')).status, 200);
-  assert.equal((await get('/boom')).status, 500);
-  assert.equal((await get('/constructor')).status, 404);
-  assert.equal((await get('/__proto__')).status, 404);
-  assert.equal((await get('/ok', 'POST')).status, 405);
-  assert.equal((await get('/nothing')).status, 404);
-  assert.ok([200, 400, 404].includes((await get('//[bad')).status)); // never hangs or crashes
-});
-
-test('plugin host: deactivating during activation starts nothing; a later activation serves /health and shuts down clean', async (t) => {
+test('plugin host: deactivating during activation starts nothing; a later activation runs ingest with no listener and shuts down clean', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'plugin-host');
-  const port = 20000 + Math.floor(Math.random() * 20000);
   const saved = { ...process.env };
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home, TEAM_DASHBOARD_PORT: String(port) });
+  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home });
   f.defer(() => {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
   });
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
+  const { run, shutdown, dashboardData, skillDoc, cliTools, hostStatus } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   const listeners: Record<string, () => void> = {};
   const orca = {
@@ -866,77 +833,72 @@ test('plugin host: deactivating during activation starts nothing; a later activa
       },
     },
   };
-  const probe = () =>
-    fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) }).then(
-      (r) => r.json(),
-      () => null,
-    );
   // Deactivate while the modules are still loading.
   const first = run(orca);
   await shutdown();
   await first;
-  assert.equal(await probe(), null, 'the cancelled activation never bound the port');
+  assert.equal(await probe(), null, 'the cancelled activation never started ingest');
   assert.equal(existsSync(join(home, 'ingest.lock.db')), false, 'and never touched the ledger');
   // A later activation works, and a reload (shutdown + run) hands the lock over.
   await run(orca);
-  let health: { ok: boolean; host: string; node: string; lock: string } | null = null;
-  for (let i = 0; i < 200 && !health?.ok; i++) {
+  let now = await probe();
+  for (let i = 0; i < 200 && !now?.ok; i++) {
     await sleep(25);
-    health = await probe();
+    now = await probe();
   }
-  assert.equal(health?.host, 'orca-plugin');
-  assert.equal(health?.lock, 'held');
-  assert.deepEqual((health as { listening?: { bound: number[] } } | null)?.listening?.bound, [port], 'the listener is bound (health says so)');
+  assert.equal(now?.host, 'orca-plugin');
+  assert.equal(now?.lock, 'held');
+  noListener('the running host holds no listener');
+  // The panel's three requests are answered in process.
+  let data: Record<string, unknown> | undefined;
+  for (let i = 0; i < 100 && !data; i++) {
+    data = await dashboardData(7).catch(() => undefined);
+    if (!data) await sleep(100);
+  }
+  assert.equal(data?.days, 7, 'tasks.open reads the snapshot');
+  assert.equal((await skillDoc('team-builder')).name, 'team-builder', 'team.skill reads a skill document');
+  assert.ok(Array.isArray((await cliTools()).tools), 'cli.tools reads the inventory');
   assert.ok(listeners['agent.status.changed'] && listeners['workspace.created'] && listeners['workspace.removed']);
   await shutdown();
   assert.equal(await probe(), null);
+  noListener('and none after shutdown');
+  assert.equal(hostStatus().apiReady, false, 'the API is no longer ready after shutdown');
+  await assert.rejects(dashboardData(7), /chưa sẵn sàng/, 'the panel is told the dashboard is offline');
   await run(orca);
   for (let i = 0; i < 200 && !(await probe())?.ok; i++) await sleep(25);
   assert.equal((await probe())?.lock, 'held');
   await shutdown();
 });
 
-test('plugin host: a failed startup shows in /health', async (t) => {
+test('plugin host: a failed startup is visible in the host status and the log', async (t) => {
   const f = fixture(t);
   const saved = { ...process.env };
-  const port = 20000 + Math.floor(Math.random() * 20000);
   // An unwritable home makes the ledger refuse to start its pass; a missing ledger module would fail the same way.
-  Object.assign(process.env, f.env, {
-    AGENT_LEDGER_HOME: '/proc/definitely/not/writable',
-    TEAM_DASHBOARD_PORT: String(port),
-  });
+  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: '/proc/definitely/not/writable' });
   f.defer(() => {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
   });
   const { run, shutdown } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
-  const orca = { log() {}, host: { call: async () => {} }, events: { on() {} } };
-  await run(orca);
+  const logs: string[] = [];
+  await run({ log: (m: string) => void logs.push(m), host: { call: async () => {} }, events: { on() {} } });
   try {
-    // The listener still serves /health, and it says the ledger is not running.
-    let health: { ok: boolean; error?: string } | null = null;
-    for (let i = 0; i < 100 && !health; i++) {
+    let now = await probe();
+    for (let i = 0; i < 100 && !now; i++) {
       await sleep(25);
-      health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) }).then(
-        (r) => r.json(),
-        () => null,
-      );
+      now = await probe();
     }
-    assert.equal(health?.ok, false, 'the failed start is visible in /health');
+    for (let i = 0; i < 100 && !logs.some((l) => l.includes('1 errors')); i++) await sleep(25);
+    assert.equal(now?.ok, false, 'the failed start is visible in the host status');
+    assert.ok(
+      logs.some((l) => /ledger pass .* [1-9]\d* errors/.test(l)),
+      logs.join(' | '),
+    );
+    noListener('and it holds no listener');
   } finally {
     await shutdown();
   }
-});
-
-test('http: close() right after serve() leaves no listener behind', async () => {
-  const { serve } = await import('../http.ts');
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  const srv = serve({ '/ok': () => 1 }, { port });
-  await srv.close();
-  await sleep(100);
-  assert.equal(srv.server.listening, false);
-  await assert.rejects(fetch(`http://127.0.0.1:${port}/ok`, { signal: AbortSignal.timeout(500) }));
 });
 
 test('a leftover ingest.lock file from an older build is removed once the lock is held, and ingest runs', async (t) => {
@@ -1047,12 +1009,11 @@ test('scheduler: event passes keep their spacing at dispatch even when a slow pa
   }
 });
 
-test('plugin host: a second activation without a shutdown replaces the first cleanly (one listener, one ingest, old handlers inert)', async (t) => {
+test('plugin host: a second activation without a shutdown replaces the first cleanly (one ingest, old handlers inert)', async (t) => {
   const f = fixture(t);
   const home = join(f.root, 'twice');
-  const port = 20000 + Math.floor(Math.random() * 20000);
   const saved = { ...process.env };
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home, TEAM_DASHBOARD_PORT: String(port) });
+  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home });
   f.defer(() => {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
@@ -1077,11 +1038,6 @@ test('plugin host: a second activation without a shutdown replaces the first cle
   };
   const one = make(),
     two = make();
-  const probe = () =>
-    fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) }).then(
-      (r) => r.json(),
-      () => null,
-    );
   await run(one.orca);
   for (let i = 0; i < 200 && !(await probe())?.ok; i++) await sleep(25);
   assert.equal((await probe())?.lock, 'held');
@@ -1095,9 +1051,9 @@ test('plugin host: a second activation without a shutdown replaces the first cle
   one.handlers['agent.status.changed']();
   await sleep(300);
   assert.equal(status()!.passes, passes, "the first activation's event handler does nothing now");
-  await shutdown(); // closes only the live listener, and it is the only one
-  await sleep(100);
-  assert.equal(await probe(), null, 'no listener is left on the port');
+  await shutdown();
+  assert.equal(await probe(), null, 'nothing is left running');
+  noListener('and no listener');
 });
 
 /** An Orca stand-in whose first task-list call stalls until the gate file is removed (later calls do not). */
@@ -1119,9 +1075,8 @@ function stalled(f: ReturnType<typeof fixture>) {
 }
 function hostFixture(f: ReturnType<typeof fixture>, name: string) {
   const home = join(f.root, name);
-  const port = 20000 + Math.floor(Math.random() * 20000);
   const saved = { ...process.env };
-  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home, TEAM_DASHBOARD_PORT: String(port) });
+  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: home });
   f.defer(() => {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
@@ -1132,12 +1087,7 @@ function hostFixture(f: ReturnType<typeof fixture>, name: string) {
     host: { call: async () => {} },
     events: { on() {} },
   });
-  const probe = () =>
-    fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(500) }).then(
-      (r) => r.json(),
-      () => null,
-    );
-  return { home, port, logs, make, probe };
+  return { home, logs, make, probe };
 }
 
 test('plugin host: shutdown and a new activation overlapping a delayed pass run in order, and the activation is not lost', async (t) => {
@@ -1201,34 +1151,11 @@ test('plugin host: two overlapping shutdowns both wait for the drain, in order',
   unlinkSync(gate);
   await Promise.all([a, b]);
   assert.deepEqual(order, ['a', 'b']);
-  assert.equal(await h.probe(), null, 'the listener is closed');
+  assert.equal(await h.probe(), null, 'ingest is stopped');
   const { acquire } = await import('../lock.ts');
   const got = acquire(h.home, 'after');
   assert.ok('held' in got, 'the lock is free');
   (got as { held: { release(): void } }).held.release();
-});
-
-test('http: a non-loopback Host is 403 on every route, /health and unknown paths included', async (t) => {
-  const { serve } = await import('../http.ts');
-  const { request } = await import('node:http');
-  const srv = serve({ '/health': () => ({ ok: true }) }, { port: 0 });
-  t.after(() => srv.close());
-  for (let i = 0; i < 100 && !srv.server.listening; i++) await sleep(10);
-  const { port } = srv.server.address() as { port: number };
-  const status = (path: string, host: string) =>
-    new Promise<number>((resolve) => {
-      request({ port, host: '127.0.0.1', path, headers: { Host: host } }, (res) => {
-        res.resume();
-        resolve(res.statusCode!);
-      }).end();
-    });
-  assert.equal(await status('/health', 'example.com'), 403);
-  assert.equal(await status('/health', 'evil.test:4748'), 403);
-  assert.equal(await status('/nothing', 'example.com'), 403);
-  assert.equal(await status('/health', `localhost:${port}`), 200);
-  assert.equal(await status('/health', `127.0.0.1:${port}`), 200);
-  assert.equal(await status('/health', '[::1]:4748'), 200);
-  assert.equal(await status('/health', '127.0.0.1.evil.test'), 403);
 });
 
 test('lock: only a missing ingest.lock is ignored; any other failure to remove it fails the acquire and frees the connection', async (t) => {
@@ -1249,16 +1176,9 @@ test('lock: only a missing ingest.lock is ignored; any other failure to remove i
 
 /** The environment a host test needs: its own ledger home and port, the repo as team root, restored afterwards. */
 function hostEnv(f: ReturnType<typeof fixture>, extra: Record<string, string> = {}) {
-  const port = 20000 + Math.floor(Math.random() * 20000);
   const saved = { ...process.env };
   const repo = join(here, 'fixtures/team');
-  Object.assign(
-    process.env,
-    f.env,
-    { AGENT_LEDGER_HOME: join(f.root, 'ledger-host'), TEAM_DASHBOARD_PORT: String(port), AGENT_TEAM_HOME: repo, TEAM_DASHBOARD_RETRY_MS: '200' },
-    extra,
-  );
-  delete process.env.AGENT_DASHBOARD_WEB; // the host must point it at its own bundle
+  Object.assign(process.env, f.env, { AGENT_LEDGER_HOME: join(f.root, 'ledger-host'), AGENT_TEAM_HOME: repo }, extra);
   f.defer(() => {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
@@ -1269,188 +1189,35 @@ function hostEnv(f: ReturnType<typeof fixture>, extra: Record<string, string> = 
     host: { call: async () => {} },
     events: { on() {} },
   };
-  const get = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(15000) });
-  const up = () =>
-    get('/health').then(
-      (r) => r.ok,
-      () => false,
-    );
-  const withHost = async (path: string, host: string) => {
-    // fetch may not set Host; http.request can
-    const { request } = await import('node:http');
-    return new Promise<number>((resolve, reject) => {
-      request({ port, host: '127.0.0.1', path, headers: { Host: host } }, (res) => {
-        res.resume();
-        resolve(res.statusCode!);
-      })
-        .on('error', reject)
-        .end();
-    });
-  };
-  return { port, logs, orca, get, up, withHost, repo };
+  const up = async () => !!(await probe())?.ok;
+  return { logs, orca, up, repo };
 }
 
-test('plugin host: one listener serves the dashboard, waits for a busy port, and shuts down in order', async (t) => {
+test('plugin host: an API request in flight during shutdown does not hang the shutdown', async (t) => {
   const f = fixture(t);
   const h = hostEnv(f);
-  // Another server holds the port first.
-  const { createServer } = await import('node:http');
-  const squatter = createServer((_, res) => res.end('other')).listen(h.port, '127.0.0.1');
-  f.defer(() => squatter.close());
-  await once(squatter, 'listening');
-  const { run, shutdown, dashboardData } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  await run(h.orca);
-  try {
-    for (let i = 0; i < 100 && !h.logs.some((l) => l.includes(`listener ${h.port} EADDRINUSE`)); i++) await sleep(25);
-    assert.ok(
-      h.logs.some((l) => l.includes(`listener ${h.port} EADDRINUSE`)),
-      h.logs.join(' | '),
-    );
-    assert.equal(await (await h.get('/')).text(), 'other', 'the port still belongs to the other server');
-    squatter.close();
-    await once(squatter, 'close');
-    for (let i = 0; i < 300 && !(await h.up()); i++) await sleep(50);
-    assert.equal((await h.get('/health')).status, 200, 'the port is taken over once it is free');
-    const health = (await (await h.get('/health')).json()) as { listening: { bound: number[]; waiting: number[] } };
-    assert.deepEqual(health.listening.bound, [h.port]);
-    assert.deepEqual(health.listening.waiting, []);
-    // Every dashboard route answers on the one port: index.html equals the packaged bundle byte for byte.
-    const index = await h.get('/');
-    assert.equal(index.status, 200);
-    assert.equal(Buffer.compare(Buffer.from(await index.arrayBuffer()), readFileSync(join(here, '../../dashboard-web/index.html'))), 0);
-    for (const path of ['/js/dash.js', '/vendor/marked.min.js', '/css/app.css']) assert.equal((await h.get(path)).status, 200, path);
-    let data = await h.get('/api/data?days=7');
-    for (let i = 0; i < 100 && data.status === 503; i++) {
-      await sleep(100);
-      data = await h.get('/api/data?days=7');
-    }
-    assert.equal(data.status, 200);
-    const body = (await data.json()) as { sessions: unknown[]; days: number };
-    assert.equal(body.days, 7);
-    assert.ok(Array.isArray(body.sessions));
-    assert.equal((await h.get('/api/team/skill?name=team-builder')).status, 200);
-    assert.equal(await h.withHost('/health', 'example.com'), 403, 'the Host check covers /health');
-    assert.equal(await h.withHost('/api/data', 'example.com'), 403);
-    assert.equal((await dashboardData(7)).days, 7, 'the Tasks panel reads the same data in process');
-  } finally {
-    await shutdown();
-  }
-  await assert.rejects(h.get('/health'), 'listener closed');
-  await assert.rejects(dashboardData(7), /chưa sẵn sàng/);
-  const { acquire } = await import('../lock.ts');
-  const got = acquire(process.env.AGENT_LEDGER_HOME!, 'after');
-  assert.ok('held' in got, 'ingest released the lock after the API stopped');
-  (got as { held: { release(): void } }).held.release();
-});
-
-test('plugin host: an invalid port override fails before anything starts, and says so', async (t) => {
-  const f = fixture(t);
-  const h = hostEnv(f, { TEAM_DASHBOARD_PORT: 'not-a-port' });
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  await run(h.orca);
-  try {
-    assert.ok(
-      h.logs.some((l) => l.includes('ledger host failed to start') && l.includes('TEAM_DASHBOARD_PORT')),
-      h.logs.join(' | '),
-    );
-    assert.equal(existsSync(join(process.env.AGENT_LEDGER_HOME!, 'ingest.lock.db')), false, 'no ledger resource was touched');
-  } finally {
-    await shutdown();
-  }
-  for (const bad of ['0', '70000', '80.5']) {
-    process.env.TEAM_DASHBOARD_PORT = bad;
-    const logs: string[] = [];
-    await run({ ...h.orca, log: (m: string) => void logs.push(String(m)) });
-    assert.ok(
-      logs.some((l) => l.includes('ledger host failed to start') && l.includes('TEAM_DASHBOARD_PORT')),
-      `${bad}: ${logs.join(' | ')}`,
-    );
-    await shutdown();
-  }
-});
-
-test('plugin host: a listener that fails to start rolls everything back (no ingest, API worker or port left)', async (t) => {
-  const f = fixture(t);
-  const h = hostEnv(f);
-  const { run, shutdown, setModuleLoader } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  // A http module whose serve() throws right away, as listen() does for an unusable address.
-  setModuleLoader(async (file: string) => {
-    const real = await import(new URL('../' + file, import.meta.url).href);
-    return file === 'http.ts'
-      ? {
-          ...real,
-          serve: () => {
-            throw new RangeError('options.port should be >= 0 and < 65536');
-          },
-        }
-      : real;
-  });
-  f.defer(() => setModuleLoader());
-  await run(h.orca);
-  try {
-    assert.ok(
-      h.logs.some((l) => l.includes('ledger host failed to start')),
-      h.logs.join(' | '),
-    );
-    const { acquire } = await import('../lock.ts');
-    const got = acquire(process.env.AGENT_LEDGER_HOME!, 'after'); // ingest was stopped by the rollback
-    assert.ok('held' in got, 'the failed start released the ledger lock');
-    (got as { held: { release(): void } }).held.release();
-  } finally {
-    await shutdown();
-  }
-});
-
-test('plugin host: shutdown while the listener is still retrying a busy port leaves nothing to bind later', async (t) => {
-  const f = fixture(t);
-  const h = hostEnv(f);
-  const { createServer } = await import('node:http');
-  const squatter = createServer((_, res) => res.end('other')).listen(h.port, '127.0.0.1');
-  f.defer(() => squatter.close());
-  await once(squatter, 'listening');
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  await run(h.orca);
-  for (let i = 0; i < 100 && !h.logs.some((l) => l.includes(`listener ${h.port} EADDRINUSE`)); i++) await sleep(25);
-  assert.ok(
-    h.logs.some((l) => l.includes(`listener ${h.port} EADDRINUSE`)),
-    'the retry is pending',
-  );
-  await shutdown();
-  squatter.close();
-  await once(squatter, 'close');
-  await sleep(700); // several retry intervals (200 ms): a leaked retry would bind the freed port now
-  await assert.rejects(h.get('/health'), 'no retry timer is still alive');
-});
-
-test('plugin host: an API request in flight during shutdown does not hang the shutdown, and the port closes', async (t) => {
-  const f = fixture(t);
-  const h = hostEnv(f);
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
+  const { run, shutdown, cliTools } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   await run(h.orca);
   for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
   assert.ok(await h.up());
-  const inflight = h.get('/api/cli-tools').then(
-    (r) => r.status,
-    () => 'reset',
+  const inflight = cliTools().then(
+    () => 'answered',
+    () => 'rejected',
   ); // takes a moment: it scans PATH in a worker
   await sleep(20);
   const started = Date.now();
   await shutdown();
   assert.ok(Date.now() - started < 8000, 'shutdown completed promptly');
   const outcome = await Promise.race([inflight, sleep(5000).then(() => 'hung')]);
-  assert.notEqual(outcome, 'hung', 'the in-flight request settled (a reset, or a 200/503 answer)');
-  await assert.rejects(h.get('/health'), 'the port is closed');
+  assert.notEqual(outcome, 'hung', 'the in-flight request settled (answered or rejected)');
+  noListener('no listener after shutdown');
 });
 
-test('plugin host: an API module that cannot be imported leaves ingest and /health running and says so', async (t) => {
+test('plugin host: an API module that cannot be imported leaves ingest running and says so', async (t) => {
   const f = fixture(t);
   const h = hostEnv(f);
-  const { run, shutdown, setModuleLoader } = await import('../../src/ledger-host.ts');
+  const { run, shutdown, setModuleLoader, hostStatus, dashboardData } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   setModuleLoader(async (file: string) => {
     if (file === 'api.ts') throw new SyntaxError('Unexpected token in api.ts');
@@ -1459,64 +1226,29 @@ test('plugin host: an API module that cannot be imported leaves ingest and /heal
   f.defer(() => setModuleLoader());
   await run(h.orca);
   try {
-    let health: { ok: boolean; listening: { apiError?: string } } | null = null;
-    for (let i = 0; i < 200 && !health?.ok; i++) {
-      await sleep(25);
-      health = await h.get('/health').then(
-        (r) => r.json(),
-        () => null,
-      );
-    }
-    assert.equal(health?.ok, true, 'ingest and /health run');
-    assert.match(health?.listening.apiError ?? '', /Unexpected token in api\.ts/);
-    assert.equal((await h.get('/api/data')).status, 404, 'no dashboard routes without the API');
+    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
+    assert.equal(await h.up(), true, 'ingest runs');
+    assert.match(hostStatus().apiError ?? '', /Unexpected token in api\.ts/);
+    assert.equal(hostStatus().apiReady, false);
+    await assert.rejects(dashboardData(7), /Unexpected token in api\.ts/, 'the panel is told why there is no data');
   } finally {
     await shutdown();
   }
 });
 
-test('plugin host: an API that cannot start (bad team root) leaves ingest and /health running and says so', async (t) => {
+test('plugin host: an API that cannot start (bad team root) leaves ingest running and says so', async (t) => {
   const f = fixture(t);
   const h = hostEnv(f, { AGENT_TEAM_HOME: join(f.root, 'no-team-here') });
-  const { run, shutdown } = await import('../../src/ledger-host.ts');
+  const { run, shutdown, hostStatus } = await import('../../src/ledger-host.ts');
   f.defer(shutdown);
   await run(h.orca);
   try {
-    let health: { ok: boolean; listening: { apiError?: string } } | null = null;
-    for (let i = 0; i < 200 && !health?.ok; i++) {
-      await sleep(25);
-      health = await h.get('/health').then(
-        (r) => r.json(),
-        () => null,
-      );
-    }
-    assert.equal(health?.ok, true);
-    assert.match(health?.listening.apiError ?? '', /AGENT_TEAM_HOME/);
+    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
+    assert.equal(await h.up(), true);
+    assert.match(hostStatus().apiError ?? '', /AGENT_TEAM_HOME/);
   } finally {
     await shutdown();
   }
-});
-
-test('the API route map covers every file of the shipped dashboard bundle', async (t) => {
-  const f = fixture(t);
-  const { createApi } = await import('../api.ts');
-  const bundle = join(here, '../../dashboard-web');
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) e.isDirectory() ? walk(join(dir, e.name)) : files.push(join(dir, e.name).slice(bundle.length));
-  };
-  walk(bundle);
-  assert.ok(files.length > 15, 'the bundle was found');
-  process.env.AGENT_DASHBOARD_WEB = bundle;
-  process.env.AGENT_TEAM_HOME = join(here, 'fixtures/team');
-  t.after(() => {
-    delete process.env.AGENT_DASHBOARD_WEB;
-    delete process.env.AGENT_TEAM_HOME;
-  });
-  const api = createApi(join(f.root, 'api-routes'));
-  t.after(() => api.close());
-  const missing = files.filter((file) => !(file in api.routes) && !(file === '/index.html'));
-  assert.deepEqual(missing, [], 'a file was shipped that the HTTP route map would answer 404 for: update the static list in ledger/api.ts');
 });
 
 test('plugin host: a deactivation during a slow optional API import starts nothing, whether the import succeeds or fails', async (t) => {
@@ -1543,114 +1275,14 @@ test('plugin host: a deactivation during a slow optional API import starts nothi
       release();
       await Promise.all([activation, stopping]);
       assert.equal(existsSync(join(process.env.AGENT_LEDGER_HOME!, 'ingest.lock.db')), false, `${outcome}: ingest never started`);
-      await assert.rejects(h.get('/health'), `${outcome}: the port was never bound`);
+      assert.equal(await probe(), null, `${outcome}: nothing is running`);
       assert.deepEqual(
-        h.logs.filter((l) => /failed to start|listener/.test(l)),
+        h.logs.filter((l) => /failed to start/.test(l)),
         [],
         `${outcome}: nothing was announced`,
       );
     } finally {
       setModuleLoader();
     }
-  }
-});
-
-test('plugin host: an asynchronous bind failure tears the activation down through the lifecycle chain, and a later activation works', async (t) => {
-  const f = fixture(t);
-  const h = hostEnv(f);
-  const { run, shutdown, setModuleLoader, dashboardData } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  // A listener whose bind fails some time after serve() returned, as listen() errors such as EACCES do.
-  setModuleLoader(async (file: string) => {
-    const real = await import(new URL('../' + file, import.meta.url).href);
-    return file !== 'http.ts'
-      ? real
-      : {
-          ...real,
-          serve: (_: unknown, options: { onError: (e: Error & { code?: string }) => void }) => {
-            setTimeout(() => options.onError(Object.assign(new Error('listen EACCES'), { code: 'EACCES' })), 150);
-            return { close: async () => {} };
-          },
-        };
-  });
-  try {
-    await run(h.orca);
-    for (let i = 0; i < 100 && !h.logs.some((l) => l.includes('tearing the host down')); i++) await sleep(25);
-    assert.ok(
-      h.logs.some((l) => l.includes(`listener ${h.port} EACCES: tearing the host down`)),
-      h.logs.join(' | '),
-    );
-    const { acquire } = await import('../lock.ts');
-    let got = acquire(process.env.AGENT_LEDGER_HOME!, 'after');
-    for (let i = 0; i < 100 && 'by' in got; i++) {
-      await sleep(25);
-      got = acquire(process.env.AGENT_LEDGER_HOME!, 'after');
-    }
-    assert.ok('held' in got, 'ingest was stopped by the teardown');
-    (got as { held: { release(): void } }).held.release();
-    await assert.rejects(dashboardData(7), /chưa sẵn sàng/);
-    // The activation can start again afterwards (the lifecycle chain is not stuck).
-    setModuleLoader();
-    await run(h.orca);
-    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
-    assert.ok(await h.up(), 'a fresh activation serves again');
-  } finally {
-    setModuleLoader();
-    await shutdown();
-  }
-});
-
-test('plugin host: a terminal listener error of an old activation does not tear down its replacement', async (t) => {
-  const f = fixture(t);
-  const h = hostEnv(f);
-  const { run, shutdown, setModuleLoader } = await import('../../src/ledger-host.ts');
-  f.defer(shutdown);
-  let httpLoads = 0,
-    apiLoads = 0,
-    failOld: (() => void) | undefined,
-    release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  setModuleLoader(async (file: string) => {
-    const real = await import(new URL('../' + file, import.meta.url).href);
-    if (file === 'api.ts' && ++apiLoads === 2) await gate; // the replacement is importing while the old listener fails
-    if (file === 'http.ts' && ++httpLoads === 1) {
-      return {
-        ...real,
-        serve: (routes: unknown, options: { onError: (e: Error & { code?: string }) => void }) => {
-          const handle = real.serve(routes, options);
-          failOld = () => options.onError(Object.assign(new Error('listen EACCES'), { code: 'EACCES' }));
-          return handle;
-        },
-      };
-    }
-    return real;
-  });
-  try {
-    await run(h.orca); // the old activation
-    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
-    assert.ok((await h.up()) && failOld, 'the old activation serves');
-    const replacement = run(h.orca); // queued behind nothing, but still importing (gated)
-    await sleep(100);
-    failOld!(); // the old listener fails now, while the replacement is queued/importing
-    release();
-    await replacement;
-    for (let i = 0; i < 200 && !(await h.up()); i++) await sleep(25);
-    await sleep(400); // a wrongly queued cleanup of the old activation would run by now
-    const health = (await h.get('/health').then(
-      (r) => r.json(),
-      () => null,
-    )) as { ok: boolean; lock: string } | null;
-    assert.equal(health?.lock, 'held', 'the replacement is running');
-    assert.ok(health?.ok);
-    assert.equal(
-      (await h.get('/api/data?days=7')).status === 503 || (await h.get('/api/data?days=7')).status === 200,
-      true,
-      'the replacement API still answers',
-    );
-  } finally {
-    setModuleLoader();
-    await shutdown();
   }
 });

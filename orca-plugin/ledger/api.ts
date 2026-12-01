@@ -1,17 +1,14 @@
 import { Worker } from 'node:worker_threads';
-import { teamRoot, webRoot } from './roots.ts';
+import { teamRoot } from './roots.ts';
 import { dirname } from 'node:path';
-import { readAsset, scanBundle } from './assets.ts';
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { hostAllowed, sendResponse, type Routes } from './http.ts';
+import type { Route } from './types.ts';
 import type { Store } from './store.ts';
 
-const apiPaths = new Set(['/api/data', '/api/agent/summary', '/api/agent/run', '/api/team/skill', '/api/cli-tools']);
+// The panel's requests, answered in-process by the plugin worker: no HTTP listener serves them.
+const apiPaths = new Set(['/api/data', '/api/team/skill', '/api/cli-tools']);
 type WorkerReply = [number, string, string | Buffer];
 const loading: WorkerReply = [503, 'application/json', JSON.stringify({ loading: true })];
 export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
-  const assets = webRoot();
-  const staticFiles = scanBundle(assets);
   teamRoot();
   const home =
     typeof ledger === 'string'
@@ -69,35 +66,22 @@ export function createApi(ledger: Store | string, { timeoutMs = 10000 } = {}) {
       },
     });
   }
-  async function route(req: { method?: string; headers?: IncomingMessage['headers'] }, url: URL) {
+  async function route(req: { method?: string }, url: URL) {
     if (req.method !== 'GET') return response([405, 'text/plain', 'method not allowed']);
     try {
-      const asset = staticFiles.get(url.pathname);
-      if (asset) return response([200, asset.type + '; charset=utf-8', await readAsset(assets, asset)]);
       if (!apiPaths.has(url.pathname)) return response([404, 'text/plain', 'not found']);
       return response(await dispatch(url.pathname + url.search));
     } catch {
       return response([500, 'text/plain', 'Dashboard request failed']);
     }
   }
-  const routes: Routes = Object.fromEntries([...apiPaths, ...staticFiles.keys()].map((path) => [path, route]));
-  async function handler(req: IncomingMessage, res: ServerResponse) {
-    let url: URL;
-    try {
-      url = new URL(req.url || '/', 'http://localhost');
-    } catch {
-      return sendResponse(res, response([400, 'text/plain', 'invalid URL']));
-    }
-    // serve() checks the Host for every route it mounts; this handler is the standalone entry (serve.ts).
-    if (!hostAllowed(req)) return sendResponse(res, response([403, 'text/plain', 'forbidden']));
-    await sendResponse(res, await route(req, url));
-  }
-  return Object.assign(handler, {
+  const routes: Record<string, Route> = Object.fromEntries([...apiPaths].map((path) => [path, route]));
+  return {
     routes,
     async close() {
       closed = true;
       for (const cb of pending.values()) cb(loading);
       await worker?.terminate();
     },
-  });
+  };
 }

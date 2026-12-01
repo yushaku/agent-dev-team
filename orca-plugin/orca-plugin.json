@@ -3,7 +3,7 @@
   "id": "team-dashboard",
   "name": "Team dashboard",
   "version": "0.1.0",
-  "description": "The team dashboard inside Orca (Overview, Tasks and Agents tools tabs), and the host of the agent history ledger.",
+  "description": "The team dashboard inside Orca (Overview, Tasks, Agents tools and CLI tools tabs), and the host of the agent history ledger.",
   "engines": {
     "orca": ">=1.4.248"
   },

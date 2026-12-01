@@ -4,7 +4,7 @@ Run `node orca-plugin/ledger/daemon.ts` with Node 24 or 26 (from the repository 
 history. Subsequent passes start at 60-second intervals. A slow pass finishes
 before the next begins. Use `node orca-plugin/ledger/daemon.ts --once` for one pass. It
 prints wall time in milliseconds for each source kind to stdout, writes source errors to stderr and exits nonzero if a source read failed.
-Ingest lives in `ingest.ts` (`start(options)`, `trigger()`, `stop()`, `once()`); `daemon.ts` is the launchd entry and the Orca plugin worker (`orca-plugin/src/ledger-host.ts`) is the other host. Only one host ingests into a ledger directory: the lock is an exclusive SQLite lock on `ingest.lock.db` that the OS drops when the holder dies (a second connection in the same process is refused too, so a reload cannot overlap), held from before the databases open until after they close; `ingest.lock.info` only names the holder. A second host waits and retries each interval; `--once` exits 75 with a message. The periodic pass keeps a fixed 60 s schedule; passes asked for by events are coalesced (1.5 s) and start at least 5 s apart. An existing ledger directory is tightened to 0700 and its files to 0600 (a directory owned by someone else is refused). `http.ts` is a small loopback route server (the plugin mounts the API next to `/health` on 4747; `serve()` answers 403 to a non-loopback `Host` on every route). Code runs on Node 24 (Orca's worker) and Node 26.
+Ingest lives in `ingest.ts` (`start(options)`, `trigger()`, `stop()`, `once()`); `daemon.ts` is the launchd entry and the Orca plugin worker (`orca-plugin/src/ledger-host.ts`) is the other host. Only one host ingests into a ledger directory: the lock is an exclusive SQLite lock on `ingest.lock.db` that the OS drops when the holder dies (a second connection in the same process is refused too, so a reload cannot overlap), held from before the databases open until after they close; `ingest.lock.info` only names the holder. A second host waits and retries each interval; `--once` exits 75 with a message. The periodic pass keeps a fixed 60 s schedule; passes asked for by events are coalesced (1.5 s) and start at least 5 s apart. An existing ledger directory is tightened to 0700 and its files to 0600 (a directory owned by someone else is refused). Code runs on Node 24 (Orca's worker) and Node 26.
 Run the tests as the plugin README says ("Verify").
 
 | Environment variable | Default | Input |
@@ -36,30 +36,22 @@ the inputs. Raw archives contain complete conversations and command lines.
 
 ## Dashboard API
 
-With an ingested ledger, run `node orca-plugin/ledger/serve.ts --port 4748` on Node 24 or 26 (a standalone server for the same API; the plugin's worker normally serves it on 4747).
-The server binds to 127.0.0.1. For IPv6 loopback use `--host ::1`.
-The standalone API and the daemon share `AGENT_LEDGER_HOME`.
-
-Pass an open Store or ledger directory to `createApi`. Its `routes` property
-contains the dashboard endpoints and static assets for the plugin's listener.
+The plugin worker answers the panel in process; nothing listens on a port (ADR 0002 in `orca-plugin/docs/adr/`).
+Pass an open Store or ledger directory to `createApi`. Its `routes` property maps `/api/data`, `/api/team/skill` and
+`/api/cli-tools` to handlers that return a `Response`; the host calls them directly.
 
 ```ts
 import { createApi } from './api.ts';
-import { serve } from './http.ts';
 
 const api = createApi(store);
-const http = serve({ '/health': health, ...api.routes }, { port: 4747 });
+const res = await api.routes['/api/data']({ method: 'GET' }, new URL('http://x/api/data?days=7'));
 ```
 
-During deactivation, call `await http.close()` and `await api.close()`.
-The API is also callable as a standalone Node HTTP request listener. The query
-worker writes derived tables, so use a scratch ledger when testing alongside
-the plugin. Wire types for dashboard JSON responses are in `ledger/protocol.ts`.
+During deactivation, call `await api.close()`. The query worker writes derived tables, so use a scratch ledger when
+testing alongside the plugin. Wire types for dashboard JSON responses are in `ledger/protocol.ts`.
 
-Set `AGENT_DASHBOARD_WEB` to a directory containing `index.html` for an
-installed frontend. Set `AGENT_TEAM_HOME` to the team checkout containing
-`skills/`. The defaults are the plugin's `dashboard-web/` and the repository root (two levels above `ledger/`). Which files of that directory are served, under which URLs, and which are never served (links, dot files, other file types) is the static route contract in `orca-plugin/README.md` (Layout, `dashboard-web/`).
-Startup errors name the missing root or the occupied listen address.
+Set `AGENT_TEAM_HOME` to the team checkout containing `skills/`; the default is the repository root (two levels above `ledger/`).
+Startup errors name the missing root.
 
 The query worker checks the ingest log every second. During catch-up it
 commits one source generation per turn, yielding between jobs. Each job uses
@@ -110,7 +102,7 @@ at startup. Git timings are logged per repository and stored in
 shares a result for 60 seconds. The query worker caches up to four
 serialized date windows, refreshing them on projection or Git changes or
 after 30 seconds. If the query worker takes over 10 seconds to answer, the
-listener returns HTTP 503 with `{"loading":true}`.
+API answers 503 with `{"loading":true}`.
 
 The parsers' expected output for the fixtures is frozen in `tests/golden/` (recorded once from the retired Python dashboard; see `tests/golden.ts`), and `tests/fixtures.test.ts` compares each fixture's projection with it.
 

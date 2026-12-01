@@ -1,9 +1,6 @@
 import './team-env.ts'; // first: the team root is read when modules load, and one process may run every test file
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -23,28 +20,18 @@ function request(api: ReturnType<typeof createApi>, path: string) {
   return api.routes[url.pathname](req, url) as Promise<Response>;
 }
 
-test('configured roots resolve static assets and identify a missing installation', async (t) => {
+test('a missing team installation is identified when the API starts', async (t) => {
   const home = await scratch(t);
-  const oldWeb = process.env.AGENT_DASHBOARD_WEB,
-    oldTeam = process.env.AGENT_TEAM_HOME;
+  const oldTeam = process.env.AGENT_TEAM_HOME;
   t.after(() => {
-    if (oldWeb === undefined) delete process.env.AGENT_DASHBOARD_WEB;
-    else process.env.AGENT_DASHBOARD_WEB = oldWeb;
     if (oldTeam === undefined) delete process.env.AGENT_TEAM_HOME;
     else process.env.AGENT_TEAM_HOME = oldTeam;
   });
-  process.env.AGENT_DASHBOARD_WEB = home;
-  assert.throws(() => createApi(home), /AGENT_DASHBOARD_WEB.*index.html/);
-  await writeFile(join(home, 'index.html'), 'plugin assets');
   process.env.AGENT_TEAM_HOME = home;
   assert.throws(() => createApi(home), /AGENT_TEAM_HOME.*skills/);
   await mkdir(join(home, 'skills'));
   const api = createApi(home);
-  try {
-    assert.equal(await (await request(api, '/')).text(), 'plugin assets');
-  } finally {
-    await api.close();
-  }
+  await api.close();
 });
 
 test('pending requests resolve on timeout and shutdown', async (t) => {
@@ -111,25 +98,4 @@ test('CLI discovery coalesces, serves cached results, and yields to dashboard da
   } finally {
     await api.close();
   }
-});
-
-test('standalone reports an occupied port and exits', async (t) => {
-  const home = await scratch(t),
-    server = createServer();
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const child = spawn(process.execPath, [new URL('../serve.ts', import.meta.url).pathname, '--port', String(address.port)], {
-    env: { ...process.env, AGENT_LEDGER_HOME: home },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  let stderr = '';
-  child.stderr.setEncoding('utf8').on('data', (data) => {
-    stderr += data;
-  });
-  const [code] = await once(child, 'exit');
-  assert.equal(code, 1);
-  assert.match(stderr, /could not listen.*EADDRINUSE/);
 });

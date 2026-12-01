@@ -2,7 +2,7 @@ import { assert, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 import { setApiRoutes, setDataSource } from './ledger-host'
 
-// The ledger host (real ingest, port 4747) stays off in tests.
+// The ledger host (real ingest) stays off in tests.
 process.env.TEAM_DASHBOARD_NO_LEDGER = '1'
 
 /** The fields of a snapshot these tests read. */
@@ -69,7 +69,7 @@ test('an unknown or old snapshot id says expired', async () => {
   await worker.deactivate()
 })
 
-test('says so when the dashboard on 4747 is down', async () => {
+test('says so when the dashboard API is down', async () => {
   setDataSource(async () => {
     throw Object.assign(new Error('Dashboard API chưa sẵn sàng (HTTP 503, đang tải).'), { code: 'offline' })
   })
