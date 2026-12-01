@@ -12,14 +12,6 @@
 </head>
 <body>
 
-<header class="topbar">
-  <div class="wrap">
-    <a class="brand" href="#tk-tong-quan" aria-label="orca team, về Tổng quan"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10" cy="4" r="2.5"/><circle cx="4" cy="16" r="2.5"/><circle cx="16" cy="16" r="2.5"/><path d="M8.88 6.24 5.12 13.76M11.12 6.24l3.76 7.52"/></svg><span>orca team</span></a>
-    <nav id="tk-nav" aria-label="Mục dashboard"><button type="button" data-view="tk-tong-quan">Tổng quan</button><button type="button" data-view="tk-features">Runs</button><button type="button" data-view="tk-theo-repo">Tasks</button><button type="button" data-view="tk-agents-tools">Agents tools</button><button type="button" data-view="tk-cli-tools">CLI tools</button></nav>
-    <a class="doc-link" href="https://yushaku.github.io/agent-dev-team/docs/" target="_blank" rel="noopener">Tài liệu</a>
-  </div>
-</header>
-
 <main class="wrap">
 <section id="token" aria-label="Dashboard">
 <div class="dash">
@@ -106,52 +98,6 @@
     </div>
     <div id="cli-message" class="muted small" role="status" hidden></div>
     <div id="cli-list"></div>
-  </section>
-
-  <section class="dash-view" id="tk-cach-tinh" aria-labelledby="tk-cach-tinh-h" hidden>
-    <div class="panel-head">
-      <h1 id="tk-cach-tinh-h">Cách tính</h1>
-      <p class="lead">Định nghĩa từng số, nguồn dữ liệu và giới hạn. Dữ liệu làm mới ở nền khoảng mỗi 30 giây, chỉ đọc log, không gửi prompt hay output ra ngoài.</p>
-    </div>
-    <section aria-labelledby="h-src">
-      <h4 id="h-src">Nguồn dữ liệu</h4>
-      <div id="src-list"></div>
-      <dl class="kv">
-        <dt>Tier</dt><dd>Task Orca ghi lựa chọn ban đầu trong <code>Routing:</code>; <code>Routing-log:</code> trỏ tới log trong <code>.team/</code> lưu lựa chọn theo từng Dispatch; tier mặc định của role nằm trong <code>skills/team-*/SKILL.md</code>. Catalog do <code>.team/config.yaml</code> của dự án quyết định. Thiếu metadata thì không suy tier từ tên model.</dd>
-      </dl>
-    </section>
-    <section aria-labelledby="h-def">
-      <h4 id="h-def">Định nghĩa</h4>
-      <dl class="kv">
-        <dt>Input mới</dt><dd>Token input không nằm trong cache. Mỗi nguồn ở mục trên nói cách tính của nó; với nguồn mà input đã gồm cache thì phần cache được trừ ra.</dd>
-        <dt>Cache đọc</dt><dd>Token input lấy từ cache của nhà cung cấp.</dd>
-        <dt>Cache ghi</dt><dd>Token input ghi vào cache của nhà cung cấp.</dd>
-        <dt>Output</dt><dd>Token output của model. Reasoning (nếu nguồn có) đã nằm trong output, cột riêng chỉ để xem.</dd>
-        <dt>Tổng token</dt><dd>Input mới + cache đọc + cache ghi + output.</dd>
-        <dt>Context mỗi lượt</dt><dd>Input mới + cache đọc + cache ghi của một lượt gọi: độ dài prompt mà model phải đọc. Trung vị và lớn nhất theo phiên; trong bảng chi tiết theo vai là trung vị trên mọi lượt của vai.</dd>
-        <dt>Phiên</dt><dd>Một file log. Subagent là phiên riêng, ghi <code>(subagent)</code> ở cột nguồn. Số liệu của phiên chỉ tính các lượt nằm trong khoảng ngày; trục thời gian của biểu đồ phiên dùng lượt đầu tiên trong khoảng.</dd>
-        <dt>Khoảng ngày</dt><dd>Theo ngày lịch giờ máy: 1 ngày là hôm nay (biểu đồ chia theo giờ), 7 ngày là hôm nay và 6 ngày trước.</dd>
-        <dt>Repo, worktree</dt><dd><code>~/orca/workspaces/&lt;repo&gt;/&lt;worktree&gt;</code>; <code>~/orca/projects/&lt;repo&gt;</code> là <code>(main)</code>; đường dẫn khác lấy hai đoạn cuối.</dd>
-        <dt>Vai</dt><dd>Ưu tiên dòng <code>Role:</code> trong Task spec, rồi vai trong tiêu đề Task Orca, dòng <code>Role:</code> của phiên, yêu cầu đầu phiên hoặc brief được giao. Vai suy từ yêu cầu/brief được ghi rõ trong chi tiết phiên. Sau đó mới dùng bằng chứng dispatch, title và skill đã nạp. Phiên chưa xác định được vai giữ <code>chat trực tiếp</code>; không tạo worker giả để lấp đủ vai.</dd>
-        <dt>Nhóm vai</dt><dd>Màu theo nhóm như trong các tab đội: PO sky, Orchestrator blue, Plan mauve (Architect, Researcher, Support; Tech Lead và Designer chỉ còn ở Run cũ), Build green (Builder), Verify peach (Anti-AI, Reviewer, Security, Perf/A11y), Delivery pink (Doc Keeper). Chat trực tiếp màu xám, worker Orca có task không nêu vai màu xám nhạt (Khác).</dd>
-        <dt>Nối phiên với task</dt><dd>Mọi dòng <code>Your task ID is</code> trong prompt của worker Orca: token mỗi lượt gắn với Task đang nhận tại thời điểm đó, kể cả khi quay lại Task cũ. Phiên dùng nhiều Task được chia thành các phần để lọc đúng Run, Task và vai. Nếu thiếu ID, chỉ suy từ worktree, agent và thời điểm lượt gọi khi có đúng một dispatch phù hợp; trường hợp mơ hồ giữ chưa phân bổ. Điều phối dùng <code>--run</code> trong lệnh giao việc thực thi, không dùng tên phiên.</dd>
-        <dt>Thanh task trong run</dt><dd>Từ lúc dispatch đầu tiên đến lúc dispatch cuối xong; task chưa dispatch dùng lúc tạo, task đang chạy kéo đến bây giờ.</dd>
-        <dt>Vòng sửa</dt><dd>Task sửa và re-review lấy từ dòng <code>Measurement:</code> JSON trong Task spec. Vòng sửa là số round riêng biệt, không phải số Task. Task cũ suy từ tên và không tự suy ra round; thiếu metadata được ghi rõ.</dd>
-        <dt>Cổng</dt><dd>Câu trả lời bắt đầu bằng <code>approve</code> là duyệt, <code>changes</code> là yêu cầu sửa, còn lại (ví dụ chọn phương án G-UI) là khác. Duyệt Gate 1 không có nghĩa đã delivery. Chỉ xác nhận đã giao khi có delivery hoàn tất, Gate 2 được duyệt và không còn Task mở; merged cần bằng chứng trạng thái riêng.</dd>
-        <dt>Skill được nạp</dt><dd>Đếm theo cách từng nguồn ghi lại việc nạp skill: công cụ <code>Skill</code>, đọc <code>/skills/&lt;tên&gt;/SKILL.md</code>, <code>orca skills get &lt;tên&gt;</code>, sự kiện skill của nguồn, hoặc lệnh gạch chéo. Skill do hook nạp sẵn (ví dụ ponytail) được tính riêng là "qua hook". Nguồn không ghi lại việc nạp skill thì không có số liệu skill.</dd>
-        <dt>Lọc chéo</dt><dd>Bấm một vai, repo, worktree hoặc agent trong biểu đồ bất kỳ để lọc mọi tab; bấm lại hoặc bấm chip "bỏ lọc" để bỏ.</dd>
-      </dl>
-    </section>
-    <section aria-labelledby="h-cav">
-      <h4 id="h-cav">Giới hạn</h4>
-      <ul>
-        <li>Tổng token không phải tiền hay phần trăm hạn mức; các model và loại token có thể được nhà cung cấp tính hạn mức khác nhau.</li>
-        <li>Phiên không có dòng <code>Role:</code>, không thuộc task Orca và không tự giao việc cho worker thì vai là "chat trực tiếp".</li>
-        <li>Token Run là tổng lượt gọi nối được với worker và Orchestrator, gồm mọi lần thử; bảng Run phân biệt toàn vòng đời và trong khoảng ngày đang chọn. Tỷ lệ phân bổ chỉ áp dụng cho log dashboard đọc được, không bảo đảm đã có toàn bộ log nhà cung cấp.</li>
-        <li>Phiên điều phối nối bằng Run ID trong lệnh Orca thực thi. Phần không có ID hoặc không thể phân tách được giữ ở mục chưa phân bổ.</li>
-        <li>Nguồn chỉ có tổng phiên (không có từng lượt gọi) không phân bổ được khi phiên chứa nhiều Run hoặc Task, không tính context mỗi lượt; tổng theo ngày xếp ở ngày bắt đầu phiên.</li>
-      </ul>
-    </section>
   </section>
 </div>
 </section>

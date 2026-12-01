@@ -15,6 +15,7 @@ const KEEP = [
   'known_roles',
   'attribution',
   'agents',
+  // adapter colours and registry order: charts.js setAgents reads them (ADR 0001)
   'sources',
   // the Agents tools view: RTK by command and the installed skills (a few KB, sessions carry the rest)
   'rtk',

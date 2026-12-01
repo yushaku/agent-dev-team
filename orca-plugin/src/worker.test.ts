@@ -149,7 +149,7 @@ test('a skill document over the reply limit is a specific error; one under it go
     setApiRoutes({ '/api/team/skill': async () => Response.json(doc(400_000)) }) // about 1.2 MB of UTF-8
     await assert.rejects(worker.request('team.skill', { name: 'big-skill' }), (e: unknown) => {
       const error = e as { code?: string; message: string }
-      return error.code === 'too_large' && /quá lớn/.test(error.message) && /900000/.test(error.message)
+      return error.code === 'too_large' && /quá lớn/.test(error.message) && /900000/.test(error.message) && !/trình duyệt/.test(error.message)
     })
     setApiRoutes({ '/api/team/skill': async () => Response.json(doc(200_000)) }) // about 600 KB
     const ok = (await worker.request('team.skill', { name: 'big-skill' })) as { body: string }

@@ -35,8 +35,7 @@ globalThis.document = {
   getElementById() {
     return null;
   },
-  querySelectorAll: (s) =>
-    s === ".dash-view" ? ["tk-tong-quan", "tk-features", "tk-theo-repo", "tk-agents-tools", "tk-cli-tools", "tk-cach-tinh"].map(element) : [],
+  querySelectorAll: (s) => (s === ".dash-view" ? ["tk-tong-quan", "tk-features", "tk-theo-repo", "tk-agents-tools", "tk-cli-tools"].map(element) : []),
   addEventListener() {},
 };
 globalThis.window = { innerWidth: 1000, addEventListener() {} };
@@ -383,9 +382,6 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
             renderSessionCharts() {
               rendered.push("sessions");
             },
-            renderMethodology() {
-              rendered.push("methodology");
-            },
             showSession() {},
             showCliTools() {
               rendered.push("cli-tools");
@@ -445,25 +441,22 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
     assert.equal(C.state.err, "");
     assert.equal(element("#refresh").disabled, false);
     rendered.length = 0;
-    dash.namespace.showView("tk-theo-repo", { hash: false });
+    dash.namespace.showView("tk-theo-repo");
     assert.deepEqual(rendered.sort(), ["repos", "role-skills", "roles", "sessions", "task-search", "timeline"]);
     rendered.length = 0;
-    dash.namespace.showView("tk-agents-tools", { hash: false });
+    dash.namespace.showView("tk-agents-tools");
     assert.deepEqual(rendered, ["skills", "search", "rtk-commands"]);
     rendered.length = 0;
-    dash.namespace.showView("tk-skills", { hash: false });
+    dash.namespace.showView("tk-skills");
     assert.deepEqual(rendered, ["skills", "search", "rtk-commands"]);
     rendered.length = 0;
-    dash.namespace.showView("tk-search", { hash: false });
+    dash.namespace.showView("tk-search");
     assert.deepEqual(rendered, ["skills", "search", "rtk-commands"]);
     rendered.length = 0;
-    dash.namespace.showView("tk-cach-tinh", { hash: false });
-    assert.deepEqual(rendered, ["methodology"]);
-    rendered.length = 0;
-    dash.namespace.showView("tk-cli-tools", { hash: false });
+    dash.namespace.showView("tk-cli-tools");
     assert.deepEqual(rendered, ["cli-tools"]);
     assert.equal(element(".dash-head").hidden, true);
-    dash.namespace.showView("tk-tong-quan", { hash: false });
+    dash.namespace.showView("tk-tong-quan");
     assert.equal(element(".dash-head").hidden, false);
   } finally {
     globalThis.fetch = originalFetch;
@@ -1170,32 +1163,6 @@ test("every tab renders an agent outside the legacy four with a label and a stab
   C.state.agent = "";
 });
 
-test("the methodology lists the sources from the snapshot, with the agent's label, and escapes them", async () => {
-  const { renderMethodology } = await import("../dashboard-web/js/tabs/methodology.js");
-  C.setAgents({ sessions: [{ agent: "jcode" }], agents: [{ id: "jcode", name: "JCode" }] });
-  renderMethodology([
-    { kind: "jcode", path: "~/.jcode/sessions", files: 3, present: true, note: "Mỗi phiên là một file JSON" },
-    { kind: "hermes", path: "~/<h>/state.db", files: null, present: false, note: "Chỉ có tổng phiên" },
-    { kind: "rtk", path: "~/rtk.db", files: null, present: true, note: "Lệnh RTK" },
-    { kind: "commandcode", id: "command-code", path: "~/.commandcode/projects", files: 1, present: true, note: "JSONL" },
-  ]);
-  const html = element("#src-list").innerHTML;
-  assert.match(html, /<dt>JCode<\/dt>.*~\/\.jcode\/sessions.*3 file/s);
-  assert.match(html, /<dt>hermes<\/dt>.*&lt;h&gt;.*chưa có dữ liệu/s, "an agent Orca does not list shows its raw id");
-  assert.match(html, /<dt>command-code<\/dt>/, "a source shows under its public id, the one its usage is labelled with");
-  assert.match(html, /<dt>RTK<\/dt><dd><code>~\/rtk\.db<\/code><br>/, "a database source claims no file count");
-  assert.doesNotMatch(html, /<h>|undefined|NaN/);
-  renderMethodology(undefined);
-  assert.match(element("#src-list").innerHTML, /Chưa có danh sách/);
-});
-
-test("the methodology page names no agent and keeps no stale prose", async () => {
-  const html = await readFile(new URL("../dashboard-web/index.html", import.meta.url), "utf8");
-  const page = html.slice(html.indexOf('id="tk-cach-tinh"'));
-  assert.match(page, /id="src-list"/);
-  assert.doesNotMatch(page, /Claude|Codex|Copilot|Hermes|cache\.json|premium|Nhịp hạn mức/i);
-});
-
 test("Feature Runs and the Run timeline show Orca's agent names, and the Tasks view falls back to raw ids", () => {
   const feature = {
     repo: "sample",
@@ -1259,4 +1226,27 @@ test("code search groups by agent id and names the row when drawn", () => {
   const html = element("#c-search-agent").innerHTML;
   assert.equal((html.match(/>OpenCode<\/text>/g) || []).length, 2, "two ids with one display name stay two rows");
   assert.equal((html.match(/>opencode<\/text>/g) || []).length, 1, "a raw id equal to another label is its own row");
+});
+
+test("the worker's panel snapshot keeps adapter colours and registry order for the charts", async () => {
+  const { prepare } = await import("../src/trim.ts");
+  const sources = [
+    { id: "codex", kind: "codex", colour: "var(--green)" },
+    { id: "claude", kind: "claude", colour: "var(--mauve)" },
+  ];
+  const data = {
+    generated_at: 1,
+    days: 7,
+    sessions: [{ agent: "claude" }, { agent: "zeta" }, { agent: "codex" }],
+    orca: { runs: [] },
+    agents: [{ id: "codex", name: "Codex" }],
+    sources,
+  };
+  const seen = JSON.parse(prepare(data).text);
+  assert.deepEqual(seen.sources, sources);
+  C.setAgents(seen);
+  assert.deepEqual([...C.AGENTS], ["codex", "claude", "zeta"], "declared agents first, in registry order");
+  assert.equal(C.COL.codex, "var(--green)");
+  assert.equal(C.COL.claude, "var(--mauve)");
+  assert.equal(C.AG.codex, "Codex");
 });

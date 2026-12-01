@@ -110,3 +110,12 @@ test('a failed snapshot on Overview does not hide CLI tools after switching to i
   assert.equal(classes.has('empty'), true, 'the banner keeps its state')
   assert.equal(hidden('tk-cli-tools'), false, 'the CLI section is not hidden by it')
 })
+
+test('the panel page has no top bar, nav, web-UI button, methodology view or link to 4747', () => {
+  const page = text('dashboard-web/index.html')
+  for (const gone of ['class="topbar"', 'id="tk-nav"', 'class="brand"', 'doc-link', 'tk-cach-tinh', 'src-list']) assert.ok(!page.includes(gone), gone)
+  for (const file of ['dashboard-web/js/orca-panel.js', 'dashboard-web/js/sheet.js', 'dashboard-web/js/main.js', 'dashboard-web/css/orca-panel.css'])
+    assert.ok(!/4747|plugin-open|openExternal|Giao diện web/.test(text(file)), file)
+  assert.ok(!existsSync(join(root, 'dashboard-web/js/tabs/methodology.js')))
+  assert.ok(text('dashboard-web/css/orca-panel.css').includes('html.light'), 'the light theme stays')
+})

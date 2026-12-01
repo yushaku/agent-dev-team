@@ -29,7 +29,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // One reply may not pass 1 MiB: say so specifically instead of letting the bridge fail it generically.
     const size = new TextEncoder().encode(JSON.stringify({ output: doc })).length
     if (size > REPLY_LIMIT)
-      throw Object.assign(new Error(`Tài liệu của skill quá lớn để mở trong panel (${size} byte, tối đa ${REPLY_LIMIT}). Mở trên trình duyệt.`), {
+      throw Object.assign(new Error(`Tài liệu của skill quá lớn để mở trong panel (${size} byte, tối đa ${REPLY_LIMIT}).`), {
         code: 'too_large',
       })
     return doc

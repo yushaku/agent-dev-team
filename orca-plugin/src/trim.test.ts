@@ -114,7 +114,8 @@ test('the panel snapshot keeps the agent labels the HTTP snapshot carries', () =
   assert.deepEqual((JSON.parse(prepare(full).text) as { agents: unknown }).agents, agents)
 })
 
-test('the panel snapshot keeps the source list the methodology renders', () => {
-  const sources = [{ kind: 'jcode', path: '~/.jcode/sessions', files: 2, note: 'n' }]
+test('the panel snapshot keeps the sources: adapter colours and registry order for the charts', () => {
+  const sources = [{ id: 'codex', kind: 'codex', colour: 'var(--green)' }]
   assert.deepEqual((trim({ ...busy(1, 1), sources }, 600) as { sources: unknown }).sources, sources)
+  assert.deepEqual((JSON.parse(prepare({ ...busy(1, 1), sources }).text) as { sources: unknown }).sources, sources)
 })

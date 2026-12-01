@@ -23,8 +23,6 @@ async function getJSON(url) {
   return r.json();
 }
 
-const DASHBOARD = "http://127.0.0.1:4747/#tk-agents-tools";
-
 function mdBlock(tokens) {
   const div = document.createElement("div");
   div.className = "md";
@@ -58,15 +56,6 @@ function openSheet(title, build) {
     })
     .catch((e) => {
       const nodes = [Object.assign(document.createElement("p"), { className: "muted", textContent: "Lỗi: " + e.message })];
-      /* Inside Orca's panel a document the panel cannot carry (HTTP 413) can still be read in the browser. */
-      if (e.status === 413 && globalThis.orca?.shell?.openExternal)
-        nodes.push(
-          Object.assign(document.createElement("button"), {
-            type: "button",
-            textContent: "Mở trên trình duyệt ↗",
-            onclick: () => globalThis.orca.shell.openExternal(DASHBOARD),
-          }),
-        );
       body.replaceChildren(...nodes);
     });
 }
