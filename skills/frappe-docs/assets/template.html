@@ -82,7 +82,6 @@
 
   /* Layout */
   --content: 1040px;
-  --measure: 70ch;
   --gutter: var(--s-5);
   --header-offset: 112px;
 }
@@ -106,7 +105,6 @@ h1, h2, h3, h4 { font-weight: 600; line-height: var(--lh-head); text-wrap: balan
 h2 { font-size: var(--fs-6); }
 h3 { font-size: var(--fs-5); }
 h4 { font-size: var(--fs-4); }
-p, li, dd { max-width: var(--measure); }
 ul, ol { padding-left: var(--s-5); display: grid; gap: var(--s-2); }
 strong { font-weight: 600; }
 a { color: var(--lavender); text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -123,7 +121,15 @@ code { font-family: var(--font-mono); font-size: 0.875em; background: var(--surf
 .topbar { position: sticky; top: 0; z-index: 10; background: var(--mantle); border-bottom: var(--hairline); }
 .topbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-5); padding-top: var(--s-4); }
 .topbar h1 { font-size: var(--fs-3); }
-.topbar-meta { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-1); color: var(--subtext0); }
+.topbar-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); font-size: var(--fs-1); color: var(--subtext0); }
+
+.language-control { position: relative; display: none; }
+.language-control:has(.language-switch:not([hidden])) { display: inline-flex; }
+.language-control::after { content: ""; position: absolute; inset-inline-end: var(--s-3); top: 50%; width: var(--s-2); height: var(--s-2); border-right: var(--hairline); border-bottom: var(--hairline); border-color: var(--subtext1); transform: translateY(-75%) rotate(45deg); pointer-events: none; }
+.language-switch { appearance: none; cursor: pointer; font: inherit; line-height: var(--lh-body); color: var(--text); background: var(--mantle); border: var(--hairline); border-radius: var(--r-2); padding: var(--s-2) var(--s-7) var(--s-2) var(--s-3); }
+.language-switch:hover { background: var(--surface0); }
+.language-switch:focus-visible { border-color: var(--lavender); border-radius: var(--r-2); }
+.language-switch option { color: var(--text); background: var(--mantle); }
 
 .tabs { overflow-x: auto; margin: var(--s-2) calc(-1 * var(--s-3)) 0; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
@@ -216,20 +222,16 @@ tbody tr:last-child { border-bottom: 0; }
 .decision .chip { margin-left: auto; }
 .decisions { display: grid; gap: var(--s-5); }
 
-/* Diagram frame: holds an archify SVG (exported, then archify-frappe.py) or a link to the archify file */
+/* Native Archify HTML: ?embed=1 in the frame, ?present=1 in the caption. */
 .diagram { background: var(--mantle); border-radius: var(--r-3); padding: var(--s-5); display: grid; gap: var(--s-4); min-width: 0; }
-.diagram-scroll { overflow-x: auto; border-radius: var(--r-2); }
-.diagram-scroll > svg { display: block; max-width: none; height: auto; }
+.frame { border-radius: var(--r-2); overflow: hidden; container-type: inline-size; }
+.frame iframe { display: block; width: 100%; border: 0; background: var(--base); height: calc((100cqw - 16px) * var(--h) / var(--w) + 16px); }
 .diagram figcaption { font-size: var(--fs-1); color: var(--subtext0); }
 .legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); font-size: var(--fs-1); color: var(--subtext1); }
 .legend li { display: inline-flex; align-items: center; gap: var(--s-2); }
 .swatch { width: var(--s-3); height: var(--s-3); border-radius: var(--r-1); border: 1.5px solid var(--c); background: var(--base); }
 .line { width: var(--s-6); border-top: 1.5px solid var(--overlay2); }
 .line.async { border-top: 1.5px dashed var(--tier-async); }
-.diagram-text { font-size: var(--fs-2); color: var(--subtext1); }
-.diagram-text summary { cursor: pointer; width: max-content; font-size: var(--fs-1); color: var(--subtext1); }
-.diagram-text summary:hover { color: var(--text); }
-.diagram-text ul { padding-top: var(--s-3); gap: var(--s-1); }
 
 /* ==========================================================
    5. Responsive, motion, print
@@ -247,6 +249,7 @@ tbody tr:last-child { border-bottom: 0; }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
   [role="tab"] { transition: color 120ms ease; }
+  .language-switch { transition: background-color 120ms ease, border-color 120ms ease; }
 }
 @media print {
   .topbar { position: static; }
@@ -260,19 +263,26 @@ tbody tr:last-child { border-bottom: 0; }
 <header class="topbar">
   <div class="wrap">
     <div class="topbar-row">
-      <h1>Ledger: system design</h1>
+      <h1 data-i18n="doc.title">Ledger: system design</h1>
       <div class="topbar-meta">
-        <span class="chip warn">Draft</span>
-        <span>Updated <time datetime="2026-11-06">6 Nov 2026</time></span>
+        <span data-i18n="doc.updated">Updated <time datetime="2026-11-06">6 Nov 2026</time></span>
+        <span class="language-control">
+          <select id="doc-language" class="language-switch" aria-label="Language" data-i18n-aria-label="ui.language" hidden>
+            <option value="en" lang="en">English</option>
+            <option value="vi" lang="vi">Tiếng Việt</option>
+            <option value="ja" lang="ja">日本語</option>
+          </select>
+        </span>
+        <span class="chip warn" data-i18n="status.draft">Draft</span>
       </div>
     </div>
-    <nav class="tabs" aria-label="Document sections">
-      <div role="tablist" aria-label="Document sections">
-        <button role="tab" id="tab-overview" aria-controls="overview" aria-selected="true">Overview</button>
-        <button role="tab" id="tab-components" aria-controls="components" aria-selected="false" tabindex="-1">Components</button>
-        <button role="tab" id="tab-flows" aria-controls="flows" aria-selected="false" tabindex="-1">Flows</button>
-        <button role="tab" id="tab-decisions" aria-controls="decisions" aria-selected="false" tabindex="-1">Decisions</button>
-        <button role="tab" id="tab-risks" aria-controls="risks" aria-selected="false" tabindex="-1">Risks</button>
+    <nav class="tabs" aria-label="Document sections" data-i18n-aria-label="ui.sections">
+      <div role="tablist" aria-label="Document sections" data-i18n-aria-label="ui.sections">
+        <button role="tab" id="tab-overview" aria-controls="overview" aria-selected="true" data-i18n="section.overview">Overview</button>
+        <button role="tab" id="tab-components" aria-controls="components" aria-selected="false" tabindex="-1" data-i18n="section.components">Components</button>
+        <button role="tab" id="tab-flows" aria-controls="flows" aria-selected="false" tabindex="-1" data-i18n="section.flows">Flows</button>
+        <button role="tab" id="tab-decisions" aria-controls="decisions" aria-selected="false" tabindex="-1" data-i18n="section.decisions">Decisions</button>
+        <button role="tab" id="tab-risks" aria-controls="risks" aria-selected="false" tabindex="-1" data-i18n="section.risks">Risks</button>
       </div>
     </nav>
   </div>
@@ -283,94 +293,77 @@ tbody tr:last-child { border-bottom: 0; }
   <!-- ===================== Overview ===================== -->
   <section role="tabpanel" id="overview" aria-labelledby="tab-overview" tabindex="0">
     <div class="panel-head">
-      <h2>Overview</h2>
-      <p class="lead">Ledger is an offline-first expense tracker. A PWA stores entries locally and syncs them through one Cloudflare Worker to D1; receipt photos go to R2 and are read by an async OCR job.</p>
+      <h2 data-i18n="section.overview">Overview</h2>
+      <p class="lead" data-i18n="overview.lead">Ledger is an offline-first expense tracker. A PWA stores entries locally and syncs them through one Cloudflare Worker to D1; receipt photos go to R2 and are read by an async OCR job.</p>
     </div>
 
     <section aria-labelledby="facts">
-      <h3 id="facts">Key facts</h3>
+      <h3 id="facts" data-i18n="facts.title">Key facts</h3>
       <dl class="kv">
-        <dt>Owner</dt><dd>Platform team, on-call rota in PagerDuty</dd>
-        <dt>Status</dt><dd><span class="chip ok">In production</span></dd>
-        <dt>Users</dt><dd>About 4,000 monthly active, peak 30 requests per second</dd>
-        <dt>Runtime</dt><dd>Cloudflare Workers, Pages, D1, R2, Queues</dd>
-        <dt>Availability target</dt><dd>99.9% for <code>/api/*</code>, monthly</dd>
-        <dt>Data residency</dt><dd>D1 and R2 pinned to the EU jurisdiction</dd>
+        <dt data-i18n="label.owner">Owner</dt><dd data-i18n="facts.owner">Platform team, on-call rota in PagerDuty</dd>
+        <dt data-i18n="label.status">Status</dt><dd><span class="chip ok" data-i18n="status.production">In production</span></dd>
+        <dt data-i18n="label.users">Users</dt><dd data-i18n="facts.users">About 4,000 monthly active, peak 30 requests per second</dd>
+        <dt data-i18n="label.runtime">Runtime</dt><dd>Cloudflare Workers, Pages, D1, R2, Queues</dd>
+        <dt data-i18n="label.availability">Availability target</dt><dd data-i18n="facts.availability">99.9% for <code>/api/*</code>, monthly</dd>
+        <dt data-i18n="label.residency">Data residency</dt><dd data-i18n="facts.residency">D1 and R2 pinned to the EU jurisdiction</dd>
       </dl>
     </section>
 
     <section aria-labelledby="architecture">
-      <h3 id="architecture">Architecture</h3>
+      <h3 id="architecture" data-i18n="architecture.title">Architecture</h3>
       <figure class="diagram">
-        <!-- Small static diagram: replace the paragraph below with
-             <div class="diagram-scroll" tabindex="0" role="region" aria-label="Ledger architecture, scrollable">EXPORTED SVG</div>
-             (archify viewer, Export SVG, then scripts/archify-frappe.py on the .svg). -->
-        <p><a href="ledger-architecture.html">Open the Ledger architecture diagram</a>: pan, zoom, search and trace each request path.</p>
-        <ul class="legend" aria-label="Legend">
-          <li><span class="swatch" style="--c: var(--tier-client)"></span>Client</li>
-          <li><span class="swatch" style="--c: var(--tier-service)"></span>Service</li>
-          <li><span class="swatch" style="--c: var(--tier-async)"></span>Async and events</li>
-          <li><span class="swatch" style="--c: var(--tier-data)"></span>Data store</li>
-          <li><span class="swatch" style="--c: var(--tier-external)"></span>External</li>
-          <li><span class="line"></span>Sync call</li>
-          <li><span class="line async"></span>Async or event</li>
-        </ul>
-        <figcaption>Request path for the web app. Arrows point from caller to callee; dashed arrows are async.</figcaption>
-        <details class="diagram-text">
-          <summary>Text version</summary>
-          <ul>
-            <li>Ledger PWA calls API Worker over HTTPS.</li>
-            <li>API Worker reads and writes D1 ledger over SQL and puts receipts in R2 receipts.</li>
-            <li>API Worker enqueues a job on ocr-jobs (async); the queue delivers it to OCR consumer (async).</li>
-            <li>OCR consumer reads the receipt from R2, calls the vendor OCR API over HTTPS and writes the total to D1.</li>
-          </ul>
-        </details>
+        <!-- Replace this example with archify-embed.py output for the generated diagram:
+        <div class="frame">
+          <iframe src="ledger-architecture.html?embed=1" title="Ledger architecture" loading="lazy" height="760" style="--w: 1020; --h: 484"></iframe>
+        </div>
+        Use the actual diagram viewBox dimensions, not the example numbers. -->
+        <figcaption data-i18n="architecture.caption">Request path for the web app. Arrows point from caller to callee; dashed arrows are async. <a href="ledger-architecture.html?present=1">Open full screen</a>.</figcaption>
       </figure>
     </section>
 
     <section aria-labelledby="goals">
-      <h3 id="goals">Quality goals</h3>
+      <h3 id="goals" data-i18n="goals.title">Quality goals</h3>
       <div class="grid">
         <article class="card">
-          <h4>Offline first</h4>
-          <p>Every write lands in IndexedDB first. The app stays usable with no network for days.</p>
+          <h4 data-i18n="goals.offline">Offline first</h4>
+          <p data-i18n="goals.offline.body">Every write lands in IndexedDB first. The app stays usable with no network for days.</p>
         </article>
         <article class="card">
-          <h4>Cheap to run</h4>
-          <p>Stays inside the Workers paid plan base fee up to 10,000 monthly users.</p>
+          <h4 data-i18n="goals.cost">Cheap to run</h4>
+          <p data-i18n="goals.cost.body">Stays inside the Workers paid plan base fee up to 10,000 monthly users.</p>
         </article>
         <article class="card">
-          <h4>Private by default</h4>
-          <p>Receipts are never public. R2 objects are read only through the Worker.</p>
+          <h4 data-i18n="goals.privacy">Private by default</h4>
+          <p data-i18n="goals.privacy.body">Receipts are never public. R2 objects are read only through the Worker.</p>
         </article>
       </div>
     </section>
 
     <div class="callout info" role="note">
-      <p><span class="callout-label">Note</span>Authentication is out of scope here. See the <a href="#decisions">Decisions</a> tab for the passkey proposal.</p>
+      <p data-i18n="overview.note"><span class="callout-label">Note</span>Authentication is out of scope here. See the <a href="#decisions">Decisions</a> tab for the passkey proposal.</p>
     </div>
   </section>
 
   <!-- ===================== Components ===================== -->
   <section role="tabpanel" id="components" aria-labelledby="tab-components" tabindex="0" hidden>
     <div class="panel-head">
-      <h2>Components</h2>
-      <p class="lead">Five deployable parts, one repository. Each part has one owner and one scaling axis.</p>
+      <h2 data-i18n="section.components">Components</h2>
+      <p class="lead" data-i18n="components.lead">Five deployable parts, one repository. Each part has one owner and one scaling axis.</p>
     </div>
 
     <section aria-labelledby="inventory">
-      <h3 id="inventory">Inventory</h3>
+      <h3 id="inventory" data-i18n="inventory.title">Inventory</h3>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th scope="col">Component</th><th scope="col">Runtime</th><th scope="col">Owns</th><th scope="col">Scales by</th><th scope="col">Status</th></tr>
+            <tr><th scope="col" data-i18n="label.component">Component</th><th scope="col" data-i18n="label.runtime">Runtime</th><th scope="col" data-i18n="label.owns">Owns</th><th scope="col" data-i18n="label.scales">Scales by</th><th scope="col" data-i18n="label.status">Status</th></tr>
           </thead>
           <tbody>
-            <tr><td>Ledger PWA</td><td>Pages, static</td><td>UI, local store, sync queue</td><td>CDN cache</td><td><span class="chip ok">Live</span></td></tr>
-            <tr><td>API Worker</td><td>Workers</td><td>Auth check, validation, writes</td><td>Requests</td><td><span class="chip ok">Live</span></td></tr>
-            <tr><td>D1</td><td>SQLite</td><td>Entries, budgets, OCR results</td><td>Read replicas</td><td><span class="chip ok">Live</span></td></tr>
-            <tr><td>R2 bucket</td><td>Object store</td><td>Receipt images, 30 day thumbnails</td><td>Objects</td><td><span class="chip ok">Live</span></td></tr>
-            <tr><td>OCR consumer</td><td>Workers + Queues</td><td>Text extraction jobs</td><td>Batch size</td><td><span class="chip warn">Beta</span></td></tr>
+            <tr><td>Ledger PWA</td><td data-i18n="runtime.pages">Pages, static</td><td data-i18n="inventory.pwa">UI, local store, sync queue</td><td data-i18n="inventory.cdn">CDN cache</td><td><span class="chip ok" data-i18n="status.live">Live</span></td></tr>
+            <tr><td>API Worker</td><td>Workers</td><td data-i18n="inventory.api">Auth check, validation, writes</td><td data-i18n="inventory.requests">Requests</td><td><span class="chip ok" data-i18n="status.live">Live</span></td></tr>
+            <tr><td>D1</td><td>SQLite</td><td data-i18n="inventory.d1">Entries, budgets, OCR results</td><td data-i18n="inventory.replicas">Read replicas</td><td><span class="chip ok" data-i18n="status.live">Live</span></td></tr>
+            <tr><td data-i18n="inventory.r2">R2 bucket</td><td data-i18n="inventory.objects">Object store</td><td data-i18n="inventory.receipts">Receipt images, 30 day thumbnails</td><td data-i18n="inventory.objectCount">Objects</td><td><span class="chip ok" data-i18n="status.live">Live</span></td></tr>
+            <tr><td>OCR consumer</td><td>Workers + Queues</td><td data-i18n="inventory.ocr">Text extraction jobs</td><td data-i18n="inventory.batch">Batch size</td><td><span class="chip warn" data-i18n="status.beta">Beta</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -379,10 +372,10 @@ tbody tr:last-child { border-bottom: 0; }
     <section aria-labelledby="api-worker">
       <h3 id="api-worker">API Worker</h3>
       <dl class="kv">
-        <dt>Entry point</dt><dd><code>apps/api/src/index.ts</code></dd>
-        <dt>Routes</dt><dd><code>GET /api/entries</code>, <code>POST /api/sync</code>, <code>PUT /api/receipts/:id</code></dd>
-        <dt>Limits</dt><dd>50 ms CPU per request, 5 MB receipt upload</dd>
-        <dt>Bindings</dt><dd><code>DB</code>, <code>RECEIPTS</code>, <code>OCR_QUEUE</code></dd>
+        <dt data-i18n="label.entry">Entry point</dt><dd><code>apps/api/src/index.ts</code></dd>
+        <dt data-i18n="label.routes">Routes</dt><dd><code>GET /api/entries</code>, <code>POST /api/sync</code>, <code>PUT /api/receipts/:id</code></dd>
+        <dt data-i18n="label.limits">Limits</dt><dd data-i18n="api.limits">50 ms CPU per request, 5 MB receipt upload</dd>
+        <dt data-i18n="label.bindings">Bindings</dt><dd><code>DB</code>, <code>RECEIPTS</code>, <code>OCR_QUEUE</code></dd>
       </dl>
       <figure class="code">
         <figcaption>apps/api/wrangler.toml</figcaption>
@@ -404,7 +397,7 @@ binding = "OCR_QUEUE"
 queue = "ocr-jobs"   <span class="c"># consumed by apps/ocr</span></code></pre>
       </figure>
       <div class="callout warn" role="note">
-        <p><span class="callout-label">Warning</span>D1 migrations run before the Worker deploys. A migration that drops a column breaks the running version for up to two minutes.</p>
+        <p data-i18n="api.warning"><span class="callout-label">Warning</span>D1 migrations run before the Worker deploys. A migration that drops a column breaks the running version for up to two minutes.</p>
       </div>
     </section>
   </section>
@@ -412,17 +405,17 @@ queue = "ocr-jobs"   <span class="c"># consumed by apps/ocr</span></code></pre>
   <!-- ===================== Flows ===================== -->
   <section role="tabpanel" id="flows" aria-labelledby="tab-flows" tabindex="0" hidden>
     <div class="panel-head">
-      <h2>Flows</h2>
-      <p class="lead">Two flows carry most of the load: syncing local entries and reading a receipt. Both tolerate retries because every write carries a client-generated id.</p>
+      <h2 data-i18n="section.flows">Flows</h2>
+      <p class="lead" data-i18n="flows.lead">Two flows carry most of the load: syncing local entries and reading a receipt. Both tolerate retries because every write carries a client-generated id.</p>
     </div>
 
     <section aria-labelledby="flow-sync">
-      <h3 id="flow-sync">Sync local entries</h3>
+      <h3 id="flow-sync" data-i18n="sync.title">Sync local entries</h3>
       <ol class="steps">
-        <li><div><strong>PWA</strong> saves the entry to IndexedDB with a ULID and marks it pending.</div></li>
-        <li><div><strong>Service worker</strong> batches pending entries when the network returns, up to 100 per request.</div></li>
-        <li><div><strong>API Worker</strong> validates the batch and upserts rows in one D1 transaction.</div></li>
-        <li><div><strong>API Worker</strong> returns the server cursor; the PWA clears pending flags up to it.</div></li>
+        <li data-i18n="sync.save"><div><strong>PWA</strong> saves the entry to IndexedDB with a ULID and marks it pending.</div></li>
+        <li data-i18n="sync.batch"><div><strong>Service worker</strong> batches pending entries when the network returns, up to 100 per request.</div></li>
+        <li data-i18n="sync.write"><div><strong>API Worker</strong> validates the batch and upserts rows in one D1 transaction.</div></li>
+        <li data-i18n="sync.cursor"><div><strong>API Worker</strong> returns the server cursor; the PWA clears pending flags up to it.</div></li>
       </ol>
       <figure class="code">
         <figcaption>POST /api/sync</figcaption>
@@ -436,15 +429,15 @@ queue = "ocr-jobs"   <span class="c"># consumed by apps/ocr</span></code></pre>
     </section>
 
     <section aria-labelledby="flow-ocr">
-      <h3 id="flow-ocr">Read a receipt</h3>
+      <h3 id="flow-ocr" data-i18n="ocr.title">Read a receipt</h3>
       <ol class="steps">
-        <li><div><strong>PWA</strong> uploads the photo with <code>PUT /api/receipts/:id</code>.</div></li>
-        <li><div><strong>API Worker</strong> stores it in R2 and enqueues <code>{ id, key }</code> on <code>ocr-jobs</code>.</div></li>
-        <li><div><strong>OCR consumer</strong> reads the image, calls the vendor API and writes the total to D1.</div></li>
-        <li><div><strong>PWA</strong> picks up the parsed total on its next sync.</div></li>
+        <li data-i18n="ocr.upload"><div><strong>PWA</strong> uploads the photo with <code>PUT /api/receipts/:id</code>.</div></li>
+        <li data-i18n="ocr.enqueue"><div><strong>API Worker</strong> stores it in R2 and enqueues <code>{ id, key }</code> on <code>ocr-jobs</code>.</div></li>
+        <li data-i18n="ocr.read"><div><strong>OCR consumer</strong> reads the image, calls the vendor API and writes the total to D1.</div></li>
+        <li data-i18n="ocr.result"><div><strong>PWA</strong> picks up the parsed total on its next sync.</div></li>
       </ol>
       <div class="callout info" role="note">
-        <p><span class="callout-label">Note</span>Failed jobs retry three times with backoff, then land in <code>ocr-jobs-dlq</code> for manual review.</p>
+        <p data-i18n="ocr.note"><span class="callout-label">Note</span>Failed jobs retry three times with backoff, then land in <code>ocr-jobs-dlq</code> for manual review.</p>
       </div>
     </section>
   </section>
@@ -452,94 +445,364 @@ queue = "ocr-jobs"   <span class="c"># consumed by apps/ocr</span></code></pre>
   <!-- ===================== Decisions ===================== -->
   <section role="tabpanel" id="decisions" aria-labelledby="tab-decisions" tabindex="0" hidden>
     <div class="panel-head">
-      <h2>Decisions</h2>
-      <p class="lead">Accepted decisions are binding until superseded. Proposed ones need a review before the next release.</p>
+      <h2 data-i18n="section.decisions">Decisions</h2>
+      <p class="lead" data-i18n="decisions.lead">Accepted decisions are binding until superseded. Proposed ones need a review before the next release.</p>
     </div>
 
     <div class="decisions">
       <article class="decision" id="adr-001">
         <header>
           <span class="decision-id">ADR-001</span>
-          <h3>Use D1 instead of a hosted Postgres</h3>
-          <span class="chip ok">Accepted</span>
+          <h3 data-i18n="decision.d1">Use D1 instead of a hosted Postgres</h3>
+          <span class="chip ok" data-i18n="status.accepted">Accepted</span>
         </header>
         <dl class="kv">
-          <dt>Context</dt><dd>Data is small, per user, and read near the user. A Postgres connection from Workers adds latency and a second vendor.</dd>
-          <dt>Decision</dt><dd>Store all relational data in D1 with read replicas enabled.</dd>
-          <dt>Consequences</dt><dd>No cross-user analytics in the primary store; nightly export to R2 covers reporting.</dd>
+          <dt data-i18n="label.context">Context</dt><dd data-i18n="decision.d1.context">Data is small, per user, and read near the user. A Postgres connection from Workers adds latency and a second vendor.</dd>
+          <dt data-i18n="label.decision">Decision</dt><dd data-i18n="decision.d1.choice">Store all relational data in D1 with read replicas enabled.</dd>
+          <dt data-i18n="label.consequences">Consequences</dt><dd data-i18n="decision.d1.result">No cross-user analytics in the primary store; nightly export to R2 covers reporting.</dd>
         </dl>
       </article>
 
       <article class="decision" id="adr-002">
         <header>
           <span class="decision-id">ADR-002</span>
-          <h3>Run OCR asynchronously through a queue</h3>
-          <span class="chip ok">Accepted</span>
+          <h3 data-i18n="decision.ocr">Run OCR asynchronously through a queue</h3>
+          <span class="chip ok" data-i18n="status.accepted">Accepted</span>
         </header>
         <dl class="kv">
-          <dt>Context</dt><dd>The vendor API takes 2 to 6 seconds, longer than a good upload response.</dd>
-          <dt>Decision</dt><dd>Upload returns at once; a queue consumer does the OCR.</dd>
-          <dt>Consequences</dt><dd>The total appears on the next sync, not instantly.</dd>
+          <dt data-i18n="label.context">Context</dt><dd data-i18n="decision.ocr.context">The vendor API takes 2 to 6 seconds, longer than a good upload response.</dd>
+          <dt data-i18n="label.decision">Decision</dt><dd data-i18n="decision.ocr.choice">Upload returns at once; a queue consumer does the OCR.</dd>
+          <dt data-i18n="label.consequences">Consequences</dt><dd data-i18n="decision.ocr.result">The total appears on the next sync, not instantly.</dd>
         </dl>
       </article>
 
       <article class="decision" id="adr-003">
         <header>
           <span class="decision-id">ADR-003</span>
-          <h3>Sign in with passkeys only</h3>
-          <span class="chip warn">Proposed</span>
+          <h3 data-i18n="decision.passkey">Sign in with passkeys only</h3>
+          <span class="chip warn" data-i18n="status.proposed">Proposed</span>
         </header>
         <dl class="kv">
-          <dt>Context</dt><dd>Email codes cost money and land in spam for some providers.</dd>
-          <dt>Decision</dt><dd>Use WebAuthn passkeys, with a recovery code shown once.</dd>
-          <dt>Consequences</dt><dd>Users on old Android builds need a fallback; to be decided.</dd>
+          <dt data-i18n="label.context">Context</dt><dd data-i18n="decision.passkey.context">Email codes cost money and land in spam for some providers.</dd>
+          <dt data-i18n="label.decision">Decision</dt><dd data-i18n="decision.passkey.choice">Use WebAuthn passkeys, with a recovery code shown once.</dd>
+          <dt data-i18n="label.consequences">Consequences</dt><dd data-i18n="decision.passkey.result">Users on old Android builds need a fallback; to be decided.</dd>
         </dl>
       </article>
     </div>
 
     <div class="callout decision" role="note">
-      <p><span class="callout-label">Decision needed</span>Pick the passkey fallback by 20 Nov 2026: email code or device link. Owner: Platform lead.</p>
+      <p data-i18n="decisions.note"><span class="callout-label">Decision needed</span>Pick the passkey fallback by 20 Nov 2026: email code or device link. Owner: Platform lead.</p>
     </div>
   </section>
 
   <!-- ===================== Risks ===================== -->
   <section role="tabpanel" id="risks" aria-labelledby="tab-risks" tabindex="0" hidden>
     <div class="panel-head">
-      <h2>Risks</h2>
-      <p class="lead">Three open risks, one of them high. Each has an owner and a next step.</p>
+      <h2 data-i18n="section.risks">Risks</h2>
+      <p class="lead" data-i18n="risks.lead">Three open risks, one of them high. Each has an owner and a next step.</p>
     </div>
 
     <div class="callout risk" role="note">
-      <p><span class="callout-label">Risk</span>The OCR vendor stores images for 30 days by default. This conflicts with our privacy goal until the zero-retention contract is signed.</p>
+      <p data-i18n="risks.note"><span class="callout-label">Risk</span>The OCR vendor stores images for 30 days by default. This conflicts with our privacy goal until the zero-retention contract is signed.</p>
     </div>
 
     <section aria-labelledby="risk-register">
-      <h3 id="risk-register">Register</h3>
+      <h3 id="risk-register" data-i18n="risks.register">Register</h3>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th scope="col">Risk</th><th scope="col">Impact</th><th scope="col">Mitigation</th><th scope="col">Owner</th></tr>
+            <tr><th scope="col" data-i18n="label.risk">Risk</th><th scope="col" data-i18n="label.impact">Impact</th><th scope="col" data-i18n="label.mitigation">Mitigation</th><th scope="col" data-i18n="label.owner">Owner</th></tr>
           </thead>
           <tbody>
-            <tr><td>Vendor keeps receipt images</td><td><span class="chip risk">High</span></td><td>Zero-retention contract; strip EXIF before upload</td><td>Legal, Platform</td></tr>
-            <tr><td>D1 size limit at 10 GB</td><td><span class="chip warn">Medium</span></td><td>Shard by user id when the database passes 6 GB</td><td>Platform</td></tr>
-            <tr><td>Sync conflicts on shared budgets</td><td><span class="chip neutral">Low</span></td><td>Last write wins per field; log conflicts</td><td>App team</td></tr>
+            <tr><td data-i18n="risk.retention">Vendor keeps receipt images</td><td><span class="chip risk" data-i18n="severity.high">High</span></td><td data-i18n="risk.retention.action">Zero-retention contract; strip EXIF before upload</td><td data-i18n="risk.retention.owner">Legal, Platform</td></tr>
+            <tr><td data-i18n="risk.size">D1 size limit at 10 GB</td><td><span class="chip warn" data-i18n="severity.medium">Medium</span></td><td data-i18n="risk.size.action">Shard by user id when the database passes 6 GB</td><td>Platform</td></tr>
+            <tr><td data-i18n="risk.conflicts">Sync conflicts on shared budgets</td><td><span class="chip neutral" data-i18n="severity.low">Low</span></td><td data-i18n="risk.conflicts.action">Last write wins per field; log conflicts</td><td data-i18n="risk.conflicts.owner">App team</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
     <section aria-labelledby="glossary">
-      <h3 id="glossary">Glossary</h3>
+      <h3 id="glossary" data-i18n="glossary.title">Glossary</h3>
       <dl class="kv">
-        <dt>Cursor</dt><dd>Opaque server position; everything before it is synced.</dd>
-        <dt>ULID</dt><dd>Sortable unique id generated on the device.</dd>
-        <dt>DLQ</dt><dd>Dead letter queue for jobs that failed every retry.</dd>
+        <dt>Cursor</dt><dd data-i18n="glossary.cursor">Opaque server position; everything before it is synced.</dd>
+        <dt>ULID</dt><dd data-i18n="glossary.ulid">Sortable unique id generated on the device.</dd>
+        <dt>DLQ</dt><dd data-i18n="glossary.dlq">Dead letter queue for jobs that failed every retry.</dd>
       </dl>
     </section>
   </section>
 
 </main>
+
+<script type="application/json" id="doc-translations">
+{
+  "vi": {
+    "doc.title": "Ledger: Thiết kế hệ thống",
+    "doc.updated": "Cập nhật <time datetime=\"2026-11-06\">6/11/2026</time>",
+    "status.draft": "Bản nháp",
+    "section.overview": "Tổng quan",
+    "section.components": "Thành phần",
+    "section.flows": "Luồng xử lý",
+    "section.decisions": "Quyết định",
+    "section.risks": "Rủi ro",
+    "overview.lead": "Ledger là ứng dụng theo dõi chi tiêu ưu tiên hoạt động offline. PWA lưu giao dịch trên thiết bị rồi đồng bộ qua một Cloudflare Worker vào D1; ảnh hóa đơn được lưu trên R2 và đọc bằng tác vụ OCR bất đồng bộ.",
+    "facts.title": "Thông tin chính",
+    "label.owner": "Phụ trách",
+    "facts.owner": "Đội Platform, lịch trực trên PagerDuty",
+    "label.status": "Trạng thái",
+    "status.production": "Đang vận hành",
+    "label.users": "Người dùng",
+    "facts.users": "Khoảng 4.000 người dùng hoạt động mỗi tháng, cao điểm 30 request/giây",
+    "label.runtime": "Môi trường chạy",
+    "label.availability": "Mục tiêu khả dụng",
+    "facts.availability": "99,9% cho <code>/api/*</code>, tính theo tháng",
+    "label.residency": "Vị trí lưu dữ liệu",
+    "facts.residency": "D1 và R2 được cố định trong khu vực pháp lý EU",
+    "architecture.title": "Kiến trúc",
+    "architecture.caption": "Đường đi của request trong ứng dụng web. Mũi tên hướng từ bên gọi đến bên nhận; nét đứt biểu thị xử lý bất đồng bộ. <a href=\"ledger-architecture.html?present=1\">Mở toàn màn hình</a>.",
+    "goals.title": "Mục tiêu chất lượng",
+    "goals.offline": "Ưu tiên offline",
+    "goals.offline.body": "Mọi thao tác ghi đều được lưu vào IndexedDB trước. Ứng dụng vẫn dùng được khi mất mạng nhiều ngày.",
+    "goals.cost": "Chi phí vận hành thấp",
+    "goals.cost.body": "Nằm trong phí cơ bản của gói Workers trả phí với tối đa 10.000 người dùng mỗi tháng.",
+    "goals.privacy": "Mặc định riêng tư",
+    "goals.privacy.body": "Hóa đơn không được công khai. Đối tượng trên R2 chỉ được đọc thông qua Worker.",
+    "overview.note": "<span class=\"callout-label\">Lưu ý</span>Phần này không mô tả xác thực. Xem tab <a href=\"#decisions\">Quyết định</a> để đọc đề xuất về passkey.",
+    "components.lead": "Năm thành phần triển khai trong một repository. Mỗi thành phần có một bên phụ trách và một cách mở rộng quy mô.",
+    "inventory.title": "Danh mục",
+    "label.component": "Thành phần",
+    "label.owns": "Quản lý",
+    "label.scales": "Mở rộng theo",
+    "runtime.pages": "Pages, nội dung tĩnh",
+    "inventory.pwa": "Giao diện, dữ liệu cục bộ, hàng đợi đồng bộ",
+    "inventory.cdn": "Bộ nhớ đệm CDN",
+    "status.live": "Đang chạy",
+    "inventory.api": "Kiểm tra xác thực, xác minh dữ liệu, ghi dữ liệu",
+    "inventory.requests": "Số request",
+    "inventory.d1": "Giao dịch, ngân sách, kết quả OCR",
+    "inventory.replicas": "Bản sao phục vụ đọc",
+    "inventory.r2": "Bucket R2",
+    "inventory.objects": "Kho đối tượng",
+    "inventory.receipts": "Ảnh hóa đơn, ảnh thu nhỏ lưu 30 ngày",
+    "inventory.objectCount": "Số đối tượng",
+    "inventory.ocr": "Tác vụ trích xuất văn bản",
+    "inventory.batch": "Kích thước lô",
+    "label.entry": "Điểm vào",
+    "label.routes": "Route",
+    "label.limits": "Giới hạn",
+    "api.limits": "50 ms CPU/request, tải ảnh hóa đơn tối đa 5 MB",
+    "label.bindings": "Binding",
+    "api.warning": "<span class=\"callout-label\">Cảnh báo</span>Migration D1 chạy trước khi triển khai Worker. Migration xóa cột có thể làm phiên bản đang chạy bị lỗi trong tối đa hai phút.",
+    "flows.lead": "Hai luồng xử lý phần lớn tải: đồng bộ giao dịch cục bộ và đọc hóa đơn. Cả hai có thể thử lại vì mọi thao tác ghi đều có ID do phía người dùng tạo.",
+    "sync.title": "Đồng bộ giao dịch cục bộ",
+    "sync.save": "<div><strong>PWA</strong> lưu giao dịch vào IndexedDB với một ULID và đánh dấu đang chờ.</div>",
+    "sync.batch": "<div><strong>Service worker</strong> gom các giao dịch đang chờ khi có mạng trở lại, tối đa 100 giao dịch/request.</div>",
+    "sync.write": "<div><strong>API Worker</strong> xác minh lô dữ liệu và upsert các hàng trong một transaction D1.</div>",
+    "sync.cursor": "<div><strong>API Worker</strong> trả về cursor của máy chủ; PWA xóa trạng thái chờ cho các giao dịch đến vị trí đó.</div>",
+    "ocr.title": "Đọc hóa đơn",
+    "ocr.upload": "<div><strong>PWA</strong> tải ảnh lên bằng <code>PUT /api/receipts/:id</code>.</div>",
+    "ocr.enqueue": "<div><strong>API Worker</strong> lưu ảnh vào R2 và đưa <code>{ id, key }</code> vào hàng đợi <code>ocr-jobs</code>.</div>",
+    "ocr.read": "<div><strong>OCR consumer</strong> đọc ảnh, gọi API của nhà cung cấp và ghi tổng tiền vào D1.</div>",
+    "ocr.result": "<div><strong>PWA</strong> nhận tổng tiền đã đọc ở lần đồng bộ tiếp theo.</div>",
+    "ocr.note": "<span class=\"callout-label\">Lưu ý</span>Tác vụ lỗi được thử lại ba lần với thời gian chờ tăng dần, sau đó chuyển vào <code>ocr-jobs-dlq</code> để kiểm tra thủ công.",
+    "decisions.lead": "Quyết định đã chấp nhận có hiệu lực cho đến khi được thay thế. Đề xuất cần được xem xét trước bản phát hành tiếp theo.",
+    "decision.d1": "Dùng D1 thay cho Postgres được lưu trữ riêng",
+    "status.accepted": "Đã chấp nhận",
+    "label.context": "Bối cảnh",
+    "decision.d1.context": "Dữ liệu có dung lượng nhỏ, tách theo người dùng và được đọc gần người dùng. Kết nối Postgres từ Workers làm tăng độ trễ và thêm một nhà cung cấp.",
+    "label.decision": "Quyết định",
+    "decision.d1.choice": "Lưu toàn bộ dữ liệu quan hệ trong D1 và bật bản sao phục vụ đọc.",
+    "label.consequences": "Hệ quả",
+    "decision.d1.result": "Không phân tích chéo người dùng trên kho chính; dữ liệu xuất sang R2 hằng đêm phục vụ báo cáo.",
+    "decision.ocr": "Chạy OCR bất đồng bộ qua hàng đợi",
+    "decision.ocr.context": "API của nhà cung cấp mất 2 đến 6 giây, quá lâu cho một phản hồi tải ảnh lên.",
+    "decision.ocr.choice": "Trả phản hồi ngay khi tải ảnh xong; consumer của hàng đợi xử lý OCR.",
+    "decision.ocr.result": "Tổng tiền xuất hiện ở lần đồng bộ tiếp theo.",
+    "decision.passkey": "Chỉ đăng nhập bằng passkey",
+    "status.proposed": "Đề xuất",
+    "decision.passkey.context": "Mã qua email tốn phí và có thể bị đưa vào thư rác ở một số nhà cung cấp.",
+    "decision.passkey.choice": "Dùng passkey WebAuthn và hiển thị mã khôi phục một lần.",
+    "decision.passkey.result": "Người dùng Android phiên bản cũ cần cách đăng nhập dự phòng; chưa có quyết định.",
+    "decisions.note": "<span class=\"callout-label\">Cần quyết định</span>Chọn cách dự phòng cho passkey trước 20/11/2026: mã qua email hoặc liên kết thiết bị. Phụ trách: trưởng nhóm Platform.",
+    "risks.lead": "Ba rủi ro chưa xử lý, trong đó một rủi ro ở mức cao. Mỗi rủi ro có người phụ trách và bước xử lý tiếp theo.",
+    "risks.note": "<span class=\"callout-label\">Rủi ro</span>Nhà cung cấp OCR mặc định lưu ảnh 30 ngày. Điều này xung đột với mục tiêu riêng tư cho đến khi ký hợp đồng không lưu giữ dữ liệu.",
+    "risks.register": "Danh sách rủi ro",
+    "label.risk": "Rủi ro",
+    "label.impact": "Ảnh hưởng",
+    "label.mitigation": "Biện pháp giảm thiểu",
+    "risk.retention": "Nhà cung cấp giữ ảnh hóa đơn",
+    "severity.high": "Cao",
+    "risk.retention.action": "Hợp đồng không lưu giữ dữ liệu; xóa EXIF trước khi tải lên",
+    "risk.retention.owner": "Pháp chế, Platform",
+    "risk.size": "Giới hạn dung lượng D1 là 10 GB",
+    "severity.medium": "Trung bình",
+    "risk.size.action": "Chia shard theo ID người dùng khi cơ sở dữ liệu vượt 6 GB",
+    "risk.conflicts": "Xung đột đồng bộ trên ngân sách dùng chung",
+    "severity.low": "Thấp",
+    "risk.conflicts.action": "Lần ghi cuối được ưu tiên theo từng trường; ghi log xung đột",
+    "risk.conflicts.owner": "Đội ứng dụng",
+    "glossary.title": "Thuật ngữ",
+    "glossary.cursor": "Vị trí do máy chủ cấp, không cần diễn giải; mọi dữ liệu trước đó đã được đồng bộ.",
+    "glossary.ulid": "ID duy nhất có thể sắp xếp, được tạo trên thiết bị.",
+    "glossary.dlq": "Hàng đợi lưu các tác vụ đã thất bại sau mọi lần thử lại.",
+    "ui.language": "Ngôn ngữ",
+    "ui.sections": "Các phần tài liệu",
+    "status.beta": "Beta"
+  },
+  "ja": {
+    "doc.title": "Ledger: システム設計",
+    "doc.updated": "更新日 <time datetime=\"2026-11-06\">2026年11月6日</time>",
+    "status.draft": "ドラフト",
+    "section.overview": "概要",
+    "section.components": "コンポーネント",
+    "section.flows": "処理フロー",
+    "section.decisions": "決定事項",
+    "section.risks": "リスク",
+    "overview.lead": "Ledgerはオフライン利用を優先した支出管理アプリです。PWAが明細を端末に保存し、1つのCloudflare Workerを通じてD1に同期します。レシート画像はR2に保存し、非同期のOCRジョブで読み取ります。",
+    "facts.title": "基本情報",
+    "label.owner": "担当",
+    "label.status": "ステータス",
+    "label.users": "利用者",
+    "label.runtime": "実行環境",
+    "label.availability": "可用性目標",
+    "label.residency": "データ保存地域",
+    "facts.owner": "Platformチーム。オンコール当番はPagerDutyで管理",
+    "status.production": "本番稼働中",
+    "facts.users": "月間アクティブユーザー約4,000人、ピーク時は毎秒30リクエスト",
+    "facts.availability": "<code>/api/*</code>の月間可用性99.9%",
+    "facts.residency": "D1とR2の保存先をEUの管轄区域に固定",
+    "architecture.title": "アーキテクチャ",
+    "architecture.caption": "Webアプリのリクエスト経路です。矢印は呼び出し元から呼び出し先に向き、破線は非同期処理を表します。 <a href=\"ledger-architecture.html?present=1\">全画面で開く</a>。",
+    "goals.title": "品質目標",
+    "goals.offline": "オフライン利用を優先",
+    "goals.offline.body": "すべての書き込みをまずIndexedDBに保存します。数日間ネットワークに接続できなくても利用できます。",
+    "goals.cost": "運用コストを抑える",
+    "goals.cost.body": "月間利用者10,000人まではWorkers有料プランの基本料金内に収めます。",
+    "goals.privacy": "標準で非公開",
+    "goals.privacy.body": "レシートは公開しません。R2のオブジェクトはWorker経由でのみ読み取れます。",
+    "overview.note": "<span class=\"callout-label\">補足</span>認証はこの文書の対象外です。パスキーの提案は<a href=\"#decisions\">決定事項</a>タブを参照してください。",
+    "components.lead": "1つのリポジトリに、デプロイ可能な5つのコンポーネントを置きます。それぞれに担当とスケーリングの基準があります。",
+    "inventory.title": "構成一覧",
+    "label.component": "コンポーネント",
+    "label.owns": "管理対象",
+    "label.scales": "スケーリング基準",
+    "runtime.pages": "Pages、静的配信",
+    "inventory.pwa": "UI、ローカルストア、同期キュー",
+    "inventory.cdn": "CDNキャッシュ",
+    "status.live": "稼働中",
+    "inventory.api": "認証確認、入力検証、書き込み",
+    "inventory.requests": "リクエスト数",
+    "inventory.d1": "明細、予算、OCR結果",
+    "inventory.replicas": "読み取りレプリカ",
+    "inventory.r2": "R2バケット",
+    "inventory.objects": "オブジェクトストア",
+    "inventory.receipts": "レシート画像、30日間保存するサムネイル",
+    "inventory.objectCount": "オブジェクト数",
+    "inventory.ocr": "テキスト抽出ジョブ",
+    "inventory.batch": "バッチサイズ",
+    "label.entry": "エントリーポイント",
+    "label.routes": "ルート",
+    "label.limits": "制限",
+    "label.bindings": "バインディング",
+    "api.limits": "リクエストあたりCPU時間50 ms、レシートのアップロード上限5 MB",
+    "api.warning": "<span class=\"callout-label\">注意</span>D1のマイグレーションはWorkerのデプロイ前に実行します。列を削除するマイグレーションは、稼働中のバージョンに最大2分間の障害を引き起こします。",
+    "flows.lead": "主な負荷は、ローカル明細の同期とレシートの読み取りという2つのフローから発生します。すべての書き込みにクライアント生成のIDを付けるため、どちらも再試行できます。",
+    "sync.title": "ローカル明細の同期",
+    "sync.save": "<div><strong>PWA</strong>がULID付きの明細をIndexedDBに保存し、送信待ちとして記録します。</div>",
+    "sync.batch": "<div><strong>Service worker</strong>がネットワーク復帰時に送信待ちの明細をまとめます。1リクエストあたり最大100件です。</div>",
+    "sync.write": "<div><strong>API Worker</strong>がバッチを検証し、1つのD1トランザクションで行をupsertします。</div>",
+    "sync.cursor": "<div><strong>API Worker</strong>がサーバーのカーソルを返し、PWAがその位置までの送信待ちフラグを解除します。</div>",
+    "ocr.title": "レシートの読み取り",
+    "ocr.upload": "<div><strong>PWA</strong>が<code>PUT /api/receipts/:id</code>で画像をアップロードします。</div>",
+    "ocr.enqueue": "<div><strong>API Worker</strong>が画像をR2に保存し、<code>{ id, key }</code>を<code>ocr-jobs</code>に投入します。</div>",
+    "ocr.read": "<div><strong>OCR consumer</strong>が画像を読み取り、ベンダーAPIを呼び出して合計金額をD1に書き込みます。</div>",
+    "ocr.result": "<div><strong>PWA</strong>が次回の同期で読み取り済みの合計金額を取得します。</div>",
+    "ocr.note": "<span class=\"callout-label\">補足</span>失敗したジョブは待機時間を増やしながら3回再試行し、その後<code>ocr-jobs-dlq</code>に移して手動確認します。",
+    "decisions.lead": "承認済みの決定は、別の決定に置き換わるまで有効です。提案中のものは次回リリースまでにレビューが必要です。",
+    "decision.d1": "ホスト型Postgresの代わりにD1を使う",
+    "status.accepted": "承認済み",
+    "label.context": "背景",
+    "label.decision": "決定",
+    "label.consequences": "影響",
+    "decision.d1.context": "データ量は少なく、ユーザーごとに分かれ、ユーザーに近い場所で読み取られます。WorkersからのPostgres接続は遅延を増やし、別のベンダーも必要になります。",
+    "decision.d1.choice": "リレーショナルデータをすべてD1に保存し、読み取りレプリカを有効にします。",
+    "decision.d1.result": "主ストアではユーザーを横断する分析を行いません。夜間にR2へエクスポートし、レポートに利用します。",
+    "decision.ocr": "キューを通じてOCRを非同期実行する",
+    "decision.ocr.context": "ベンダーAPIには2〜6秒かかり、アップロードへの応答としては長すぎます。",
+    "decision.ocr.choice": "アップロードには即座に応答し、キューのconsumerがOCRを実行します。",
+    "decision.ocr.result": "合計金額は次回の同期時に表示されます。",
+    "decision.passkey": "パスキーのみでログインする",
+    "status.proposed": "提案中",
+    "decision.passkey.context": "メールの認証コードには費用がかかり、プロバイダーによっては迷惑メールに分類されます。",
+    "decision.passkey.choice": "WebAuthnのパスキーを使い、復旧コードを一度だけ表示します。",
+    "decision.passkey.result": "古いAndroid環境のユーザー向けに代替手段が必要です。方式は未決定です。",
+    "decisions.note": "<span class=\"callout-label\">要決定</span>2026年11月20日までにパスキーの代替手段を、メール認証コードか端末リンクから選びます。担当：Platformリード。",
+    "risks.lead": "未解決のリスクが3件あり、そのうち1件は高リスクです。それぞれに担当と次の対応があります。",
+    "risks.note": "<span class=\"callout-label\">リスク</span>OCRベンダーは標準で画像を30日間保存します。保存期間をゼロにする契約が締結されるまで、プライバシー目標に反します。",
+    "risks.register": "リスク一覧",
+    "label.risk": "リスク",
+    "label.impact": "影響度",
+    "label.mitigation": "対策",
+    "risk.retention": "ベンダーによるレシート画像の保存",
+    "severity.high": "高",
+    "risk.retention.action": "保存期間ゼロの契約を締結し、アップロード前にEXIFを削除",
+    "risk.retention.owner": "法務、Platform",
+    "risk.size": "D1の容量上限10 GB",
+    "severity.medium": "中",
+    "risk.size.action": "データベースが6 GBを超えたらユーザーIDでシャード化",
+    "risk.conflicts": "共有予算での同期競合",
+    "severity.low": "低",
+    "risk.conflicts.action": "フィールドごとに後の書き込みを優先し、競合を記録",
+    "risk.conflicts.owner": "アプリチーム",
+    "glossary.title": "用語集",
+    "glossary.cursor": "サーバーが返す、内部構造を解釈せずに使う位置情報です。その位置より前のデータはすべて同期済みです。",
+    "glossary.ulid": "端末上で生成する、ソート可能な一意のIDです。",
+    "glossary.dlq": "すべての再試行に失敗したジョブを保存するキューです。",
+    "ui.language": "言語",
+    "ui.sections": "文書のセクション",
+    "status.beta": "ベータ"
+  }
+}
+</script>
+
+<script id="doc-language-controller">
+/* Translations are authored with the document; switching languages never needs a network request. */
+(() => {
+  const selector = document.getElementById("doc-language");
+  if (!selector || selector.options.length < 2) return;
+  const translations = JSON.parse(document.getElementById("doc-translations").textContent);
+  const fallback = document.documentElement.lang;
+  const languages = [...selector.options].map(option => option.value);
+  const key = "frappe-docs:" + location.pathname + ":language";
+  const content = [...document.querySelectorAll("[data-i18n]")].map(element => ({
+    element, key: element.dataset.i18n, original: element.innerHTML
+  }));
+  const labels = [...document.querySelectorAll("[data-i18n-aria-label]")].map(element => ({
+    element, key: element.dataset.i18nAriaLabel, original: element.getAttribute("aria-label")
+  }));
+
+  function applyLanguage(language) {
+    if (!languages.includes(language)) language = fallback;
+    const messages = translations[language] || {};
+    content.forEach(({ element, key, original }) => {
+      element.innerHTML = Object.hasOwn(messages, key) ? messages[key] : original;
+    });
+    labels.forEach(({ element, key, original }) => {
+      element.setAttribute("aria-label", Object.hasOwn(messages, key) ? messages[key] : original);
+    });
+    document.documentElement.lang = language;
+    document.title = document.querySelector("h1").textContent;
+    selector.value = language;
+    try { localStorage.setItem(key, language); } catch (e) {}
+  }
+
+  selector.addEventListener("change", () => applyLanguage(selector.value));
+  let language = fallback;
+  try { language = localStorage.getItem(key) || fallback; } catch (e) {}
+  applyLanguage(language);
+  selector.hidden = false;
+})();
+</script>
 
 <script>
 /* Tabs: ARIA, arrow keys, hash deep links, last tab remembered */
