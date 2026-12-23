@@ -1,5 +1,5 @@
 import { required } from './json.ts';
-import type { AgentSummary, AgentRun, DashboardData, DashboardRun, RunTask, UsageRow } from './protocol.ts';
+import type { AgentSummary, AgentRun, DashboardData, DashboardRun, UsageRow } from './protocol.ts';
 import { join } from 'node:path';
 import { teams, read, installed, SENIOR } from './metadata.ts';
 import { loaded, median } from './features.ts';
@@ -85,26 +85,6 @@ function issues(data: DashboardData, sessions: UsageRow[], runs: DashboardRun[])
     });
   const cards = new Map<string, { required: string[]; name: string }>();
   loadRequiredSkills(cards);
-  // Keyed by task id; `string | null` only so a session's nullable task_id can be looked up (it never matches).
-  const tasks = new Map<string | null, RunTask>(data.orca.runs.flatMap((r) => r.tasks.map((t) => [t.id, t]))),
-    top = new Set(data.sessions.filter((s) => s.routing?.tier === 'top').map((s) => s.model));
-  const reviewers = sessions.filter((s) => {
-    const m = tasks.get(s.task_id)?.measurement;
-    return (
-      s.role === 'reviewer' && m && (m.kind === 're-review' || (m.round ?? 0) > 1) && (s.routing?.tier === 'top' || (!s.routing?.tier && top.has(s.model)))
-    );
-  });
-  for (const [run, x] of by(reviewers, (s) => s.run_id)) {
-    const tok = sum(x, 'total');
-    issue(
-      'top-rereview:' + String(run),
-      tok >= 5e6 ? 'high' : 'medium',
-      'Reviewer chạy tier top cho re-review hẹp',
-      String(x.length) + ' phiên reviewer, ' + fmt(tok) + ' token trên tier top/model top (' + ids(x.map((s) => s.id)) + ') trong Run ' + String(run),
-      'Re-review hẹp phải dùng tier của Builder (tối thiểu work); chỉ review đầy đủ mới dùng top (skills/team-reviewer/SKILL.md).',
-      { run, role: 'reviewer', repo: x[0].repo },
-    );
-  }
   skillAndSearchIssues(sessions, cards, issue);
   outlierIssues(sessions, issue);
   routingIssues(sessions, issue);

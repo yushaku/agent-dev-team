@@ -79,10 +79,12 @@ models:
       effort: low
     both: {agent: codex, model: null}
     off: {agent: codex, enabled: false}
+    claude-top: {agent: claude, model: opus, effort: high}
+    codex-top: {agent: codex, model: gpt-top, effort: high}
   tiers:
     fast: [claude-fast, both]
     work: [claude-work, codex-work, both]
-    top: [off]
+    top: [claude-top, codex-top, off]
 EOF
 mkdir -p "$tmp/claude"; export CLAUDE_CONFIG_DIR="$tmp/claude"
 echo '{"sandbox":{"enabled":true,"filesystem":{"allowWrite":["~/.npm"]}}}' >"$tmp/claude/settings.json"
@@ -187,12 +189,14 @@ check "spec tells the worker to finish with team submit" 'grep -q "^Constraints:
 check "status treats a prefilled report as not written" '[ "$("$team" status csv --json | jq -r ".tasks[0].verdict")" = missing ]'
 check "run.json records dispatch terminal" '[ "$(jq -r ".tasks.task_1.dispatches[0].terminal" "$F/run.json")" = term_1 ]'
 
-# reviewer independence
-s2=$("$team" spec csv reviewer --catalog claude-work 2>"$tmp/err")
-check "reviewer on builder agent refused at spec" '[ -z "$s2" ] && grep -q "routing.md rule 4" "$tmp/err"'
-s3=$("$team" spec csv reviewer --catalog codex-work --name alt); sed -i '' 's/FILL:[^\n]*/done/' "$s3"
+# reviewer: own session, higher tier; the same agent is fine
+s2=$("$team" spec csv reviewer --catalog codex-work 2>"$tmp/err")
+check "reviewer at the Builder's tier refused at spec" '[ -z "$s2" ] && grep -q "not above the Builder" "$tmp/err"'
+s3=$("$team" spec csv reviewer --catalog claude-top --name alt); sed -i '' 's/FILL:[^\n]*/done/' "$s3"
+"$team" start csv "$s3" --title three --terminal term_1 >/dev/null 2>"$tmp/err"
+check "reviewer in the Builder's terminal refused" '[ $? -ne 0 ] && grep -q "Builder.s session" "$tmp/err"'
 d=$("$team" start csv "$s3" --title three)
-check "start with other agent dispatches" '[ "$(jq -r .dispatch <<<"$d")" = ctx_2 ]'
+check "reviewer on the Builder's agent at a higher tier dispatches" '[ "$(jq -r .dispatch <<<"$d")" = ctx_2 ] && grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--agent claude --model opus"'
 check "spec Peers lists builder dispatch" 'grep -q "Peers: task_1 builder dispatch:ctx_1" "$s3"'
 
 # follow-up on kept terminal, failure path
@@ -208,7 +212,7 @@ check "terminal reuse omits agent flags" 'grep worker-start "$FAKE_LOG" | tail -
 # feature inference, start with a role, --reuse
 cd "$tmp/wt/csv"
 out=$("$team" spec reviewer --catalog claude-fast --goal "Review one" --scope "src/" --selection "cheap" 2>"$tmp/err")
-check "Reviewer clash refused before the spec is written" '[ -z "$out" ] && grep -q "routing.md rule 4" "$tmp/err" && [ ! -f "$F/specs/04-reviewer.md" ]'
+check "Reviewer tier refused before the spec is written" '[ -z "$out" ] && grep -q "not above the Builder" "$tmp/err" && [ ! -f "$F/specs/04-reviewer.md" ]'
 s5=$("$team" spec support-engineer --catalog claude-fast --goal "Find why X" --scope "src/" --selection "bounded read" --constraint "UI: ui_rules apply." --skill /s/prototype/SKILL.md --ref docs/a.md --ref docs/b.md)
 check "--constraint, --skill and --ref are appended" 'grep -q "^Constraints: .*codegraph.* UI: ui_rules apply.$" "$s5" && grep -q "^Skills: .*first; /s/prototype/SKILL.md$" "$s5" && grep -qx "Refs: docs/a.md; docs/b.md" "$s5"'
 check "feature inferred from the worktree" '[ "$s5" = "$F/specs/04-support-engineer.md" ]'
@@ -256,7 +260,7 @@ check "a refused start says how to settle the ready Task" '[ $? -ne 0 ] && grep 
 # fix and rereview rounds (feature other)
 O="$repo/.team/other"; printf '# 01 thing\n' >"$O/issues/01-thing.md"
 "$team" start other builder --catalog claude-work --ticket "$O/issues/01-thing.md" --selection x >/dev/null 2>&1
-"$team" start other reviewer --catalog codex-work --ticket "$O/issues/01-thing.md" --selection y >/dev/null 2>&1
+"$team" start other reviewer --catalog codex-top --ticket "$O/issues/01-thing.md" --selection y >/dev/null 2>&1
 bterm=$(jq -r '[.tasks[] | select(.role=="builder")][0].dispatches[-1].terminal' "$O/run.json")
 rterm=$(jq -r '[.tasks[] | select(.role=="reviewer")][0].dispatches[-1].terminal' "$O/run.json")
 "$team" fix other >/dev/null 2>"$tmp/err"
@@ -308,12 +312,12 @@ echo one >"$W/a.txt"; git -C "$W" add a.txt; git -C "$W" commit -qm "add a"
 printf '## Result\nimplemented. a.txt added\n' >"$V/reports/01-builder.md"
 "$team" review rv >/dev/null 2>"$tmp/err"
 check "review needs the Orchestrator's catalog choice" '[ $? -ne 0 ] && grep -q "catalog required" "$tmp/err"'
-"$team" review rv --catalog codex-work >/dev/null 2>&1
+"$team" review rv --catalog codex-top >/dev/null 2>&1
 s=$V/specs/02-reviewer.md
-check "review writes the spec with base...HEAD, ticket and Builder report" '[ -f "$s" ] && grep -q "^Ticket: $V/issues/01-rv.md" "$s" && grep -q "^Refs: $V/reports/01-builder.md" "$s" && grep -q "Review main...$(git -C "$W" rev-parse --short HEAD)" "$s" && grep -q "^Selection: Reviewer per routing.md: codex-work" "$s"'
+check "review writes the spec with base...HEAD, ticket and Builder report" '[ -f "$s" ] && grep -q "^Ticket: $V/issues/01-rv.md" "$s" && grep -q "^Refs: $V/reports/01-builder.md" "$s" && grep -q "Review main...$(git -C "$W" rev-parse --short HEAD)" "$s" && grep -q "^Selection: Reviewer: codex-top" "$s"'
 check "review starts a new worker on another agent" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--agent codex"'
 check "review records the build as processed" 'grep -q "| reports/01-builder.md | implemented. a.txt added | .* | review$" "$V/handoff.md"'
-"$team" review rv --catalog codex-work >/dev/null 2>"$tmp/err"
+"$team" review rv --catalog codex-top >/dev/null 2>"$tmp/err"
 check "a second review of the same build is refused" '[ $? -ne 0 ] && grep -q "already follows" "$tmp/err"'
 printf '## Result\nchanges requested\n' >"$V/reports/02-reviewer.md"
 "$team" accept rv >/dev/null 2>"$tmp/err"
@@ -441,14 +445,12 @@ check "a pushed commit is no longer an ask" '! "$team" pr-preflight csv main | g
 check "retry needs a reason" '[ $? -ne 0 ] && grep -q "reason required" "$tmp/err"'
 "$team" retry csv task_1 --reason x >/dev/null 2>"$tmp/err"
 check "retry refuses a completed Task" '[ $? -ne 0 ] && grep -q "task_1 is completed" "$tmp/err"'
-old=$(jq -r ".tasks.task_2.dispatches[-1].id" "$F/run.json"); : >"$FAKE_LOG"
-"$team" retry csv task_2 --reason "Insufficient balance" >/dev/null 2>"$tmp/err"
-check "retry checks agent independence before it stops the worker" '[ $? -ne 0 ] && grep -q "equals a Builder agent" "$tmp/err" && ! grep -q worker-stop "$FAKE_LOG"'
-out=$("$team" retry csv task_2 --reason "Insufficient balance" --same-agent-ok 2>/dev/null)
+old=$(jq -r ".tasks.task_2.dispatches[-1].id" "$F/run.json"); seq 50 | sed "s/^/pad worker-start /" >"$FAKE_LOG" # fresh log, new Dispatch IDs
+out=$("$team" retry csv task_2 --reason "Insufficient balance" 2>/dev/null)
 check "retry stops, sets ready and dispatches again" 'grep -q "worker-stop --dispatch $old" "$FAKE_LOG" && grep -q "task-update --id task_2 --status ready" "$FAKE_LOG" && grep -q "worker-start --run run_test1 --task task_2 --keep-open --worktree" "$FAKE_LOG" && [ "$(jq -r .dispatch <<<"$(tail -1 <<<"$out")")" != "$old" ]'
-"$team" retry csv task_2 --reason again --catalog codex-work --same-agent-ok >/dev/null 2>&1
-"$team" retry csv task_2 --reason third --same-agent-ok >/dev/null 2>&1
-check "retry without --catalog keeps the failed Dispatch's entry" '[ "$(tail -1 "$F/routing.jsonl" | jq -r .catalog)" = codex-work ] && grep -q "| codex-work | third$" "$F/handoff.md"'
+"$team" retry csv task_2 --reason again --catalog codex-top >/dev/null 2>&1
+"$team" retry csv task_2 --reason third >/dev/null 2>&1
+check "retry without --catalog keeps the failed Dispatch's entry" '[ "$(tail -1 "$F/routing.jsonl" | jq -r .catalog)" = codex-top ] && grep -q "| codex-top | third$" "$F/handoff.md"'
 check "retry records the reason in the handoff" 'grep -q "^- Retry: task_2 | $old -> ctx_[0-9]* | .* | Insufficient balance$" "$F/handoff.md"'
 
 # agents: discovery and --check, against fake CLIs and a fake HOME
@@ -486,7 +488,6 @@ check "--check: model missing from a complete list" 'grep -q "error: catalog.x-g
 check "--check: haiku with effort" 'grep -q "error: catalog.c-fast: Orca refuses an effort for haiku" <<<"$out"'
 check "--check: model on an agent Orca launches with its own config" 'grep -q "error: catalog.h-any: Orca ignores --model for hermes" <<<"$out"'
 check "--check: tier alias not in catalog" 'grep -q "error: tiers.work: nope is not in catalog" <<<"$out"'
-check "--check: Reviewer tier on the Builder agent only" 'grep -q "warn:  tiers.top: only codex" <<<"$out"'
 check "--check: a disabled entry of a missing agent is only a warning" 'grep -q "warn:  catalog.g-off: agent zed is not installed" <<<"$out" && ! grep -q "error: catalog.g-off" <<<"$out"'
 cat >"$A/repo/.team/config.yaml" <<'X'
 models:
