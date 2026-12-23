@@ -64,7 +64,7 @@ commands:
     - "npm run lint"   # comment
   serial: false
 worktree_links: [.env]
-codegraph: on
+gortex: on
 human_only: ["on-device testing"]
 matt:
   glossary: GLOSSARY.md
@@ -214,10 +214,10 @@ cd "$tmp/wt/csv"
 out=$("$team" spec reviewer --catalog claude-fast --goal "Review one" --scope "src/" --selection "cheap" 2>"$tmp/err")
 check "Reviewer tier refused before the spec is written" '[ -z "$out" ] && grep -q "not above the Builder" "$tmp/err" && [ ! -f "$F/specs/04-reviewer.md" ]'
 s5=$("$team" spec support-engineer --catalog claude-fast --goal "Find why X" --scope "src/" --selection "bounded read" --constraint "UI: ui_rules apply." --skill /s/prototype/SKILL.md --ref docs/a.md --ref docs/b.md)
-check "--constraint, --skill and --ref are appended" 'grep -q "^Constraints: .*codegraph.* UI: ui_rules apply.$" "$s5" && grep -q "^Skills: .*first; /s/prototype/SKILL.md$" "$s5" && grep -qx "Refs: docs/a.md; docs/b.md" "$s5"'
+check "--constraint, --skill and --ref are appended" 'grep -q "^Constraints: .*gortex.* UI: ui_rules apply.$" "$s5" && grep -q "^Skills: .*first; /s/prototype/SKILL.md$" "$s5" && grep -qx "Refs: docs/a.md; docs/b.md" "$s5"'
 check "feature inferred from the worktree" '[ "$s5" = "$F/specs/04-support-engineer.md" ]'
 check "spec --goal/--scope/--selection fill the lines" '! grep -q FILL: "$s5" && grep -qx "Selection: bounded read" "$s5" && grep -qx "Goal: Find why X" "$s5"'
-check "Constraints carry matt, human_only and codegraph from config" 'grep -q "^Constraints: .*Glossary: GLOSSARY.md. ADRs: docs/adr/. Human only (list for the PO, do not perform): on-device testing. Code search: codegraph first" "$s5"'
+check "Constraints carry matt, human_only and gortex from config" 'grep -q "^Constraints: .*Glossary: GLOSSARY.md. ADRs: docs/adr/. Human only (list for the PO, do not perform): on-device testing. Code search: gortex MCP first" "$s5"'
 check "block-form catalog entry with tier fast" 'grep -q "\"tier\":\"fast\",\"catalog\":\"claude-fast\",\"agent\":\"claude\",\"model\":\"haiku\"" "$s5"'
 rm "$s5"
 "$team" start builder --catalog claude-work --goal "Fix X" >/dev/null 2>"$tmp/err"

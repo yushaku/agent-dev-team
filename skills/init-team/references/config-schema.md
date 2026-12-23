@@ -39,7 +39,7 @@ commands:
   serial: false              # true = run one at a time (shared cache or device)
 e2e: []                      # optional; heavy E2E commands, run only on request
 worktree_links: [.env]       # untracked local files linked from the main checkout
-codegraph: on                # on = index each code worktree; the codegraph MCP is installed globally ("Code search setup" below)
+gortex: on                   # on = agents search code through the gortex MCP ("Code search setup" below)
 skills:                      # slot values; empty = role core skills only
   build.ui: [extra-skill]    # e.g.
   project: [.claude/skills/<name>]   # skills shipped in the repo
@@ -113,10 +113,8 @@ models:
 
 ## Code search setup
 
-`codegraph: on` (default): the codegraph MCP is installed globally once per agent; each code worktree needs only an index.
+`gortex: on` (default): the gortex MCP is installed globally once per agent and one daemon serves every repo.
 
-- MCP: install once per agent with `codegraph install` or the agent's user-level MCP config. The Claude entry needs `"alwaysLoad": true`. `codegraph serve --mcp` finds the index by walking up from the session cwd, so no per-project MCP files or trust prompts.
-- Setup: Orca repo Setup script `codegraph init .`; prepend it to any existing setup (e.g. `codegraph init . && cd functions && npm install`). Outside Orca run `codegraph init .` after creating the worktree.
-- Teardown: Orca repo Archive script `${AGENT_TEAM_HOME:-~/.agents/teams}/bin/cg-wt-rm --stop-only` stops the worktree's codegraph daemon and MCP processes; outside Orca, `cg-wt-rm <worktree>` also removes the worktree.
-- `codegraph: off` (unsupported language, huge monorepo): skip setup and the search rule.
-- The dashboard "Tìm code" tab shows codegraph vs rg/grep calls per agent, role and worktree.
+- MCP: install once per machine with `gortex install --agents=<list>`.
+- Index: run `gortex track <repo>` once for the main checkout. The index lives in `~/.gortex/store`, so nothing is written to the repo.
+- `gortex: off` (unsupported language, huge monorepo): skip tracking and the search rule.

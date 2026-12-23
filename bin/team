@@ -119,7 +119,7 @@ Spec flags:
   --name SUFFIX     file name suffix
   --constraint TEXT, --skill PATH, --ref TEXT   (repeatable) added to Constraints, Skills, Refs.
                     Constraints already carry worker communication, browser, matt.*, human_only
-                    and the codegraph rule from config.
+                    and the gortex rule from config.
 
 Call it as `team ...` or by path, never through a shell variable: the dashboard links the
 session to the Run from the command line plus the JSON marker team prints on stderr.
@@ -651,7 +651,7 @@ cmd_spec() {
       (if .matt.glossary then "Glossary: \(.matt.glossary)." else empty end),
       (if .matt.adr then "ADRs: \(.matt.adr)." else empty end),
       (if (.human_only // []) | length > 0 then "Human only (list for the PO, do not perform): \(.human_only | join(", "))." else empty end),
-      (if .codegraph == "on" or .codegraph == true then "Code search: codegraph first (`codegraph_explore` MCP or `codegraph explore|callers|impact` CLI) for symbols, callers and impact; `rg` only for literal text. Do not `cat` whole files to find a symbol." else empty end)
+      (if .gortex == "on" or .gortex == true then "Code search: gortex MCP first (`explore`, `search`, `relations`) for symbols, callers and impact; `rg` only for literal text. Do not `cat` whole files to find a symbol." else empty end)
     ] | map(" " + .) | join("")')"
   for x in ${extra_c[@]+"${extra_c[@]}"}; do constraints="$constraints $x"; done
   local refs="none"; [ ${#extra_r[@]} = 0 ] || refs=$(printf '%s; ' "${extra_r[@]}" | sed 's/; $//')
