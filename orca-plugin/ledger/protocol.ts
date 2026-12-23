@@ -96,10 +96,10 @@ export interface AgentSummary {
   }[];
   search_by_role: {
     role: string;
-    codegraph: number;
+    gortex: number;
     rg_grep: number;
     rg_symbol: number;
-    codegraph_share: number;
+    gortex_share: number;
   }[];
   skills_by_role: Record<string, { skill: string; loads: number; sessions: number }[]>;
   runs: RunSummary[];

@@ -7,7 +7,7 @@ import { mergeLines } from './replay.ts';
 import { type SourceRow, type Source } from './adapter.ts';
 import { type Session } from './session.ts';
 
-export const PARSER_VERSION = 15;
+export const PARSER_VERSION = 16;
 
 export function projectionStatus({ db }: Store) {
   const row = required(

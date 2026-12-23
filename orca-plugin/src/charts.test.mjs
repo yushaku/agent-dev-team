@@ -70,8 +70,8 @@ test('dashboard agent series come from the data, unknown agents included', async
 
 const rows = [1000, 10, 0].map((v) => ({
   label: 'orchestrator / long worktree name',
-  segs: [{ v, color: varBlue, name: 'Codegraph' }],
-  right: [{ t: String(v) }, { t: 'codegraph 100%' }],
+  segs: [{ v, color: varBlue, name: 'Gortex' }],
+  right: [{ t: String(v) }, { t: 'gortex 100%' }],
 }))
 
 test('narrow bars keep labels, marks and multiple values inside the chart', () => {

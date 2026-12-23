@@ -1,5 +1,5 @@
 import { required, object, parse, text } from './json.ts';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { SOLO, teams } from './metadata.ts';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -156,30 +156,51 @@ const valueFlags = new Set([
   '--max-depth',
   '--max-columns',
 ]);
-/** Is a `.codegraph/` directory present in the worktree that contains `dir`? The walk stops at the repository root. */
+/** The repositories Gortex tracks, from its global config: its index lives outside the worktree. */
+function trackedRepos() {
+  try {
+    const config = readFileSync(join(homedir(), '.gortex', 'config.yaml'), 'utf8');
+    return new Set([...config.matchAll(/^\s+(?:-\s+)?path:\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/^(['"])(.*)\1$/, '$2')));
+  } catch {
+    return new Set<string>();
+  }
+}
+/** The main checkout of the linked worktree at `root`, from its `.git` file; null for anything else. */
+function mainCheckout(root: string) {
+  try {
+    return /^gitdir:\s*(.+)\/\.git\/worktrees\/[^/]+\s*$/.exec(readFileSync(join(root, '.git'), 'utf8'))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+/** Does Gortex track the worktree that contains `dir`, itself or through its main checkout? The walk stops at the repository root. */
 function indexedWorktree(dir: string) {
-  const isDir = (path: string) => {
-    try {
-      return statSync(path).isDirectory();
-    } catch {
-      return false;
-    }
-  };
-  if (!isDir(dir)) {
+  const tracked = trackedRepos();
+  if (!tracked.size) {
+    return false;
+  }
+  let start: string;
+  try {
+    start = realpathSync(dir);
+  } catch {
     return false;
   } // the search location cannot be resolved: availability stays unknown
-  for (let root = dir; ; root = dirname(root)) {
-    if (isDir(join(root, '.codegraph'))) {
+  for (let root = start; ; root = dirname(root)) {
+    if (tracked.has(root)) {
       return true;
     }
     if (existsSync(join(root, '.git')) || root === dirname(root)) {
-      return false;
+      return tracked.has(mainCheckout(root) ?? '');
     } // the worktree ends here
   }
 }
+/** Gortex tools and commands that look code up; its edit, memory and admin ones are not searches. */
+const gortexTool = /gortex_+(?:explore|search|relations|trace|analyze)$/i;
+const gortexCommand =
+  /(?:^|[;&|(\s'"`])gortex\s+(?:call\s+)?(?:explore|search|relations|query|node|trace|flow|analyze|affected|files|context)\b|gortex_+(?:explore|search|relations|trace|analyze)\s*\(/;
 /**
  * Is `cmd` a symbol-shaped rg/grep search? Null if not; else whether the directory it searched from (the tool's workdir,
- * then a leading `cd`, relative to the session cwd) sat in a worktree with a `.codegraph/` directory when parsed.
+ * then a leading `cd`, relative to the session cwd) sat in a worktree Gortex tracked when parsed.
  */
 function symbolSearch(cmd: string, cwd: string | null, workdir?: string | null): { indexed: boolean } | null {
   let indexed = false;
@@ -274,7 +295,7 @@ export function shellWords(cmd: string, splitCommands: boolean) {
 export type ToolEvent =
   | { kind: 'skill'; name: string }
   | { kind: 'read'; name: string; path: string; partial: boolean }
-  | { kind: 'search'; mode: 'codegraph' | 'grep' | 'find' }
+  | { kind: 'search'; mode: 'gortex' | 'grep' | 'find' }
   | { kind: 'command'; command: string; workdir: string | null; text: string | null }
   /** What a tool returned (or any later record of it): Team markers in it name Runs. */
   | { kind: 'result'; text: string }
@@ -288,8 +309,10 @@ export type ToolEvent =
 export function standardTools(name: string, args: unknown, scan = true): ToolEvent[] {
   const a = object(typeof args === 'string' ? json(args) : args),
     events: ToolEvent[] = [];
-  if (/codegraph/i.test(name)) {
-    events.push({ kind: 'search', mode: 'codegraph' });
+  if (gortexTool.test(name)) {
+    events.push({ kind: 'search', mode: 'gortex' });
+  } else if (/gortex_+read$/i.test(name)) {
+    events.push({ kind: 'read', name, path: text(object(a.target).file), partial: true });
   } else if (/^(read|view|read_file)$/i.test(name)) {
     events.push({
       kind: 'read',
@@ -378,16 +401,13 @@ function runArgument(arg: string, flag: string, argv: string[], i: number) {
 function recordSearch(
   s: Session,
   ts: Time,
-  named: { kind: 'read'; name: string; path: string; partial: boolean } | { kind: 'search'; mode: 'codegraph' | 'grep' | 'find' } | undefined,
+  named: { kind: 'read'; name: string; path: string; partial: boolean } | { kind: 'search'; mode: 'gortex' | 'grep' | 'find' } | undefined,
   cmd: string,
   commandEvent: { kind: 'command'; command: string; workdir: string | null; text: string | null } | undefined,
 ) {
   const search = (k: string) => (s.search ??= []).push([k, ts]);
-  if (
-    (named?.kind === 'search' && named.mode === 'codegraph') ||
-    /(?:^|[;&|(\s'"`])codegraph\s+(?:explore|query|node|callers|callees|impact|affected|files|context|search)\b|codegraph_/.test(cmd)
-  ) {
-    search('codegraph');
+  if ((named?.kind === 'search' && named.mode === 'gortex') || gortexCommand.test(cmd)) {
+    search('gortex');
   } else if (named?.kind === 'read') {
     search(named.partial ? 'read_part' : 'read_full');
   } else if (named?.kind === 'search') {

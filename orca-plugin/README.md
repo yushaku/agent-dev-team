@@ -2,7 +2,7 @@
 
 The plugin is the single home of the team dashboard: the agent history ledger and the Orca sidebar panel. Its worker keeps the ledger up to date and answers the panel while Orca runs. It opens no port (ADR 0002): the panel is the only dashboard.
 
-Open the panel: `orca plugin open local.team-dashboard --panel tasks`. It has four tabs, Overview, Tasks, Agents tools (skills used, Codegraph vs rg/grep/find by agent, role and worktree, RTK by command) and CLI tools (the CLI tools found on this machine), and remembers the last tab. The Orchestrator's close report is `node orca-plugin/ledger/run-report.ts <run-id>` (see `ledger/README.md`).
+Open the panel: `orca plugin open local.team-dashboard --panel tasks`. It has four tabs, Overview, Tasks, Agents tools (skills used, Gortex vs rg/grep/find by agent, role and worktree, RTK by command) and CLI tools (the CLI tools found on this machine), and remembers the last tab. The Orchestrator's close report is `node orca-plugin/ledger/run-report.ts <run-id>` (see `ledger/README.md`).
 
 ## Layout
 

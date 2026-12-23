@@ -1,7 +1,8 @@
 import './team-env.ts'; // first: the team root is read when modules load, and one process may run every test file
+import { env as processEnv } from '../config.ts';
 import { required } from '../json.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -330,7 +331,7 @@ void test('only a genuinely mismatched worker raises the routing alert; the guar
   assert.deepEqual(alerts(alone), [], 'a guardian alone raises nothing');
 });
 
-void test('the rg-instead-of-codegraph alert gives the counts, and says "indexed" only with index evidence', (t) => {
+void test('the rg-instead-of-gortex alert gives the counts, and says "indexed" only with index evidence', (t) => {
   const base = now - 100;
   const spec = { runs: ['run_a'], tasks: [{ id: 'a', run: 'run_a', role: 'builder' }], dispatches: [{ id: 'd1', task: 'a', from: base - 1, to: base + 1 }] };
   const alert = (kinds: string[]) => {
@@ -341,37 +342,41 @@ void test('the rg-instead-of-codegraph alert gives the counts, and says "indexed
   const withIndex = alert(['rg_symbol', 'rg_symbol', 'rg_symbol', 'rg_symbol_indexed', 'rg_symbol_indexed', 'rg_symbol_indexed']);
   assert.ok(withIndex, 'raised');
   assert.match(withIndex.evidence, /3 lần/);
-  assert.match(withIndex.evidence, /repo đã có index codegraph/);
-  assert.match(withIndex.evidence, /codegraph 0 lần/);
+  assert.match(withIndex.evidence, /Gortex đã track repo/);
+  assert.match(withIndex.evidence, /gortex 0 lần/);
   const without = alert(['rg_symbol', 'rg_symbol', 'rg_symbol']);
   assert.ok(without, 'the observed count still raises the alert');
   assert.match(without.evidence, /3 lần/);
   assert.match(without.evidence, /chưa rõ/);
-  assert.doesNotMatch(without.evidence, /đã có index/);
+  assert.doesNotMatch(without.evidence, /đã track/);
   const some = alert(['rg_symbol', 'rg_symbol', 'rg_symbol', 'rg_symbol_indexed']);
-  assert.doesNotMatch(required(some).evidence, /repo đã có index/, 'a partial index does not support the strong claim');
+  assert.doesNotMatch(required(some).evidence, /Gortex đã track repo/, 'a partial index does not support the strong claim');
   assert.match(required(some).evidence, /1\/3/);
 });
 
-void test('a symbol-shaped rg search is counted; it is marked indexed only by a .codegraph directory in the worktree it searched', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'symbol-index-'));
+void test('a symbol-shaped rg search is counted; it is marked indexed only when Gortex tracks the worktree it searched', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'symbol-index-')));
+  const home = processEnv.HOME;
+  processEnv.HOME = root; // Gortex's global config is read from the home directory
   t.after(() => {
+    processEnv.HOME = home;
     rmSync(root, { recursive: true, force: true });
   });
-  const repo = (name: string, index?: 'dir' | 'file') => {
+  const repo = (name: string) => {
     const dir = join(root, name);
     mkdirSync(join(dir, '.git'), { recursive: true });
-    if (index === 'dir') {
-      mkdirSync(join(dir, '.codegraph'));
-    }
-    if (index === 'file') {
-      writeFileSync(join(dir, '.codegraph'), 'not an index');
-    }
     return dir;
   };
-  const indexed = repo('indexed', 'dir'),
-    plain = repo('plain'),
-    fileOnly = repo('file-only', 'file');
+  const indexed = repo('indexed'),
+    plain = repo('plain');
+  const linked = (name: string, main: string) => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, '.git'), 'gitdir: ' + join(main, '.git', 'worktrees', name) + '\n');
+    return dir;
+  };
+  mkdirSync(join(root, '.gortex'));
+  writeFileSync(join(root, '.gortex', 'config.yaml'), 'exclude: []\nrepos:\n    - path: ' + indexed + '\n');
   const nested = join(indexed, 'packages', 'nested'); // its own repository inside an indexed one
   mkdirSync(join(nested, '.git'), { recursive: true });
   const sub = join(indexed, 'src');
@@ -399,7 +404,8 @@ void test('a symbol-shaped rg search is counted; it is marked indexed only by a 
   assert.deepEqual(parse(indexed, { workdir: plain }), no, 'the tool ran in a plain worktree even though the session cwd is indexed');
   assert.deepEqual(parse(plain, { workdir: indexed }), yes, 'an explicit workdir that is indexed');
   assert.deepEqual(parse(indexed, { workdir: 'src' }), yes, 'a relative workdir resolves against the session cwd');
-  assert.deepEqual(parse(fileOnly, {}), no, 'a plain file named .codegraph is not an index');
+  assert.deepEqual(parse(linked('linked', indexed), {}), yes, 'a linked worktree of a tracked repository');
+  assert.deepEqual(parse(linked('linked-plain', plain), {}), no, 'a linked worktree of an untracked repository');
   assert.deepEqual(parse(nested, {}), no, 'an index outside the nested repository is not its worktree index');
   assert.deepEqual(parse(indexed, { workdir: join(root, 'missing') }), no, 'an unresolvable location stays unknown');
   assert.deepEqual(parse(null, { workdir: 'relative' }), no, 'no cwd to resolve a relative workdir against');

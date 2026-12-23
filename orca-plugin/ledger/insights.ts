@@ -316,15 +316,15 @@ function skillAndSearchIssues(
       issue(
         'symbol-rg:' + (run || '-') + ':' + role,
         'medium',
-        'Vai ' + role + ' dùng rg tìm symbol thay vì codegraph',
+        'Vai ' + role + ' dùng rg tìm symbol thay vì gortex',
         String(n) +
-          ' lần rg/grep tìm symbol, codegraph ' +
-          String(x.reduce((n, s) => n + (s.search.codegraph || 0), 0)) +
+          ' lần rg/grep tìm symbol, gortex ' +
+          String(x.reduce((n, s) => n + (s.search.gortex || 0), 0)) +
           ' lần; ' +
           indexEvidence(indexed, n) +
           '; phiên: ' +
           ids(hit.map(sid)),
-        'Nếu worktree có `.codegraph/`, tra symbol bằng `codegraph explore <symbol>`, còn quan hệ gọi bằng `codegraph callers|impact <symbol>`; chỉ dùng rg cho chuỗi thường hoặc khi chưa có index.',
+        'Nếu Gortex đã track repo, tra symbol bằng tool `explore` hoặc `search` của MCP gortex, còn quan hệ gọi bằng `relations`; chỉ dùng rg cho chuỗi thường. Repo chưa track thì chạy `gortex track <repo>`.',
         { run, role, repo: hit[0].repo },
       );
     }
@@ -333,12 +333,12 @@ function skillAndSearchIssues(
 
 function indexEvidence(indexed: number, n: number) {
   if (indexed === n) {
-    return 'repo đã có index codegraph khi phân tích';
+    return 'Gortex đã track repo khi phân tích';
   }
   if (indexed) {
-    return 'chỉ ' + String(indexed) + '/' + String(n) + ' lần có index codegraph khi phân tích';
+    return 'chỉ ' + String(indexed) + '/' + String(n) + ' lần ở repo Gortex đã track khi phân tích';
   }
-  return 'chưa rõ repo có index codegraph không';
+  return 'chưa rõ Gortex có track repo không';
 }
 
 export function summary(d: DashboardData, q: URLSearchParams): AgentSummary {
@@ -373,7 +373,7 @@ export function summary(d: DashboardData, q: URLSearchParams): AgentSummary {
         v.loads += n;
         v.ids.add(sid(s));
       }
-      cg += s.search.codegraph || 0;
+      cg += s.search.gortex || 0;
       rg += (s.search.rg || 0) + (s.search.grep || 0);
       symbol += s.search.rg_symbol || 0;
     }
@@ -390,10 +390,10 @@ export function summary(d: DashboardData, q: URLSearchParams): AgentSummary {
     if (cg + rg) {
       search_by_role.push({
         role,
-        codegraph: cg,
+        gortex: cg,
         rg_grep: rg,
         rg_symbol: symbol,
-        codegraph_share: share(cg, cg + rg),
+        gortex_share: share(cg, cg + rg),
       });
     }
     if (skills.size) {
@@ -417,7 +417,7 @@ export function summary(d: DashboardData, q: URLSearchParams): AgentSummary {
       out: sum(sessions, 'out'),
     },
     tokens_by_role: tokens_by_role.sort((a, b) => b.tokens - a.tokens),
-    search_by_role: search_by_role.sort((a, b) => b.rg_symbol - a.rg_symbol || b.codegraph + b.rg_grep - a.codegraph - a.rg_grep),
+    search_by_role: search_by_role.sort((a, b) => b.rg_symbol - a.rg_symbol || b.gortex + b.rg_grep - a.gortex - a.rg_grep),
     skills_by_role,
     runs: runs.map(runSummary),
     issues: issues(d, sessions, runs),
@@ -562,8 +562,8 @@ export function markdown(s: AgentSummary | AgentRun) {
     '',
     s.search_by_role.length
       ? table(
-          ['Role', 'codegraph', 'rg/grep', 'rg_symbol', 'codegraph share'],
-          s.search_by_role.map((r) => [r.role, r.codegraph, r.rg_grep, r.rg_symbol, (100 * r.codegraph_share).toFixed(0) + '%']),
+          ['Role', 'gortex', 'rg/grep', 'rg_symbol', 'gortex share'],
+          s.search_by_role.map((r) => [r.role, r.gortex, r.rg_grep, r.rg_symbol, (100 * r.gortex_share).toFixed(0) + '%']),
         )
       : 'No code searches.',
     '',

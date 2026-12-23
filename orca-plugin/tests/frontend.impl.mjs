@@ -336,7 +336,7 @@ test("role skill matrix counts agent loads and hook injections per role", () => 
 test("Tasks shows code-search usage by role only after filtering a project", () => {
   C.state.repo = "dashboard";
   const sessions = [
-    { role: "builder", search: { codegraph: 2, rg: 1 } },
+    { role: "builder", search: { gortex: 2, rg: 1 } },
     { role: "builder", search: { grep: 3 } },
     { role: "reviewer", search: { find: 1 } },
   ];
@@ -939,12 +939,12 @@ test("Tools legend toggles code-search chart categories", () => {
   C.state.searchHidden = [];
   C.state.data = { sessions: [] };
   const sessions = [
-    { agent: "claude", role: "builder", repo: "r", worktree: "w1", total: 100, search: { codegraph: 3, rg: 1 } },
+    { agent: "claude", role: "builder", repo: "r", worktree: "w1", total: 100, search: { gortex: 3, rg: 1 } },
     { agent: "codex", role: "builder", repo: "r", worktree: "w2", total: 300, search: { rg: 4, read_full: 2 } },
   ];
   C.setAgents({ sessions, agents: [{ id: "claude", name: "Claude Code" }] });
   renderSearch(sessions);
-  assert.match(element(cSearchAgent).innerHTML, /Codegraph/);
+  assert.match(element(cSearchAgent).innerHTML, /Gortex/);
   assert.match(element(cSearchAgent).innerHTML, /Claude Code/);
   setSearchView("worktree");
   renderSearch(sessions);
@@ -986,7 +986,7 @@ test("the Agents tools view renders the same from the worker's trimmed snapshot 
   });
   const full = {
     sessions: [
-      session("claude", "builder", "w1", { skills: { tdd: [3, 500], "code-review": [1, 400] }, search: { codegraph: 4, rg_symbol: 2, read_full: 9 } }),
+      session("claude", "builder", "w1", { skills: { tdd: [3, 500], "code-review": [1, 400] }, search: { gortex: 4, rg_symbol: 2, read_full: 9 } }),
       session("codex", "reviewer", "w2", { skills: { tdd: [1, 450] }, hooks: { ponytail: [100, "lite"] }, search: { rg: 5, find: 1 } }),
     ],
     skills_installed: ["tdd", "code-review", "unused-skill"],
@@ -1019,16 +1019,16 @@ test("the Agents tools view renders the same from the worker's trimmed snapshot 
   assert.ok(fromTrimmed.every((html) => html.length > 50 && !/NaN|undefined/.test(html)));
 });
 
-test("Codegraph percentage ignores file reads", () => {
+test("Gortex percentage ignores file reads", () => {
   C.state.searchHidden = [];
   C.state.data = { sessions: [] };
   renderSearch([
-    { agent: "claude", role: "builder", repo: "r", worktree: "w1", total: 100, search: { codegraph: 1, rg: 1, read_full: 8 } },
+    { agent: "claude", role: "builder", repo: "r", worktree: "w1", total: 100, search: { gortex: 1, rg: 1, read_full: 8 } },
     { agent: "codex", role: "builder", repo: "r", worktree: "w2", total: 100, search: { read_part: 5 } },
   ]);
   const html = element(cSearchAgent).innerHTML;
-  assert.match(html, /codegraph 50%/);
-  assert.doesNotMatch(html, /codegraph 10%/);
+  assert.match(html, /gortex 50%/);
+  assert.doesNotMatch(html, /gortex 10%/);
   assert.doesNotMatch(html, /NaN|Infinity/);
 });
 
@@ -1135,7 +1135,7 @@ test("code search groups by agent id and names the row when drawn", () => {
   C.state.searchHidden = [];
   C.state.data = { sessions: [] };
   const sessions = [
-    { agent: "opencode", role: "builder", repo: "r", worktree: "w1", total: 1, search: { codegraph: 3 } },
+    { agent: "opencode", role: "builder", repo: "r", worktree: "w1", total: 1, search: { gortex: 3 } },
     { agent: "opencode2", role: "builder", repo: "r", worktree: "w2", total: 1, search: { rg: 4 } },
     { agent: "other", role: "builder", repo: "r", worktree: "w3", total: 1, search: { grep: 2 } },
   ];

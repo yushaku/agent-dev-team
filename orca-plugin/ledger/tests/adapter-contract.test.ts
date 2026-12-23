@@ -145,16 +145,32 @@ void test('a read or search Tool Event alone is counted, without any command eve
   applyTool(s, [{ kind: 'read', name: 'Read', path: 'a.ts', partial: false }], 1);
   applyTool(s, [{ kind: 'read', name: 'Read', path: 'a.ts', partial: true }], 2);
   applyTool(s, [{ kind: 'search', mode: 'grep' }], 3);
-  applyTool(s, [{ kind: 'search', mode: 'codegraph' }], 4);
+  applyTool(s, [{ kind: 'search', mode: 'gortex' }], 4);
   applyTool(s, [{ kind: 'skill', name: 'tdd' }], 5);
   assert.deepEqual(s.search, [
     ['read_full', 1],
     ['read_part', 2],
     ['grep', 3],
-    ['codegraph', 4],
+    ['gortex', 4],
   ]);
   assert.equal(s.tool_count, 4, 'skills alone are not tool calls');
   assert.deepEqual(s.skills, [['tdd', 5]]);
+});
+
+void test('Gortex lookups count as gortex under every Agent naming; its reads are reads and its edits are neither', () => {
+  const kinds = (name: string, args: unknown = {}) => {
+    const s = newSession(fakeAgent, 'gortex');
+    applyTool(s, standardTools(name, args), 1);
+    return (s.search ?? []).map((e) => e[0]);
+  };
+  for (const name of ['mcp__gortex__explore', 'mcp__plugin_gortex_gortex__search', 'gortex_relations', 'mcp_gortex_trace']) {
+    assert.deepEqual(kinds(name), ['gortex'], name);
+  }
+  assert.deepEqual(kinds('mcp__gortex__read', { target: { file: 'a.ts' } }), ['read_part']);
+  assert.deepEqual(kinds('mcp__gortex__edit'), []);
+  assert.deepEqual(kinds('Bash', { command: 'gortex explore "parse session"' }), ['gortex']);
+  assert.deepEqual(kinds('Bash', { command: 'gortex call search --arg query=x' }), ['gortex']);
+  assert.deepEqual(kinds('Bash', { command: 'gortex daemon status' }), []);
 });
 
 void test('re-registering an Agent replays its archive in bounded jobs and clears the errors of a removed one', async (t) => {
