@@ -20,37 +20,13 @@
         <div class="dash">
           <div class="dash-head">
             <div class="dash-filters" role="group" aria-label="Bộ lọc">
-              <label class="filter-field"
-                >Thời gian<select id="range">
-                  <option value="1">Hôm nay</option>
-                  <option value="3">3 ngày</option>
-                  <option value="7">7 ngày</option>
-                  <option value="30">30 ngày</option>
-                </select></label
-              >
+              <label class="filter-field">Từ ngày<input id="range-start" type="date" required /></label>
+              <label class="filter-field">Đến ngày<input id="range-end" type="date" required /></label>
               <label class="filter-field"
                 >Repo<select id="f-repo">
                   <option value="">Mọi repo</option>
                 </select></label
               >
-              <span class="tk-sync"
-                ><button type="button" id="auto" aria-pressed="true"><span class="dot" aria-hidden="true"></span><span id="updated">Đang tải</span></button
-                ><button type="button" id="refresh" aria-label="Làm mới" title="Làm mới">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                    <polyline points="21 3 21 9 15 9" />
-                  </svg></button
-              ></span>
             </div>
             <div class="fbar" id="fbar" aria-live="polite" hidden></div>
           </div>

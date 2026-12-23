@@ -275,3 +275,19 @@ test('a too-large skill document reaches the sheet as HTTP 413', async () => {
   assert.equal(refused.status, 413)
   assert.deepEqual(await refused.json(), { error: 'Tài liệu của skill quá lớn' }, "the worker's message reaches the sheet")
 })
+
+test('date range reaches the worker and caches each end date separately', async () => {
+  const calls = [],
+    cache = {}
+  const ask = makeAsk(async (name, input) => {
+    calls.push([name, input])
+    return name === tasksOpen ? { id: 'range', days: input.days, end: input.end, chunks: 1 } : { chunk: JSON.stringify({ end: calls[0][1].end }) }
+  })
+  const { fetchLike } = setup(ask, cache)
+  const response = await fetchLike('/api/data?days=3&end=2026-11-13')
+  assert.deepEqual(await response.json(), { end: '2026-11-13' })
+  assert.deepEqual(calls[0], [tasksOpen, { days: 3, end: '2026-11-13' }])
+  assert.ok(cache['3:2026-11-13'])
+  await fetchLike('/api/data?days=3&end=2026-11-14')
+  assert.ok(cache['3:2026-11-14'])
+})

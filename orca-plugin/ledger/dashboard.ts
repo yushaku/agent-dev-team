@@ -55,13 +55,15 @@ function assign(task: RunTask | null | undefined, s: Session, assignment: [strin
   }
   return task ? ['worker', 'orca'] : ['chat trực tiếp', null];
 }
-function rtk(db: DatabaseSync, start: string): DashboardData['rtk'] {
+function rtk(db: DatabaseSync, start: string, end: string): DashboardData['rtk'] {
   if (!db.prepare("SELECT 1 FROM sources WHERE kind='rtk' LIMIT 1").get()) {
     return { available: false };
   }
   // T names the columns the SELECT returns; aggregates over integer columns come back as numbers.
   const query = <T extends Totals>(columns: string, group = '') =>
-    db.prepare('SELECT ' + columns + ' FROM dashboard_commands WHERE version=? AND timestamp>=? ' + group).all(PARSER_VERSION, start) as T[];
+    db
+      .prepare('SELECT ' + columns + ' FROM dashboard_commands WHERE version=? AND timestamp>=? AND substr(timestamp,1,10)<=? ' + group)
+      .all(PARSER_VERSION, start, end) as T[];
   const totals = 'count(*) n,coalesce(sum(saved_tokens),0) saved,coalesce(sum(input_tokens),0) input';
   const percent = (r: Totals) => Math.round((r.saved / (r.input || 1)) * 1000) / 10;
   const [r] = query<Totals & { output: number; time_ms: number }>(totals + ',coalesce(sum(output_tokens),0) output,coalesce(sum(exec_time_ms),0) time_ms');
@@ -95,9 +97,9 @@ function rtk(db: DatabaseSync, start: string): DashboardData['rtk'] {
     })),
   };
 }
-export function build({ db }: Pick<Store, 'db'>, days: number, now = Date.now() / 1000): DashboardData {
+export function build({ db }: Pick<Store, 'db'>, days: number, now = Date.now() / 1000, until = now): DashboardData {
   const begin = performance.now(),
-    midnight = new Date(now * 1000);
+    midnight = new Date(until * 1000);
   midnight.setHours(0, 0, 0, 0);
   midnight.setDate(midnight.getDate() - days + 1);
   const start = midnight.getTime() / 1000;
@@ -142,7 +144,7 @@ export function build({ db }: Pick<Store, 'db'>, days: number, now = Date.now() 
     tasks,
     seen,
     attribution,
-    now,
+    Math.min(now, until),
     runs,
     assignments,
     sessionSets,
@@ -189,7 +191,7 @@ export function build({ db }: Pick<Store, 'db'>, days: number, now = Date.now() 
     sources: readSources(db),
     orca: { available: orca.available, error: orca.error, fetched_at: orca.fetched_at, runs: orcaRuns },
     ...roleConfig(),
-    rtk: rtk(db, date(start)),
+    rtk: rtk(db, date(start), date(until)),
     build_ms: Math.trunc(performance.now() - begin),
   };
 }
@@ -256,7 +258,7 @@ function projectSessions(
     const same = (p: Segment, c: { cwd: string | null; branch: string | null; branch_source?: string }) =>
       p.cwd === c.cwd && p.branch === c.branch && p.branch_source === (c.branch_source || 'session');
     for (const [name, ts] of s.skills) {
-      if (!ts || ts < start) {
+      if (!ts || ts < start || ts > now) {
         continue;
       }
       const r = target(ts);
@@ -273,11 +275,11 @@ function projectSessions(
     for (const [k, at] of s.search || []) {
       const ts = at || s.start,
         r = ts ? target(ts) : undefined;
-      if (ts && ts >= start && r) {
+      if (ts && ts >= start && ts <= now && r) {
         inc(r.search, k, 1);
       }
     }
-    finishRows(values, s, start, same, branchAt, sessions);
+    finishRows(values, s, start, now, same, branchAt, sessions);
   }
   // As before the Git removal, the default branch and a detached HEAD name no feature: their folder must not stand in for the worktree's own.
   const isFeatureBranch = (b: Segment) => !['', 'main', 'master', 'HEAD'].includes((b.branch || '').trim()) && b.repo !== '?';
@@ -289,6 +291,7 @@ function finishRows(
   values: Row[],
   s: Session,
   start: number,
+  until: number,
   same: (p: Segment, c: { cwd: string | null; branch: string | null; branch_source?: string }) => boolean,
   branchAt: (ts: number) => (Context & { at: Time }) | { cwd: string | null; branch: string | null },
   sessions: UsageRow[],
@@ -297,7 +300,7 @@ function finishRows(
     if (values.length > 1) {
       r.id += ':part:' + String(i);
     }
-    const hooks = Object.entries(s.hooks || {}).filter((e): e is [string, [number, string]] => Boolean(e[1][0] && e[1][0] >= start));
+    const hooks = Object.entries(s.hooks || {}).filter((e): e is [string, [number, string]] => Boolean(e[1][0] && e[1][0] >= start && e[1][0] <= until));
     const rowHooks = Object.fromEntries(hooks.map(([n, h]) => [n, h[1]]));
     for (const [j, p] of r.feature_segments.entries()) {
       p.id = r.id + ':branch:' + String(j);

@@ -52,7 +52,7 @@ function cliTools() {
   }));
 }
 
-const snapshots = new Map<number, { revision: number; at: number; body: string; errors: number; lag: number }>();
+const snapshots = new Map<string, { revision: number; at: number; body: string; errors: number; lag: number }>();
 const json = 'application/json',
   plain = 'text/plain';
 async function answer(url: string) {
@@ -66,18 +66,29 @@ async function answer(url: string) {
   }
   const input = q.get('days')?.trim() || '7',
     days = /^[+-]?\d+$/.test(input) ? Math.max(1, Math.min(90, Number(input))) : 7;
+  const end = q.get('end');
+  let until: number | undefined;
+  if (end !== null) {
+    const day = new Date(end + 'T00:00:00');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end) || Number.isNaN(day.getTime()) || day.getDate() !== Number(end.slice(8))) {
+      return [400, plain, 'invalid end date'];
+    }
+    day.setDate(day.getDate() + 1);
+    until = day.getTime() / 1000 - 0.001;
+  }
+  const key = `${String(days)}:${end ?? ''}`;
   const now = Date.now();
   const projection = projectionStatus(store);
-  let snap = snapshots.get(days);
+  let snap = snapshots.get(key);
   if (!snap || snap.revision !== revision || snap.errors !== projection.errors || snap.lag !== projection.lag || now - snap.at >= 30000) {
-    const data = build(store, days);
+    const data = build(store, days, now / 1000, until);
     snap = {
       revision,
       at: Date.now(),
       ...projection,
       body: JSON.stringify({ ...data, projection }),
     };
-    snapshots.set(days, snap);
+    snapshots.set(key, snap);
     if (snapshots.size > 4) {
       snapshots.delete(required(snapshots.keys().next().value));
     }

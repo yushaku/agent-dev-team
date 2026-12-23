@@ -1,8 +1,8 @@
 // The panel's data source: answers dash.js's fetch("/api/data?days=N") from a cached snapshot or the worker,
 // and tells the status bar what happened. No DOM or Orca globals here, so scripts/source.test.mjs can run it.
 
-/** @param {{ real: typeof fetch, base: string, ask(days: number): Promise<object>, cached(days: number): object | null,
- *  remember(days: number, data: object): void, firstDays: number, extra?: Record<string, (url: URL) => Promise<object>>, hasCharts(): boolean,
+/** @param {{ real: typeof fetch, base: string, ask(days: number, end?: string): Promise<object>, cached(days: number | string): object | null,
+ *  remember(days: number | string, data: object): void, firstDays: number | string, extra?: Record<string, (url: URL) => Promise<object>>, hasCharts(): boolean,
  *  ok(): void, fail(error: Error & { code?: string }, hadCharts: boolean): void }} d */
 export function makeFetch(d) {
   let fromCache = d.cached(d.firstDays) ? d.firstDays : 0
@@ -25,17 +25,19 @@ export function makeFetch(d) {
       return d.real(input, init)
     }
     const days = Number(url.searchParams.get('days')) || 7
-    if (fromCache === days) {
+    const end = url.searchParams.get('end') || ''
+    const key = end ? `${days}:${end}` : days
+    if (fromCache === key) {
       fromCache = 0
-      const data = d.cached(days)
+      const data = d.cached(key)
       if (data) {
         return { ok: true, status: 200, json: async () => data }
       }
     }
     try {
-      const data = await d.ask(days)
+      const data = await d.ask(days, end)
       d.ok()
-      d.remember(days, data)
+      d.remember(key, data)
       return { ok: true, status: 200, json: async () => data }
     } catch (e) {
       d.fail(e, d.hasCharts())
@@ -78,21 +80,24 @@ export function makeAsk(request) {
     pieces.push(reply.chunk)
     return chunks(open, index + 1, pieces)
   }
-  async function ask(days, attempt = 0) {
-    const open = await request('tasks.open', { days })
+  async function ask(days, end = '', attempt = 0) {
+    const open = await request('tasks.open', { days, ...(end ? { end } : {}) })
     if (open.days !== undefined && open.days !== days) {
       throw new Error(`worker opened ${open.days} days, not ${days}`)
+    }
+    if (end && open.end !== end) {
+      throw new Error('worker opened another date range')
     }
     try {
       return await chunks(open)
     } catch (e) {
       if (e.code === 'expired' && attempt < 2) {
-        return ask(days, attempt + 1)
+        return ask(days, end, attempt + 1)
       }
       throw e
     }
   }
-  return (days) => ask(days)
+  return (days, end) => ask(days, end)
 }
 
 /** Whether the view this panel shows has drawn a chart: the offline bar hides the empty frames only when it has not. */

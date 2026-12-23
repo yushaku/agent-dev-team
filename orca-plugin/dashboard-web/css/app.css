@@ -778,7 +778,8 @@ section > p code {
   color: var(--subtext0);
   font-size: var(--fs-1);
 }
-.dash .filter-field select {
+.dash .filter-field select,
+.dash .filter-field input {
   min-height: 36px;
   width: 100%;
   min-width: 0;
@@ -889,13 +890,10 @@ section > p code {
   .dash-filters > .filter-field {
     flex: 1 1 0;
   }
-  .dash .filter-field select {
+  .dash .filter-field select,
+  .dash .filter-field input {
     min-height: 44px;
     padding-inline: var(--s-2);
-  }
-  .dash #auto,
-  .dash #refresh {
-    min-height: 36px;
   }
   .chart .legend li {
     min-height: 36px;
@@ -913,49 +911,6 @@ section > p code {
 .dash #overall-timeline,
 .dash #overall-run-list {
   min-width: 0;
-}
-.tk-sync {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--s-1);
-  margin-left: auto;
-}
-.dash #auto {
-  min-height: 36px;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  background: none;
-  color: var(--subtext0);
-  font-size: var(--fs-1);
-  font-weight: 400;
-  padding: var(--s-1) var(--s-2);
-  font-variant-numeric: tabular-nums;
-}
-.dash #auto:hover {
-  color: var(--text);
-  background: var(--surface0);
-}
-.dash #auto .dot {
-  width: var(--s-2);
-  height: var(--s-2);
-  border-radius: var(--r-pill);
-  flex: none;
-}
-.dash #refresh {
-  min-width: 36px;
-  min-height: 36px;
-  display: inline-grid;
-  place-items: center;
-  background: none;
-  color: var(--subtext0);
-  padding: var(--s-1);
-}
-.dash #refresh:hover {
-  color: var(--text);
-  background: var(--surface0);
 }
 .dash button,
 .dash select,
@@ -978,7 +933,7 @@ section > p code {
   color: var(--text);
   background: var(--surface1);
 }
-.dash button[aria-pressed="true"]:not(#auto) {
+.dash button[aria-pressed="true"] {
   background: transparent;
   color: var(--text);
   box-shadow: inset 0 -1px var(--lavender);

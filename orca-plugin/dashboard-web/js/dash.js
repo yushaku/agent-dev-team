@@ -12,11 +12,10 @@ import { renderOverall } from "./tabs/overall.js";
 import { showCliTools } from "./tabs/cli-tools.js";
 const tkTheoRepo = "tk-theo-repo";
 
-async function load() {
+export async function load() {
   C.state.loading = true;
-  setAuto();
   try {
-    const r = await fetch("/api/data?days=" + C.state.days, { cache: "no-store" });
+    const r = await fetch("/api/data?days=" + C.state.days + "&end=" + C.state.to, { cache: "no-store" });
     if (!r.ok) {
       throw new Error("HTTP " + r.status);
     }
@@ -39,7 +38,6 @@ async function load() {
     }
   }
   C.state.loading = false;
-  setAuto();
 }
 
 function render() {
@@ -48,7 +46,8 @@ function render() {
   const repos = [...new Set(d.sessions.map((s) => s.repo).concat((d.orca.runs || []).map((r) => r.repo)))].filter(Boolean).sort();
   const sel = $("#f-repo");
   sel.innerHTML = '<option value="">Mọi repo</option>' + repos.map((r) => `<option${r === C.state.repo ? " selected" : ""}>${esc(r)}</option>`).join("");
-  $("#range").value = String(C.state.days);
+  $("#range-start").value = C.state.from;
+  $("#range-end").value = C.state.to;
   renderRunFilter(d);
   renderFilterBar();
   const S = sessionsF();
@@ -159,60 +158,44 @@ function renderFilterBar() {
 }
 
 /* ---------- events ---------- */
-$("#range").value = String(C.state.days);
-$("#range").addEventListener("change", (e) => {
-  C.state.days = +e.target.value;
-  persist();
-  load();
-});
+const rangeStart = $("#range-start"),
+  rangeEnd = $("#range-end");
+rangeStart.value = C.state.from;
+rangeEnd.value = C.state.to;
+for (const input of [rangeStart, rangeEnd]) {
+  input.addEventListener("change", () => {
+    const days = (Date.parse(rangeEnd.value) - Date.parse(rangeStart.value)) / 86400000 + 1;
+    let message = "";
+    if (days < 1) {
+      message = "Ngày kết thúc phải từ ngày bắt đầu trở đi.";
+    } else if (days > 90) {
+      message = "Chọn khoảng tối đa 90 ngày.";
+    }
+    rangeEnd.setCustomValidity(message);
+    if (!rangeStart.reportValidity() || !rangeEnd.reportValidity()) {
+      return;
+    }
+    C.state.from = rangeStart.value;
+    C.state.to = rangeEnd.value;
+    C.state.days = days;
+    persist();
+    load();
+  });
+}
 $("#f-repo").addEventListener("change", (e) => {
   C.state.repo = e.target.value;
   C.state.wt = "";
   persist();
   render();
 });
-$("#refresh").addEventListener("click", load);
-/* The sync button toggles auto-refresh; its tooltip carries the last update time. */
-function setAuto() {
-  const btn = $("#auto"),
-    dot = $("#auto .dot"),
-    at = C.state.data ? new Date(C.state.data.generated_at * 1000).toLocaleString("vi-VN") : "";
-  btn.setAttribute("aria-pressed", String(C.state.auto));
-  dot.style.display = "inline-block";
-  dot.style.background = statusColour();
-  $("#updated").textContent = updateLabel();
-  btn.title =
-    (at ? "Cập nhật lúc " + at + ". " : "") +
-    (C.state.err ? "Lỗi: " + C.state.err + ". " : "") +
-    (C.state.auto ? "Đang tự làm mới mỗi 60 giây. Bấm để tắt" : "Bấm để tự làm mới mỗi 60 giây");
-  $("#refresh").disabled = !!C.state.loading;
-}
-function statusColour() {
-  if (C.state.err) {
-    return "var(--red)";
-  }
-  if (C.state.auto) {
-    return "var(--green)";
-  }
-  return "var(--overlay2)";
-}
-
 function setTimer() {
   clearInterval(C.state.timer);
-  if (C.state.auto) {
-    C.state.timer = setInterval(() => {
-      if (!document.hidden && !$("#detail").open && !$("#token").hidden) {
-        load();
-      }
-    }, 60000);
-  }
+  C.state.timer = setInterval(() => {
+    if (!document.hidden && !$("#detail").open && !$("#token").hidden && !C.state.loading) {
+      load();
+    }
+  }, 60000);
 }
-$("#auto").addEventListener("click", () => {
-  C.state.auto = !C.state.auto;
-  persist();
-  setAuto();
-  setTimer();
-});
 function activate(el) {
   if (el.dataset.toggle?.startsWith("search-view:") && setSearchView(el.dataset.toggle.slice(12))) {
     return render();
@@ -265,7 +248,7 @@ window.addEventListener("resize", () => {
 });
 $("#detail-close").addEventListener("click", () => $("#detail").close());
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !$("#token").hidden && C.state.auto && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) {
+  if (!document.hidden && !$("#token").hidden && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) {
     load();
   }
 });
@@ -314,17 +297,7 @@ export function show(el) {
     started = true;
     setTimer();
     load();
-  } else if (C.state.auto && C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) {
+  } else if (C.state.data && Date.now() / 1000 - C.state.data.generated_at > 60) {
     load();
   }
-}
-
-function updateLabel() {
-  if (C.state.loading) {
-    return "Đang tải";
-  }
-  if (C.state.err) {
-    return C.state.errKind === "render" ? "Lỗi hiển thị" : "Lỗi tải dữ liệu";
-  }
-  return C.state.auto ? "Tự động" : "Tạm dừng";
 }

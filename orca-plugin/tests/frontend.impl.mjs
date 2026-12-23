@@ -36,6 +36,12 @@ function element(id) {
         this.open = false;
       },
       focus() {},
+      setCustomValidity(message) {
+        this.validationMessage = message;
+      },
+      reportValidity() {
+        return !this.validationMessage && !!this.value;
+      },
       setAttribute() {},
       getAttribute() {
         return null;
@@ -362,6 +368,62 @@ test("Tasks role chart tooltip shows symbol rg lookups without drawing or counti
   C.state.repo = "";
 });
 
+async function checkDateRange() {
+  const previous = { days: C.state.days, from: C.state.from, to: C.state.to };
+  const start = element("#range-start"),
+    end = element("#range-end");
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(url);
+    return { ok: true, json: async () => ({ sessions: [], orca: { runs: [] }, generated_at: 1 }) };
+  };
+  try {
+    start.value = "2026-11-10";
+    end.value = "2026-11-12";
+    end.listeners.change();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests[0], "/api/data?days=3&end=2026-11-12");
+    end.value = "2026-11-09";
+    end.listeners.change();
+    assert.equal(requests.length, 1);
+    assert.ok(end.validationMessage);
+    assert.equal(C.state.to, "2026-11-12");
+  } finally {
+    Object.assign(C.state, previous);
+  }
+}
+
+async function checkAutoRefresh(dash, data) {
+  const originalInterval = globalThis.setInterval;
+  let tick;
+  try {
+    globalThis.setInterval = (fn, ms) => {
+      assert.equal(ms, 60000);
+      tick = fn;
+      return null;
+    };
+    dash.namespace.show();
+    await new Promise((resolve) => setImmediate(resolve));
+    let refreshes = 0;
+    globalThis.fetch = async () => {
+      refreshes++;
+      return { ok: true, json: async () => data };
+    };
+    tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(refreshes, 1);
+    C.state.loading = true;
+    tick();
+    assert.equal(refreshes, 1);
+    C.state.loading = false;
+    assert.equal(Object.hasOwn(C.state, "auto"), false);
+    const html = await readFile(new URL("../dashboard-web/index.html", import.meta.url), "utf8");
+    assert.doesNotMatch(html, /id="(?:auto|refresh|sync-status|updated)"/);
+  } finally {
+    globalThis.setInterval = originalInterval;
+  }
+}
+
 test("load distinguishes fetch failures from render failures and recovers", async () => {
   let renderError;
   const rendered = [];
@@ -423,21 +485,21 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
     });
   });
   await dash.evaluate();
-  const load = element("#refresh").listeners.click;
+  const { load } = dash.namespace;
   const data = { sessions: [], orca: { runs: [] }, generated_at: 1 };
   const originalFetch = globalThis.fetch;
   try {
     globalThis.fetch = async () => ({ ok: false, status: 503 });
     await load();
-    assert.equal(element("#updated").textContent, "Lỗi tải dữ liệu");
-    assert.match(element("#auto").title, /HTTP 503/);
+    assert.equal(C.state.errKind, "fetch");
+    assert.match(C.state.err, /HTTP 503/);
     assert.equal(C.state.loading, false);
 
     globalThis.fetch = async () => ({ ok: true, json: async () => data });
     renderError = new ReferenceError("missing chart binding");
     await load();
-    assert.equal(element("#updated").textContent, "Lỗi hiển thị");
-    assert.match(element("#auto").title, /missing chart binding/);
+    assert.equal(C.state.errKind, "render");
+    assert.match(C.state.err, /missing chart binding/);
     assert.equal(C.state.err, renderError.message);
     assert.equal(C.state.loading, false);
 
@@ -445,10 +507,7 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
     rendered.length = 0;
     await load();
     assert.deepEqual(rendered, ["overview"]);
-    assert.doesNotMatch(element("#updated").textContent, /Lỗi/);
-    assert.doesNotMatch(element("#auto").title, /Lỗi/);
     assert.equal(C.state.err, "");
-    assert.equal(element("#refresh").disabled, false);
     // The repo filter lists the repos of sessions and Orca Runs; the snapshot has no `features`.
     data.sessions = [
       {
@@ -509,6 +568,8 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
     assert.equal(element(".dash-head").hidden, true);
     dash.namespace.showView("tk-tong-quan");
     assert.equal(element(".dash-head").hidden, false);
+    await checkAutoRefresh(dash, data);
+    await checkDateRange();
   } finally {
     globalThis.fetch = originalFetch;
   }

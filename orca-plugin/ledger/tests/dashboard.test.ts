@@ -414,3 +414,30 @@ function archiveArgs(cmd: string) {
   }
   return cmd === 'worker-show' ? ['--dispatch', 'd'] : ['--run', 'run_a'];
 }
+
+void test('historical date ranges include their whole last day and exclude later usage and tools', (t) => {
+  const { root, store } = scratch(t);
+  const selectedDate = '2026-11-10';
+  const path = join(root, 'range.jsonl');
+  const source = readFileSync(join(fixtures, 'claude_branch_switch.jsonl'), 'utf8');
+  const first = source.replaceAll('2026-11-13', selectedDate);
+  const later = source
+    .replaceAll('2026-11-13', '2026-11-11')
+    .replaceAll('"m1"', '"later1"')
+    .replaceAll('"m2"', '"later2"')
+    .replaceAll('code-review', 'later-skill');
+  writeFileSync(path, first + '\n' + later);
+  ingestFile(store, 'claude', path);
+  projections(store)();
+  const end = new Date('2026-11-10T23:59:59.999').getTime() / 1000;
+  const data = build(store, 1, end + 86400 * 7, end);
+  assert.deepEqual(data.dates, [selectedDate]);
+  assert.ok(data.sessions.length > 0);
+  for (const session of data.sessions) {
+    assert.deepEqual(Object.keys(session.days), [selectedDate]);
+    assert.equal(session.skills['later-skill'], undefined);
+  }
+  const all = build(store, 2, end + 86400 * 7, end + 86400);
+  assert.ok(all.sessions.reduce((n, s) => n + s.total, 0) > data.sessions.reduce((n, s) => n + s.total, 0));
+  assert.equal(data.generated_at, end + 86400 * 7);
+});

@@ -44,7 +44,7 @@ export function renderSessionCharts(S) {
     ph = H - T - B,
     g = [];
   const t0 = d.range_start,
-    t1 = d.generated_at;
+    t1 = Math.min(d.generated_at, new Date(d.dates.at(-1) + "T23:59:59.999").getTime() / 1000);
   const lo = Math.floor(Math.log10(Math.max(1, Math.min(...S.map((s) => s.total), 1e12)))),
     hi = Math.ceil(Math.log10(Math.max(10, ...S.map((s) => s.total))));
   const top = Math.max(hi, lo + 1),

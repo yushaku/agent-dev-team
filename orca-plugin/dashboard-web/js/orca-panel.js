@@ -1,6 +1,6 @@
 // Boots the dashboard's own dash.js inside an Orca HTML panel (main.js loads it). A panel cannot fetch the network,
 // so dash.js's fetch("/api/data?days=N") is answered by the plugin worker through plugin.request.
-import { show, showView } from './dash.js'
+import { load, show, showView } from './dash.js'
 import { state } from './lib/charts.js'
 import { VIEWS, wireTabs } from './panel-tabs.js'
 import { barView, makeAsk, makeFetch, viewHasCharts } from './orca-source.js'
@@ -22,7 +22,7 @@ bar.hidden = true
 bar.innerHTML = '<span class="msg"></span><button type="button" id="plugin-retry">Thử lại</button>'
 document.querySelector('.dash').prepend(tabs, bar)
 const view = barView(bar, bar.querySelector('.msg'))
-bar.querySelector('#plugin-retry').addEventListener('click', () => document.getElementById('refresh').click())
+bar.querySelector('#plugin-retry').addEventListener('click', load)
 
 /* ---- /api/data goes through the worker, in chunks (one reply may not pass 1 MiB) ---- */
 const unwrap = (out) => (out && Object.keys(out).length === 1 && 'output' in out ? out.output : out)
@@ -46,7 +46,8 @@ const remember = (days, data) => {
     /* Storage or layout access is optional; keep the in-memory defaults. */
   }
 }
-const firstFromCache = !!cached(state.days)
+const rangeKey = `${state.days}:${state.to}`
+const firstFromCache = !!cached(rangeKey)
 
 window.fetch = makeFetch({
   real: window.fetch.bind(window),
@@ -54,7 +55,7 @@ window.fetch = makeFetch({
   ask,
   cached,
   remember,
-  firstDays: state.days,
+  firstDays: rangeKey,
   extra: {
     '/api/cli-tools': () => request('cli.tools', {}),
     '/api/team/skill': (url) => request('team.skill', { name: url.searchParams.get('name') || '' }),
@@ -69,5 +70,5 @@ const stale = firstFromCache
 show(document.getElementById(tab.current))
 /* A cached first paint is refreshed right after it, once dash.js finishes that load. */
 if (stale) {
-  setTimeout(() => document.getElementById('refresh').click(), 0)
+  setTimeout(load, 0)
 }

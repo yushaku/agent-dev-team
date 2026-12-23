@@ -55,11 +55,13 @@ export function setAgents(data) {
     state.agent = "";
   }
 }
-export const state = { days: 7, repo: "", agent: "", role: "", wt: "", runF: "", taskF: "", searchHidden: [], data: null, auto: true, timer: null };
+export const state = { days: 7, from: "", to: "", repo: "", agent: "", role: "", wt: "", runF: "", taskF: "", searchHidden: [], data: null, timer: null };
 try {
   const s = JSON.parse(localStorage.getItem("team-dashboard") || "{}");
   Object.assign(state, {
     days: s.days || 7,
+    from: s.from || "",
+    to: s.to || "",
     repo: s.repo || "",
     agent: s.agent || "",
     role: s.role || "",
@@ -67,10 +69,17 @@ try {
     runF: s.runF || "",
     taskF: s.taskF || "",
     searchHidden: Array.isArray(s.searchHidden) ? s.searchHidden : [],
-    auto: s.auto !== false,
   });
 } catch {
   /* Storage or layout access is optional; keep the in-memory defaults. */
+}
+const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+if (!state.from || !state.to) {
+  const end = new Date(),
+    start = new Date();
+  start.setDate(start.getDate() - state.days + 1);
+  state.from = localDate(start);
+  state.to = localDate(end);
 }
 export const persist = () => {
   try {
@@ -78,6 +87,8 @@ export const persist = () => {
       "team-dashboard",
       JSON.stringify({
         days: state.days,
+        from: state.from,
+        to: state.to,
         repo: state.repo,
         agent: state.agent,
         role: state.role,
@@ -85,7 +96,6 @@ export const persist = () => {
         runF: state.runF,
         taskF: state.taskF,
         searchHidden: state.searchHidden,
-        auto: state.auto,
       }),
     );
   } catch {

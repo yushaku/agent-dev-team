@@ -14,9 +14,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   const snapshots = new Map<string, { days: number; pieces: string[] }>()
   const epoch = lifetime()
   let serial = 0
-  orca.panels.handle('tasks.open', async ({ days }) => {
+  orca.panels.handle('tasks.open', async ({ days, end }) => {
     const n = Number.isInteger(days) && days > 0 && days <= 90 ? days : 7
-    const { text, bytes, bodyCap } = prepare(await dashboardData(n))
+    const { text, bytes, bodyCap } = prepare(await dashboardData(n, end))
     const pieces = chunks(text)
     const id = `${epoch}.${String(++serial)}`
     snapshots.set(id, { days: n, pieces })
@@ -24,7 +24,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       snapshots.delete(old)
     }
     orca.log(`tasks.open days=${String(n)} ${String(bytes)} bytes in ${String(pieces.length)} chunks, message bodies cut to ${String(bodyCap)}`)
-    return { id, days: n, chunks: pieces.length, bytes }
+    return { id, days: n, end, chunks: pieces.length, bytes }
   })
   orca.panels.handle('team.skill', async ({ name }) => {
     const doc = await skillDoc(name)

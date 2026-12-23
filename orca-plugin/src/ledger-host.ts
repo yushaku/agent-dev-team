@@ -73,11 +73,11 @@ async function callApi(pathWithQuery: string): Promise<{ status: number; body: s
 }
 
 /** The dashboard snapshot for the panels, read from the in-process API. */
-export async function dashboardData(days: number): Promise<Record<string, unknown>> {
+export async function dashboardData(days: number, end?: string): Promise<Record<string, unknown>> {
   if (override) {
     return override(days)
   }
-  const { status, body } = await callApi(`/api/data?days=${String(days)}`)
+  const { status, body } = await callApi(`/api/data?days=${String(days)}${end ? '&end=' + encodeURIComponent(end) : ''}`)
   if (status !== 200) {
     throw Object.assign(new Error(`Dashboard API chưa sẵn sàng (${status ? describeFailure(status, body) : body}).`), { code: 'offline' })
   }
