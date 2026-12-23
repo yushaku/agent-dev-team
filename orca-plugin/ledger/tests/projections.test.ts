@@ -307,7 +307,7 @@ void test('two workers racing a projection cursor each commit a source once', as
   assert.deepEqual(projectionStatus(store), { errors: 0, lag: 0 });
 });
 
-void test('a ledger projected at version 13 (positional call tuples) rebuilds to 14 with an equal snapshot', (t) => {
+void test('a ledger projected at version 13 (positional call tuples) rebuilds to the current version with an equal snapshot', (t) => {
   const text = meta('legacy') + usage(1) + usage(2);
   const ingest = (store: Store, root: string) => {
     writeFileSync(join(root, rolloutJsonl), text);
@@ -335,9 +335,8 @@ void test('a ledger projected at version 13 (positional call tuples) rebuilds to
       .prepare('UPDATE dashboard_sessions SET data=? WHERE version=13 AND source=? AND generation=? AND sid=?')
       .run(JSON.stringify({ ...legacy, calls: spans.map(tuple) }), row.source, row.generation, row.sid);
   }
-  assert.equal(sessions().length, 0, 'nothing is projected at version 14 yet');
+  assert.equal(sessions().length, 0, 'nothing is projected at the current version yet');
   projections(store)();
-  assert.equal(PARSER_VERSION, 14);
   assert.ok(sessions().every((s) => Array.isArray(s.spans) && !('calls' in s)));
   assert.deepEqual({ ...build(store, 30, now), build_ms: 0 }, expected); // build_ms is a timing, not data
 });

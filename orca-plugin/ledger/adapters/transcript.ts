@@ -22,6 +22,8 @@ const usage = fields({
 });
 const part = fields({ type: string, text: string, name: string, id: string, input: unknown, arguments: unknown });
 const content = (value: unknown) => (typeof value === 'string' ? value : array(part)(value));
+// Pi writes message timestamps as epoch milliseconds; other agents write ISO strings.
+const stamp = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? new Date(value).toISOString() : string(value));
 const nestedCall = fields({ arguments: unknown, args: string, name: string, status: string });
 const message = fields({
   role: string,
@@ -32,7 +34,7 @@ const message = fields({
   thinkingLevel: string,
   usage,
   token_usage: usage,
-  timestamp: string,
+  timestamp: stamp,
   toolCallId: string,
   isError: boolean,
   nestedCalls: fields({ calls: array(nestedCall) }),
@@ -86,7 +88,8 @@ const readTranscript = fields({
   created_at: string,
   updated_at: string,
   system_prompt: string,
-  attachment: fields({ type: string, content: string }),
+  // Only hook_success content (a string) is read; file and hook_additional_context attachments carry objects or arrays.
+  attachment: fields({ type: string, content: (value: unknown) => (typeof value === 'string' ? value : null) }),
 });
 
 export function transcript(value: unknown): Transcript | undefined {

@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSy
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseFile } from '../registry.ts';
+import { transcript } from '../adapters/transcript.ts';
 import { Store } from '../store.ts';
 import { projections } from '../derived.ts';
 import { files, ingestFile } from '../files.ts';
@@ -39,6 +40,7 @@ const receipt = entry('receipt', 2, {
     content: [{ type: 'text', text: 'stdout\n{"ok":true,"result":{"runId":"run_aaaa"}}\n' }],
   },
 });
+const piLog = '/logs/pi.jsonl';
 const text = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
 void test('Pi counts assistant and auxiliary usage, keeps provider/model and tracks Run changes', () => {
@@ -61,7 +63,7 @@ void test('Pi counts assistant and auxiliary usage, keeps provider/model and tra
     entry('summary', 9, { type: 'branch_summary', usage: { input: 1, output: 2 } }),
     assistant('one', 3),
   ];
-  const s = parseFile('pi', '/logs/pi.jsonl', text(rows));
+  const s = parseFile('pi', piLog, text(rows));
   assert.equal(s.id, 'pi-session');
   assert.equal(s.cwd, '/repo/bisou');
   assert.equal(s.spans.length, 5);
@@ -152,9 +154,25 @@ void test('Pi ignores failed creation and help output, and handles nested codemo
     content: [{ type: 'toolCall', id: 'help-call', name: 'bash', arguments: { command: 'orca orchestration run-create --help' } }],
   });
   const helpResult = { ...receipt, id: 'help-result', timestamp: at(6), message: { ...receipt.message, toolCallId: 'help-call' } };
-  const s = parseFile('pi', '/logs/pi.jsonl', text([header, create, failed, help, helpResult, nested]));
+  const s = parseFile('pi', piLog, text([header, create, failed, help, helpResult, nested]));
   assert.deepEqual(
     s.runs?.map((e) => e[0]),
     ['run_cccc'],
   );
+});
+
+void test('Pi message timestamps in epoch milliseconds do not reject the file', () => {
+  const ms = Date.parse(at(3));
+  const s = parseFile(
+    'pi',
+    piLog,
+    text([header, assistant('one', 3, { timestamp: ms }), entry('sys', 4, { type: 'message', message: { role: 'system', content: '', timestamp: ms } })]),
+  );
+  assert.equal(s.spans.length, 1);
+});
+
+void test('Claude attachments with object or array content do not reject the record', () => {
+  assert.equal(transcript({ type: 'attachment', attachment: { type: 'file', content: { type: 'text' } } })?.attachment?.content, null);
+  assert.equal(transcript({ type: 'attachment', attachment: { type: 'hook_additional_context', content: ['x'] } })?.attachment?.content, null);
+  assert.equal(transcript({ type: 'attachment', attachment: { type: 'hook_success', content: 'ok' } })?.attachment?.content, 'ok');
 });
