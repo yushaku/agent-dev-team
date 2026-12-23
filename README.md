@@ -1,6 +1,6 @@
 # Software Dev Agent Team
 
-A process for a team of coding agents working a software project inside the Orca app. A human Product Owner approves at fixed gates (spec and tickets, prototypes of new screens, delivery); an Orchestrator, which can be any coding agent, plans with the PO using Matt Pocock's skills (`grill-with-docs`, `to-spec`, `to-tickets`), maps each ticket to an Orca Task, defaults to one Builder and one independent Reviewer on a different agent, adds specialists for specific gaps and ends at a draft PR or a committed branch. Per-project specifics live in a project config, `.team/config.yaml`.
+A process for a team of coding agents working a software project inside the Orca app. A human Product Owner approves at fixed gates (spec and tickets, prototypes of new screens, delivery); an Orchestrator, which can be any coding agent, plans with the PO using Matt Pocock's skills (`grill-with-docs`, `to-spec`, `to-tickets`), maps each ticket to an Orca Task, defaults to one Builder and one Reviewer in its own session on a higher model tier, adds specialists for specific gaps and ends at a draft PR or a committed branch. Per-project specifics live in a project config, `.team/config.yaml`.
 
 Vietnamese docs for the Product Owner: https://yushaku.github.io/agent-dev-team/
 
@@ -14,7 +14,9 @@ An example for a new capability (grill, spec, tickets, build, review), with the 
 
 ![Main dev flow](diagrams/dev-flow.svg)
 
-The Builder builds each ticket test-first (`tdd`), with related docs and delivery evidence. One Reviewer runs `code-review` on the result. The Orchestrator hands off the reviewed branch or opens the draft PR, and adds specialists only for uncovered needs. For team selection, see [Team decisions](skills/orchestrator/references/start.md#team-decisions).
+The Builder builds each ticket test-first (`tdd`), with related docs and delivery evidence. One Reviewer runs `code-review` on the result. The Orchestrator hands off the reviewed branch or opens the draft PR, and adds specialists only for uncovered needs.
+
+Only three things are fixed: the `team` CLI holds all state, Matt Pocock's skills drive planning, building and review, and the PO owns scope, gates, merge and deploy. Everything else is left to the agents' judgment, so each role skill is one short file.
 
 ## Requirements
 
@@ -106,28 +108,27 @@ No `missing:` lines means every skill and the CLI are in place.
 
 ## Workers and commands
 
-- **Workers** (`skills/team-*`, dispatched by the Orchestrator as their own session and Task; each loads its assigned role skill, selects applicable references and writes its own Task/Dispatch report per `skills/orchestrator/references/reports.md`):
+- **Workers** (`skills/team-*`, dispatched by the Orchestrator as their own session and Task; each loads its role skill and fills the report `team` prefills, then runs `team submit`):
   - `team-builder`: one ticket at a time: tests, implementation, related docs, delivery evidence; prototype Tasks.
-  - `team-reviewer`: independent review with `code-review`; security and perf/a11y checks are its references.
+  - `team-reviewer`: independent review with `code-review`.
   - `team-support-engineer`: read-only ticket and production investigation.
-- **Planning** (the Orchestrator with the PO, not workers): `grill-with-docs`, `to-spec`, `to-tickets`; see `skills/orchestrator/references/plan.md`.
+- **Planning** (the Orchestrator with the PO, not workers): `grill-with-docs`, `to-spec`, `to-tickets`; see `skills/orchestrator/SKILL.md`.
 - **Commands** (`/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`): sessions the PO starts and chats with directly; the Orchestrator never dispatches them.
 - **Senior commands** (`/senior-backend <job>`, `/senior-frontend <job>`; pi: `/skill:senior-backend`, Codex: `$senior-backend`): user-invoked only (`disable-model-invocation`, Codex `agents/openai.yaml`). The session builds the job itself with a fixed skill set, test-first, without Orchestrator or Reviewer. `team solo` gives it a Run, a Task and a Dispatch to its own terminal, so the dashboard tracks it as role `senior-backend`/`senior-frontend`; `team submit` completes the Task.
 - **QC command** (`/qc [scope]`, user-invoked only): tests a change across function, UI/UX, API, database, performance, security and reliability, loading each area's pinned skills only when that area applies, and reports reproduced findings. `team solo --role qc` tracks it as an Orca Task (role `qc`, dashboard group verify) on the current branch; `team submit` completes it.
 
-Checks are references of `team-reviewer` and `team-builder`, plus the `anti-ai` skill; they run inside a worker's session, never as a separate worker. Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, `support-engineer`.
+Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, `support-engineer`.
 
 ## Layout
 
-- `workflow.md`: short overview, decision boundaries and reading index
-- `skills/team-*/`: worker skills (see "Workers and commands" above), each with `references/`
-- `skills/senior-*/`: senior commands; they reuse `skills/team-builder/references/`
+- `workflow.md`: short overview of the flow and what is fixed
+- `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
+- `skills/senior-*/`: senior commands
 - `opencode/commands/`: OpenCode slash commands that load the user-invoked skills
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
-- `skills/orchestrator/`: the Orchestrator skill; `references/` holds its step files, coding agents and ticket mode; Orca commands come from the version-matched skills
+- `skills/orchestrator/SKILL.md`: the Orchestrator skill; Orca commands come from the version-matched skills
 - `skills/init-team/references/config-schema.md`: project config schema and defaults; platform and model presets live beside it
-- `skills/orchestrator/references/routing.md`: model routing and skill slots
-- `docs-policy.md`: document ownership and authoring rules; worker reports use `skills/orchestrator/references/reports.md`
+- `docs-policy.md`: glossary, ADR and doc ownership rules
 - `skills/`: skills the team wrote
 - `skills-lock.json`: pinned downloaded skills
 - `bin/team`: the CLI for the mechanical steps: `/init-team` model discovery (`team agents`), and the Orchestrator's Run, worktree, Task spec, Task, Dispatch, review rounds, status and close; tests in `bin/tests/team.test.sh`

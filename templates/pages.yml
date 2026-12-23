@@ -1,4 +1,4 @@
-# Docs site on GitHub Pages (docs-policy.md "Published site"). Copy to .github/workflows/pages.yml.
+# Docs site on GitHub Pages (docs-policy.md). Copy to .github/workflows/pages.yml.
 name: Docs site
 
 on:
