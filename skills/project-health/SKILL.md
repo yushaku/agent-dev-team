@@ -41,14 +41,8 @@ Not adopted: a Sonar zero-issue gate and 100% coverage per file (cost against be
 
 ## Steps
 
-1. Read `.team/config.yaml` (`commands`), package scripts or Makefile, CI workflows, hook config (husky, lefthook, pre-commit) and tool configs.
-2. For each item: `present`, `partial`, `missing` or `n/a` (with reason); the command; whether it is in `commands.verify`, CI and hooks.
-3. Run `commands.verify` in a fresh worktree at `branches.base`, each command through `rtk err` (`rtk test` for test runners); record pass or fail and wall time per command, then remove the worktree. A red base is the first finding.
-4. Count existing loosening markers per kind, so M7 can start from a baseline instead of failing on old code.
-5. Write `.team/health.md`: the table, the base run, then proposals in order (Must before Should): config-only changes (a command exists but is not in `commands.verify`), then tooling to add. Each names the exact command, files touched and expected run time.
-6. Report to the PO: Must gaps, base run result, and the first proposal as a question (recommended answer first).
+1. Map each checklist item to `present`, `partial`, `missing` or `n/a` from `commands.verify`, CI and hook configs.
+2. Run `commands.verify` on a fresh checkout of `branches.base`; a red base is the first finding.
+3. Write `.team/health.md` (table, base run, proposals Must before Should) and ask the PO about the first proposal.
 
-## Rules
-
-- Never lower or remove a check, never edit code or `.team/config.yaml` before the PO's go.
-- Tooling goes to one Builder Task per repo through `/orchestrator`, Must items first.
+Read-only on code and config until the PO agrees; tooling to add becomes a Builder Task through `/orchestrator`. Never lower or remove a check.

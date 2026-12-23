@@ -40,7 +40,7 @@ commands:
 e2e: []                      # optional; heavy E2E commands, run only on request
 worktree_links: [.env]       # untracked local files linked from the main checkout
 codegraph: on                # on = index each code worktree; the codegraph MCP is installed globally ("Code search setup" below)
-skills:                      # slot values (`skills/orchestrator/references/routing.md` "Skill slots"); empty = role core skills only
+skills:                      # slot values; empty = role core skills only
   build.ui: [extra-skill]    # e.g.
   project: [.claude/skills/<name>]   # skills shipped in the repo
 ui_rules:                    # optional; UI Builders and prototype Tasks, Reviewer
@@ -52,7 +52,7 @@ ui_rules:                    # optional; UI Builders and prototype Tasks, Review
   visual_loop: off           # on = Builder screenshot loop per UI slice; off = only when the PO asks
                              # other keys (screens, platform, copy) pass as-is to the Task spec
 ui_viewports: []             # e.g. ["desktop 1280x800", "mobile 390x844"]; set when there is a UI
-ui_screenshots: false        # true = capture shots for the visual loop and prototypes (`skills/orchestrator/references/specs.md` "UI and running app")
+ui_screenshots: false        # true = capture shots for the visual loop and prototypes
 perf_metrics: "latency and memory of the changed path, measured before and after"
 compliance: []               # e.g. [gdpr], [appi], [vn-pdpl]; its skills go in skills.security as references, never replacing the regime
 perf_notes: <path>           # optional perf ledger for the Reviewer's perf check
@@ -62,7 +62,7 @@ flow:
 docs:
   legacy: []                 # existing docs kept read-only
   html: on                   # render docs/diagrams/*.html (docs-policy.md); off = markdown only
-  site: off                  # pages = GitHub Pages workflow (docs-policy.md "Published site")
+  site: off                  # pages = GitHub Pages workflow (docs-policy.md)
   html_lang: null            # null = languages.po
 matt:                        # Matt Pocock skills (`grill-with-docs`, `to-spec`, `to-tickets`); `setup-matt-pocock-skills` is never run
   tracker: .team/<feature>/issues/   # ticket files, one per Orca Task; no status in them
@@ -78,7 +78,7 @@ models:
 
 `.team/config.yaml` owns the allowed agents, model ids, effort values and fallback order. There is no shared model registry or provider preference. An empty or legacy `models` section requires the model interview in `skills/init-team/SKILL.md` before dispatch; preserve the rest of the config.
 
-Example structure only; replace model placeholders with PO-approved ids supported by the selected agent. Concrete presets and id discovery: `skills/init-team/references/models.md`. Runtime routing: `skills/orchestrator/references/routing.md` "Model routing".
+Example structure only; replace model placeholders with PO-approved ids supported by the selected agent. Concrete presets and id discovery: `skills/init-team/references/models.md`.
 
 ```yaml
 models:

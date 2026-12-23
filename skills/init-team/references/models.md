@@ -1,6 +1,6 @@
 # Model presets
 
-Read when the interview reaches `models`. Offer one preset as the starting point, then confirm each entry with the PO (`SKILL.md` "Models"). Schema and routing rules: `skills/init-team/references/config-schema.md` "Models" and `skills/orchestrator/references/routing.md` "Model routing".
+Read when the interview reaches `models`. Offer one preset as the starting point, then confirm each entry with the PO (`SKILL.md` "Models"). Schema and routing rules: `skills/init-team/references/config-schema.md` "Models".
 
 ## Discover ids first
 
@@ -22,12 +22,12 @@ models:
   tiers:
     fast: [codex, claude]
     work: [codex, claude]
-    top:  [claude, codex]   # Reviewer on the other agent
+    top:  [claude, codex]   # Reviewer: a tier above the Builder
 ```
 
 ## B. One agent, tiers by model and effort
 
-One subscription; cost follows the tier. No fallback agent: a rate limit blocks the Task until the PO decides, and the Reviewer shares the Builder's agent (a recorded PO exception, `skills/orchestrator/references/routing.md` "Model routing").
+One subscription; cost follows the tier. No fallback agent: a rate limit blocks the Task until the PO decides.
 
 ```yaml
 models:
@@ -41,9 +41,9 @@ models:
     top:  [claude-top]
 ```
 
-## C. Two agents, cross-agent review
+## C. Two agents
 
-Work tier (Builder, Support Engineer) on one agent, top tier (Reviewer) on the other; every tier falls back to the other agent on a launch failure (rate limit, auth). Codex ids are examples: replace them with discovered ids the PO places.
+Work tier (Builder, Support Engineer) on one agent, top tier (Reviewer) on the other, for cost or quota; every tier falls back to the other agent on a launch failure (rate limit, auth). Codex ids are examples: replace them with discovered ids the PO places.
 
 ```yaml
 models:
@@ -66,5 +66,5 @@ models:
 - Give every tier at least two agents when the PO has them; a single-entry tier blocks on one rate limit.
 - One alias per agent/model/effort combination; the same model at two efforts is two aliases.
 - Top tier is the expensive one (Reviewer runs every Run); keep its effort at `high`, not the maximum, unless the PO asks.
-- Keep the Reviewer's tier at least the Builder's (`skills/orchestrator/references/routing.md` "Model routing"); the Reviewer runs on a different agent than the Builder.
+- The Reviewer's tier is above the Builder's (top when the Builder runs top), on any agent; `team` refuses otherwise.
 - Disable an entry with `enabled: false` instead of deleting it, so the PO's choice stays visible.

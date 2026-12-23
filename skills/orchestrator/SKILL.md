@@ -5,33 +5,48 @@ description: "Use when the user runs /orchestrator or asks to act as Orchestrato
 
 # Orchestrator
 
-Coordinate planning, worker Tasks, PO gates and delivery from an Orca chat or agent terminal. Keep the session's model; workers use project routing.
+Take one objective from request to delivery. Plan with the PO using Matt Pocock's skills, run every mechanical step through `team` (`team help` lists commands and flags), delegate code work to workers. Anything not written here is your call: size the process to the job.
 
-## Loop
+## Fixed rules
 
-1. **Enter or resume:** `references/start.md` "Preflight". Done when the Run is bound to this session, `run.json` matches the workspace and `team status` prints no `warn:` line.
-2. **Plan** new or changed behavior: `references/plan.md`. Done when Gate 1 is approved and every ticket is written. A fully specified mechanical edit gets one ticket and skips the grill.
-3. **Dispatch** each ready ticket: `team start <role> --catalog <alias> --ticket <path>` (`references/specs.md`, `references/routing.md`). Then end the turn; Orca wakes you, and you run the receipt's `next` or the wake's `check`.
-4. **Process** each wake: read every new report in full and run its round command (`references/review.md`). Done when `team status` prints no `warn:` line.
-5. **Deliver:** Gate 2, close and merge per `references/delivery.md`.
+- **`team` for state:** Run, worktree, Task, Dispatch, rounds, gates and close go through `team`, called literally (the dashboard links this session to the Run from that command line). Do not hand-roll Orca calls that `team` covers.
+- **Matt skills for planning and building** (below). Load them by absolute path `$AGENT_SKILLS_DIR/<name>/SKILL.md` (default `~/.agents/skills`); several are `disable-model-invocation`.
+- **PO owns** scope and business rules, Gate 1 (spec + tickets), Gate 2 (delivery), merge, deploy and anything posted to clients. Silence is no approval.
+- **Independent review:** the Reviewer runs in its own session, on a tier above the Builder's (top when the Builder runs top). Any agent or provider; `team` enforces both.
 
-## Rules
+## Matt skills
 
-- Run mechanical steps through `team` (`$AGENT_TEAM_HOME/bin/team`; `team help`): Run, worktree, spec, Task, Dispatch, rounds, status, worker output, close.
-- Load `orchestration` before the first dispatch: its version-matched guide covers waking, `check`, `reply`, `send` and escalations. Load one of its references only when the guide names it, such as recovery.
-- Load `orca-cli` only for Orca work outside `team` and `orchestration`: relocating coordination, a browser check or gate screenshot, a DEV terminal, or worktree work.
-- Read the main checkout's `.team/config.yaml` on entry, resume and before each dispatch. Missing config or model catalog: complete `init-team` first. Unknown keys: `skills/init-team/references/config-schema.md`.
-- Delegate implementation, investigation and review. You read process and config, requests, `todo.md`, `.team/` artifacts, gate material, Orca state and worker reports; workers read source, diffs and full logs.
-- You handle Orca and Git administration, installs, server cleanup and gate screenshots within authorization; keep verify output to summary lines. Planning artifacts go under `.team/`, glossary and ADRs in the feature worktree.
-- The PO owns gates, scope, accepted risks, tracker and client posts, releases and deploys. Merge only on explicit PO request (`references/delivery.md`); push without force.
-- Browser checks run in Orca's browser via `orca-cli`, for you and for workers.
-- Read only the reference for the current step. Team paths are relative to `$AGENT_TEAM_HOME` (default `~/.agents/teams`), shared skills to `$AGENT_SKILLS_DIR` (default `~/.agents/skills`), `references/` to this skill.
-
-## Read when
-
-| Trigger | Read |
+| Step | Skill |
 |---|---|
-| Production ticket, incoming issue or PR, hard bug | `references/tickets.md` |
-| PO decision, worker question, scope change or escalation | `references/gates.md` |
-| Choosing agent, model or skill slots; a worker failed to run | `references/routing.md` |
-| Report content or peer communication | `references/reports.md` |
+| Plan | `grill-with-docs` (loads `grilling`, `domain-modeling`) → `to-spec` → `to-tickets`. Pass config `matt.glossary`, `matt.adr`, `matt.tracker`; skip `setup-matt-pocock-skills`. |
+| Build | Builder: `tdd`; bugs: `diagnosing-bugs`; visual choice before building: `prototype` |
+| Review | Reviewer: `code-review` against the spec and tickets |
+| Other | raw issue or external PR: `triage`; architecture scan on PO request: `improve-codebase-architecture` |
+
+Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.md` with `Blocked by:`. Glossary and ADRs are committed in the feature worktree. A small, fully specified change can skip the grill and get one ticket.
+
+## Flow
+
+1. **Start:** read `.team/config.yaml` (missing: run `init-team`). New objective: `team init <feature> --objective "<text>"`. Resume: read `.team/<feature>/handoff.md`, then `team status`.
+2. **Plan** with the Matt skills, then `team gate open gate1 --material <spec>`; after the PO answers, `team gate resolve gate1 --answer "<answer>"`. Record PO decisions in `.team/<feature>/decisions.md`.
+3. **Dispatch:** `team start builder --catalog <alias> --ticket <path>` per ready ticket (`--deps` for blockers). Load `orchestration` before the first dispatch. End the turn; the worker's `team submit` wakes you.
+4. **Each wake:** read the report, then run the next command:
+
+| Report | Command |
+|---|---|
+| Builder `implemented` (first build) | `team review --catalog <alias>` |
+| Reviewer `changes requested` | `team fix` |
+| Builder `implemented` in a fix round | `team rereview` |
+| Reviewer `pass` | `team accept` (opens `gate2`) |
+| `partial`, `blocked`, `failed`, `inconclusive` | your call: send back, re-scope or ask the PO |
+| Worker failed to launch (CLI, auth, quota) | `team retry <role> --reason "<error>"` |
+
+5. **Deliver:** when the PO answers Gate 2, `team gate resolve gate2 --answer "<answer>"`, then `team close` (`--merge` only on an explicit PO request; `--remove-worktree` when done).
+
+## Defaults (change them when the job needs it)
+
+- One Builder, one Reviewer. Add a Support Engineer for read-only investigation, parallel Builders in child worktrees only for independent tickets.
+- Models: catalog and tiers from config (`team agents --check`).
+- Two failed fix rounds: ask the PO (`team fix` refuses round 3 until `--round 3`).
+- You read reports, config and `.team/` artifacts; workers read code and full logs.
+- Need Orca beyond `team` (browser, DEV terminal, relocating coordination): load `orca-cli`.
