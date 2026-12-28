@@ -411,7 +411,7 @@ check "verify on a dirty tree reruns into a -dirty log that does not count" 'gre
 perl -pi -e "s/serial: false/serial: true/" .team/config.yaml; mkdir -p .team/.verify.lock; echo 999999 >.team/.verify.lock/pid
 out=$(cd "$WS" && "$team" verify 2>&1)
 check "serial verify clears a stale lock and releases its own" 'grep -q "verify ok: true" <<<"$out" && [ ! -d .team/.verify.lock ]'
-cp "$tmp/cfg2" .team/config.yaml
+perl -pi -e "s/serial: true/serial: false/" .team/config.yaml # the verify list stays the one the green log ran
 "$team" submit "$R" 2>"$tmp/err"
 check "submit without an Orca session asks for --from" '[ $? -ne 0 ] && grep -q "pass --from" "$tmp/err"'
 out=$(ORCA_PANE_KEY=pane-1 "$team" submit "$R" --summary "Added --csv.")
@@ -420,6 +420,7 @@ check "submit records Revision and drops the skeleton and unused sections" '[ "$
 cp "$tmp/skel" "$R"; fill "blocked: npm missing" "npm test: command not found"
 : >"$FAKE_LOG"; "$team" submit "$R" --from orca_session_id:x >/dev/null
 check "submit sends outcome failed for blocked" 'grep -q -- "--from orca_session_id:x .*--outcome failed" "$FAKE_LOG"'
+cp "$tmp/cfg2" .team/config.yaml
 cp "$tmp/skel" "$R"; fill "partial. one left" "x"; : >"$FAKE_LOG"
 out=$("$team" submit "$R" --check)
 check "submit --check validates without sending" '[ $? -eq 0 ] && grep -q "report ok: builder, partial" <<<"$out" && [ ! -s "$FAKE_LOG" ]'

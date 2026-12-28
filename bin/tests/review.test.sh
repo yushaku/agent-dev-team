@@ -24,6 +24,7 @@ X
 # fake gitleaks: a leak when secret.txt exists
 cat >"$tmp/bin/gitleaks" <<'X'
 #!/usr/bin/env bash
+echo x >>"$FAKE_LOG.gitleaks"
 [ -f secret.txt ] || exit 0
 printf 'Finding: REDACTED\nFile:        secret.txt\nLine:        1\n'; exit 9
 X
@@ -62,8 +63,8 @@ t2=$("$team" task f "$s2" 2>/dev/null)
 echo one >one.txt; git add .; git commit -qm "ticket 1"; built "$F/reports/01-builder.md"
 "$team" review f --catalog t >/dev/null 2>"$tmp/err"
 R1="$F/specs/03-reviewer.md"
-check "the first review starts at the base branch and gets the precheck log" 'grep -q "Review main\.\.\." "$R1" && grep -q "^Refs: .*logs/precheck-$(git rev-parse --short=12 HEAD).log" "$R1"'
-check "precheck lists the ticket criteria" 'grep -q "^criterion: \[Builder\] behaviour 01$" "$F/logs/precheck-$(git rev-parse --short=12 HEAD).log"'
+check "the first review starts at the base branch and gets the precheck log" 'grep -q "Review main\.\.\." "$R1" && grep -q "^Refs: .*logs/precheck-$(git rev-parse --short=12 HEAD)-[0-9]*.log" "$R1"'
+check "precheck lists the ticket criteria" 'grep -q "^criterion: \[Builder\] behaviour 01$" "$F"/logs/precheck-$(git rev-parse --short=12 HEAD)-*.log'
 
 # findings and the verdict
 P="$F/reports/03-reviewer.md"
@@ -141,7 +142,7 @@ verify_cfg() { rm -f "$tmp/b.ran"; printf 'commands:\n  parallel: %s\n  verify:\
 log="$F/logs/verify-$(git rev-parse --short=12 HEAD).log"
 verify_cfg true ""; out=$("$team" verify f 2>&1); rc=$?
 want=$(printf '$ sh %s\na-start\na-end\n# ok: sh %s\n$ sh %s\nb-start\nb-end\n# ok: sh %s\n# result: ok' "$tmp/a.sh" "$tmp/a.sh" "$tmp/b.sh" "$tmp/b.sh")
-check "parallel verify runs the commands at once and keeps each output whole" '[ $rc = 0 ] && [ "$(cat "$log")" = "$want" ] && [ "$(grep -c "^verify ok: sh " <<<"$out")" = 2 ]'
+check "parallel verify runs the commands at once and keeps each output whole" '[ $rc = 0 ] && [ "$(grep -v "^# commands: " "$log")" = "$want" ] && [ "$(grep -c "^verify ok: sh " <<<"$out")" = 2 ]'
 verify_cfg true '    - "false"
 '; out=$("$team" verify f 2>&1); rc=$?
 check "one failure fails a parallel verify" '[ $rc != 0 ] && grep -q "^verify FAILED: false" <<<"$out" && [ "$(tail -1 "$log")" = "# result: failed" ] && [ "$(grep -c "^# ok: " "$log")" = 2 ]'
@@ -169,5 +170,105 @@ check "precheck ignores markers in docs" '! grep -q "notes.md" <<<"$out"'
 out=$("$team" precheck f --base HEAD)
 check "precheck names an empty range" 'grep -q "^must: no changes in the range" <<<"$out"'
 check "precheck refuses a bad base" '! "$team" precheck f --base nope 2>/dev/null'
+
+# status wordings, one row each: finding line | status the parser must read
+eval "$(sed -n '/^findings() {/,/^}/p' "$team")"
+while IFS='|' read -r line want; do
+  printf '## Spec\n%s\n' "$line" >"$tmp/words.md"
+  got=$(findings "$tmp/words.md" | cut -f1,2 | tr '\t\n' '  ')
+  check "status of: $line" '[ "$got" = "P1 $want " ]'
+done <<'X'
+- P1 Must fix: closed.|settled
+- P1 Must fix: resolved. a:1|settled
+- P1 Must fix: not closed. Work remains.|open
+- P1 Must fix: no longer open.|settled
+- P1 Must fix: isn't resolved.|open
+- P1 Must fix: not yet resolved|open
+- P1 Must fix. The closed gate leaks.|open
+- P1 (Must fix) resolved at a:1|settled
+- P1 isn't resolved|open
+- P1 isn’t closed|open
+- P1 has not been closed|open
+- P1 is not fully resolved|open
+- P1 is no longer open|settled
+- P1 is no longer resolved|open
+- P1 cannot be closed yet|open
+- P1 closed|settled
+1. P1 Must fix. Work remains.|open
+2) P1 Must fix. Work remains.|open
+3. **P1 Must fix.** Work remains.|open
+  1. P1 Must fix. Work remains.|open
+### P1 Must fix. Work remains.|open
+1. P1 resolved. a:1|settled
+X
+
+# check-scripts-map wants whole entries
+mkdir -p "$tmp/map/bin"; cp "$(dirname "$team")/check-scripts-map" "$tmp/map/bin/"
+printf '#!/bin/sh\n' >"$tmp/map/bin/team"; : >"$tmp/map/bin/set"; chmod +x "$tmp/map/bin/"*
+echo '`bin/setup` `bin/check-scripts-map` `bin/team`' >"$tmp/map/SCRIPTS.md"
+out=$("$tmp/map/bin/check-scripts-map" 2>&1); rc=$?
+check "check-scripts-map does not take bin/setup as the entry of bin/set" '[ $rc = 1 ] && grep -qx "not in SCRIPTS.md: bin/set" <<<"$out"'
+
+# a second Run: review bound to its dispatched commit, old run.json, precheck reuse, verify command list
+repo="$tmp/repo2"; mkdir -p "$repo/.team"; cd "$repo"
+git init -q -b main; git config user.email t@example.com; git config user.name T
+echo base >a.txt; echo .team >.git/info/exclude; git add .; git commit -qm init
+cp "$tmp/repo/.team/config.yaml" .team/config.yaml
+sed -i.bak "s|^    - .*|    - \"true\"|" .team/config.yaml; rm .team/config.yaml.bak
+git switch -q -c feat/g
+"$team" init g --objective "Fixes" --here >/dev/null 2>"$tmp/err" || cat "$tmp/err"
+F="$repo/.team/g"
+for i in 01 02; do printf '# %s\n\n- [ ] [Builder] behaviour %s\n' $i $i >"$F/issues/$i-t.md"; done
+review_report() { # skeleton-path verdict standards: keep the dispatch header
+  local d; d=$(sed -n 's/^Dispatch: //p' "$1")
+  report "$1" "$2" "$3" "No findings."; printf 'Run: r\nTask: t\nDispatch: %s\n' "$d" | cat - "$1" >"$tmp/r" && cp "$tmp/r" "$1"; }
+"$team" start g builder --catalog w --ticket "$F/issues/01-t.md" --selection x >/dev/null 2>&1
+t2=$("$team" task g "$("$team" spec g builder --catalog w --ticket "$F/issues/02-t.md" --selection x)" 2>/dev/null)
+echo one >one.txt; git add .; git commit -qm one; built "$F/reports/01-builder.md"
+: >"$FAKE_LOG.gitleaks"
+"$team" precheck g >/dev/null 2>&1
+"$team" review g --catalog t >/dev/null 2>"$tmp/err"
+check "review reuses the Builder's precheck of the same range" '[ "$(wc -l <"$FAKE_LOG.gitleaks" | tr -d " ")" = 1 ]'
+evidence=$(grep -o "$F/logs/precheck-[^; ]*\.log" "$F/specs/03-reviewer.md" | head -1)
+"$team" precheck g --base HEAD >/dev/null 2>&1
+check "a precheck of another range keeps the review's evidence" '[ -f "$evidence" ] && grep -q "^range: main\.\.\." "$evidence"'
+
+review_report "$F/reports/03-reviewer.md" "changes requested" "- S1 Must fix. x"
+"$team" fix g >/dev/null 2>"$tmp/err"
+echo two >one.txt; git commit -qam fix; built "$F/reports/04-builder-r1.md" "S1 fixed"
+"$team" rereview g >/dev/null 2>"$tmp/err"
+P="$F/reports/05-reviewer-r1.md"; reviewed=$(git rev-parse HEAD)
+echo moved >moved.txt; git add .; git commit -qm "after dispatch"; "$team" verify g >/dev/null 2>&1
+review_report "$P" "pass" "- S1 resolved. one.txt:1"
+"$team" submit "$P" --check >/dev/null 2>"$tmp/err"
+check "submit records the dispatched commit, not a later HEAD" 'grep -q "^Revision: $reviewed " "$P" && grep -q "HEAD moved" "$tmp/err"'
+"$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
+check "accept refuses commits made while the review ran" '[ $rc -ne 0 ] && grep -q "changed since the reviewed ${reviewed:0:9}: moved.txt" "$tmp/err"'
+cp "$F/run.json" "$tmp/run.keep"; cp "$P" "$tmp/report.keep"
+jq 'del(.tasks[].dispatches[]?.head)' "$tmp/run.keep" >"$F/run.json"; sed -i.bak 's/^Revision: .*/Revision: unknown/' "$P"; rm "$P.bak"
+"$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
+check "accept refuses when the reviewed commit is unknown" '[ $rc -ne 0 ] && grep -q "unreviewed" "$tmp/err" && ! grep -q "Gate 2" "$F/handoff.md"'
+cp "$tmp/run.keep" "$F/run.json"; cp "$tmp/report.keep" "$P"
+
+# upgrade with ticket 02 already dispatched: order comes from routing.jsonl
+git reset -q --hard "$reviewed"
+"$team" dispatch g "$t2" --catalog w >/dev/null 2>"$tmp/err"
+echo b >two.txt; git add .; git commit -qm two; built "$F/reports/02-builder.md"
+jq 'del(.tasks[].dispatches[]?.n)' "$F/run.json" >"$tmp/run.json" && cp "$tmp/run.json" "$F/run.json"
+"$team" review g --catalog t >/dev/null 2>"$tmp/err"
+check "an old run.json resumes after the last dispatched ticket" 'grep -q "^Ticket: $F/issues/02-t.md" "$F/specs/06-reviewer.md"'
+
+# a green log counts only for the commands it ran
+"$team" verify g >/dev/null 2>&1
+sed -i.bak 's|^    - "true"|    - "true"\n    - "test -f nope"|' .team/config.yaml; rm .team/config.yaml.bak
+out=$("$team" verify g --reuse 2>&1); rc=$?
+check "verify --reuse reruns when commands.verify changed" '[ $rc != 0 ] && grep -q "^verify FAILED: test -f nope" <<<"$out"'
+sed -i.bak '/test -f nope/d' .team/config.yaml; "$team" verify g >/dev/null 2>&1
+sed -i.bak 's|^    - "true"|    - "true"\n    - "test -f nope"|' .team/config.yaml; rm .team/config.yaml.bak
+P6="$F/reports/06-reviewer.md"; review_report "$P6" "pass" "No findings."
+"$team" submit "$P6" --check >/dev/null 2>"$tmp/err"; rc=$?
+check "submit refuses a green log of another command list" '[ $rc -ne 0 ] && grep -q "needs a green verify" "$tmp/err"'
+"$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
+check "accept reruns verify for another command list" '[ $rc -ne 0 ] && grep -q "verify failed" "$tmp/err"'
 
 echo "1..$n"; [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
