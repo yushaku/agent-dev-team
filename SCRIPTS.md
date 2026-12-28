@@ -11,7 +11,7 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 | When | Run | Who |
 |---|---|---|
 | New machine, after `git pull`, after adding a skill to `skills/` or `skills-lock.json` | `bin/setup` (`--opencode` also links OpenCode commands) | PO |
-| Check skills and `team` are installed, change nothing | `bin/setup --check` | anyone |
+| Check skills and `team` are installed and no link is stale, change nothing | `bin/setup --check` | anyone |
 | Check which agents and models this host has; validate `models` in config | `team agents`, `team agents --check` | Orchestrator, `/init-team` |
 | Which Orca terminal/session am I | `team whoami` | anyone |
 
@@ -60,4 +60,5 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 | When | Run |
 |---|---|
 | Changed `bin/team` | `bash bin/tests/team.test.sh & p=$!; bash bin/tests/review.test.sh; r=$?; wait $p && [ $r = 0 ]` (both at once; fails if either fails) |
+| Changed `bin/setup` | `bash bin/tests/setup.test.sh` |
 | Added or renamed a script or `team` command | `bin/check-scripts-map` |
