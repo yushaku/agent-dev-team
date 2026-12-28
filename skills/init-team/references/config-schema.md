@@ -36,7 +36,8 @@ delivery:
 commands:
   verify: ["<format --check>", "<lint>", "<typecheck>", "<test>", "<build>"]   # checklist: skills/project-health/SKILL.md
   install: "<install deps>"  # run once in each new worktree
-  serial: false              # true = run one at a time (shared cache or device)
+  serial: false              # true = one verify at a time across workers (shared cache or device)
+  parallel: false            # true = `team verify` runs the commands at the same time; only when they share no files
 e2e: []                      # optional; heavy E2E commands, run only on request
 worktree_links: [.env]       # untracked local files linked from the main checkout
 gortex: on                   # on = agents search code through the gortex MCP ("Code search setup" below)

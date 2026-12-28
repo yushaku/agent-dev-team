@@ -38,7 +38,8 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 | Builder `implemented` (first build) | `team review --catalog <alias>` |
 | Reviewer `changes requested` | `team fix` |
 | Builder `implemented` in a fix round | `team rereview` |
-| Reviewer `pass` | `team accept` (opens `gate2`) |
+| Reviewer `pass`, tickets left | `team start builder --catalog <alias> --ticket <next>` (`team dispatch <task>` if the Task exists): a new Builder session per ticket, never `--reuse` across tickets; its review starts at the passed revision |
+| Reviewer `pass`, last ticket | `team accept` (opens `gate2`; `--unreviewed "<why>"` only for changes that need no review, such as a merge of the base) |
 | `partial`, `blocked`, `failed`, `inconclusive` | your call: send back, re-scope or ask the PO |
 | Worker failed to launch (CLI, auth, quota) | `team retry <role> --reason "<error>"` |
 

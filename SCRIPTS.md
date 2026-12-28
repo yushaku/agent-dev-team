@@ -26,7 +26,8 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 | Builder reports `implemented` (first build) | `team review --catalog <alias>` |
 | Reviewer reports `changes requested` | `team fix` |
 | Builder reports `implemented` in a fix round | `team rereview` |
-| Reviewer reports `pass` | `team accept` (runs verify, opens Gate 2) |
+| Reviewer reports `pass`, tickets left | `team start builder` on the next ticket (a new session per ticket) |
+| Reviewer reports `pass`, last ticket | `team accept` (refuses files changed since the review, verifies or reuses a green log, opens Gate 2) |
 | Worker failed to launch (CLI, auth, quota) | `team retry <role> --reason "<error>"` |
 | Where is every Task, which reports are unprocessed | `team status` |
 | What did a worker say last | `team read <task-id\|role> --last N` |
@@ -40,6 +41,7 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 | When | Run |
 |---|---|
 | Before submitting, or as Reviewer before reviewing | `team verify` (`--reuse` keeps a green log at the same clean HEAD) |
+| Before a Builder submits: deleted tests, fewer assertions, skip markers, secrets, conflicts with base (`team review` and `team rereview` run it for the Reviewer) | `team precheck` |
 | Report filled | `team submit <report>` (`--check` validates without sending) |
 
 ## Docs and diagrams (`skills/frappe-docs`)
@@ -57,5 +59,5 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 
 | When | Run |
 |---|---|
-| Changed `bin/team` | `bash bin/tests/team.test.sh` |
+| Changed `bin/team` | `bash bin/tests/team.test.sh & bash bin/tests/review.test.sh & wait` (independent, run them together) |
 | Added or renamed a script or `team` command | `bin/check-scripts-map` |
