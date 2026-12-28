@@ -44,6 +44,15 @@ function checkJudgment(flags: SpecFlags) {
   }
 }
 
+/** A FILL: value is an unfilled template line, never a real one. */
+export function refuseFill(command: string, given: object) {
+  for (const [name, value] of Object.entries(given)) {
+    if ([value].flat().some((v) => typeof v === 'string' && v.trimStart().startsWith('FILL:'))) {
+      throw new Refusal(`${command}: --${name} starts with FILL:`);
+    }
+  }
+}
+
 function checkFlags(role: string, flags: SpecFlags) {
   if (!roles.includes(role)) {
     throw new Refusal(`spec: unknown feature or role '${role}' (roles: ${roles.join('|')}; features: ${features().join(',')})`);
@@ -143,5 +152,6 @@ export function writeSpec(named: string | undefined, role: string, flags: SpecFl
 }
 
 export function runSpec(this: Context, flags: SpecFlags, role: string) {
+  refuseFill('spec', flags);
   say(writeSpec(this.feature, role, flags));
 }

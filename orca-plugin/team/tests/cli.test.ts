@@ -55,7 +55,7 @@ void test('team --help lists ported and legacy commands, one line each', () => {
   assert.equal(status, 0);
   const listed = listedIn(stdout);
   const all =
-    'init spec task dispatch start review fix rereview precheck accept gate status board read close retry pr-preflight verify solo submit agents whoami';
+    'init spec task dispatch start review fix rereview precheck accept gate finding status board read close retry pr-preflight verify solo submit agents whoami';
   assert.deepEqual(listed.toSorted(), all.split(' ').toSorted());
   assert.match(stdout, /\$TEAM_FEATURE, else the feature whose workspace/);
 });

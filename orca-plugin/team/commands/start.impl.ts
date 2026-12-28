@@ -9,7 +9,7 @@ import type { Context } from './context.ts';
 import { checkFlags, dispatchTask, Launched, reuseTerminal } from './dispatch.impl.ts';
 import { open } from './feature.ts';
 import { note } from './output.ts';
-import { isFile, writeSpec } from './spec.impl.ts';
+import { isFile, refuseFill, writeSpec } from './spec.impl.ts';
 import type { StartFlags } from './start.spec.ts';
 import { createTask } from './task.impl.ts';
 
@@ -32,6 +32,7 @@ function checkSession(dir: string, target: string, { terminal, reuse }: StartFla
 
 export function runStart(this: Context, flags: StartFlags, target: string) {
   const { dir, feature } = open(this.feature);
+  refuseFill('start', flags);
   checkSession(dir, target, flags);
   const { title, deps, terminal, ...spec } = flags;
   const made = !isFile(target) && ['builder', 'reviewer', 'support-engineer'].includes(target);

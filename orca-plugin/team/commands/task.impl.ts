@@ -14,7 +14,7 @@ import type { TaskFlags } from './task.spec.ts';
 
 /** Ticket name or Goal, prefixed with the kind for follow-ups ("fix r1: ..."). */
 function defaultTitle(facts: Facts) {
-  const [goal = ''] = (facts.goal ?? '').split('\n');
+  const [goal = ''] = (facts.goal ?? '').trim().split(/\r?\n/);
   const what = facts.ticket ? basename(facts.ticket, '.md').replace(/^\d+-/, '').replaceAll('-', ' ') : goal.slice(0, 70);
   const plain = facts.kind === 'build' || facts.kind === 'review';
   const round = facts.round ? ` r${String(facts.round)}` : '';

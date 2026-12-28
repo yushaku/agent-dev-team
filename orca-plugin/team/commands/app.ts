@@ -21,6 +21,8 @@ import { board } from './board.spec.ts';
 import type { Context } from './context.ts';
 import { dispatchMissing } from './dispatch.rules.ts';
 import { dispatch } from './dispatch.spec.ts';
+import { findingMissing } from './finding.rules.ts';
+import { finding, findingActions } from './finding.spec.ts';
 import { gateMissing, gateNameRule } from './gate.rules.ts';
 import { gate, gateActions } from './gate.spec.ts';
 import { initMissing } from './init.rules.ts';
@@ -60,6 +62,7 @@ const ported: Partial<Record<string, Ported>> = {
   start: command(start, startMissing),
   board: command(board, boardMissing),
   gate: { route: gate, actions: gateActions, missing: gateMissing, feature: true },
+  finding: { route: finding, actions: findingActions, missing: findingMissing, feature: true },
   agents: command(agents, {}, { feature: false, toggles: ['--json', '--check'] }),
 };
 

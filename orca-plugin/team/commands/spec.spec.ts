@@ -40,6 +40,7 @@ export const specFlags = {
 };
 
 export const specRefusals = [
+  'a flag value that starts with FILL: (an unfilled template line)',
   'no --selection, neither --catalog nor --reuse, or no --goal and --scope without --ticket (the flags are named)',
   'an unknown role (builder, reviewer, support-engineer)',
   'a bad --kind or --cause, a fix or re-review without a positive --round, a --name that is not a file name part',

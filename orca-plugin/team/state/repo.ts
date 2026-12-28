@@ -17,5 +17,12 @@ export function commitOf(cwd: string, name: string) {
   return r.status === 0 ? r.stdout.trim() : '';
 }
 
-export const branchOf = (cwd: string) => git('-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
+/** The short branch name, 'HEAD' when detached. Not `--abbrev-ref`: a same-named tag turns that into `heads/<name>`. */
+export const branchOf = (cwd: string) => git('-C', cwd, 'rev-parse', '--symbolic-full-name', 'HEAD').replace(/^refs\/heads\//, '');
 export const toplevel = () => git('rev-parse', '--show-toplevel');
+
+/** The full sha of `rev` when it is a commit on `branch`, else ''. */
+export function commitIn(cwd: string, rev: string, branch: string) {
+  const sha = commitOf(cwd, rev);
+  return sha && spawnSync('git', ['-C', cwd, 'merge-base', '--is-ancestor', sha, `refs/heads/${branch}`]).status === 0 ? sha : '';
+}

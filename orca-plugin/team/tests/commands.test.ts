@@ -367,3 +367,28 @@ void test('agents refuses both outputs, --check without a repo or config, config
   mkdirSync(join(at.repo, 'sub'));
   assert.match(at.ok([agents]), /^ghost: no CLI on PATH/);
 });
+
+void test('a flag value starting with FILL: is refused by spec and start, naming the flag', () => {
+  const at = scratchRun();
+  const base = [BUILDER, '--catalog', 'w'];
+  for (const command of [SPEC, START]) {
+    at.refused([command, ...base, '--goal', 'FILL: goal', '--scope', 's', SELECTION, 'x'], new RegExp(`${command}: --goal starts with FILL:`));
+    at.refused([command, ...base, ...work, '--ref', 'ok', '--ref', 'FILL: ref'], /--ref starts with FILL:/);
+  }
+  at.refused([START, ...base, ...work, '--title', 'FILL: title'], /start: --title starts with FILL:/);
+});
+
+void test('spec --help and start --help list the FILL: refusal', () => {
+  const at = scratchRun();
+  for (const command of [SPEC, START]) {
+    assert.match(at.ok([command, '--help']), /\n {2}- a flag value that starts with FILL:/);
+  }
+});
+
+void test('the default title is the first nonblank Goal line and the worker gets the full Goal', () => {
+  const at = scratchRun();
+  const goal = '\n  \nShip export\nwith a header row';
+  at.ok([START, BUILDER, '--catalog', 'w', '--goal', goal, '--scope', 's', SELECTION, 'x']);
+  assert.equal(tasks(at)[0]?.title, 'builder: Ship export');
+  assert.ok(readFileSync(`${at.vars.MARKER}.spec`, 'utf8').includes(goal));
+});
