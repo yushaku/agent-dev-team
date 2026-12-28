@@ -129,9 +129,7 @@ function inspect(cwd: string, base: string, branch: string, at: string) {
   const instructions = names.filter((name) => /(^|\/)(AGENTS|CLAUDE)\.md$/.test(name));
   const deleted = rows(diff('--diff-filter=D', NAMES));
   const deletedTests = deleted.filter((name) => TEST_FILE.test(name));
-  const loosened = added
-    .filter((l) => !/\.(md|html)$/.test(l.file) && LOOSENED.test(l.text))
-    .map((l) => `${l.file}:${String(l.line)}:${l.text}`.slice(0, 140));
+  const loosened = added.filter((l) => !/\.(md|html)$/.test(l.file) && LOOSENED.test(l.text)).map((l) => `${l.file}:${String(l.line)}:${l.text}`.slice(0, 140));
   const configs = names.filter((name) => CHECK_CONFIG.test(name));
   const squash = rows(git('log', '--format=%h %s', commits)).filter((l) => SQUASH.test(l));
   const whitespace = rows(diff('--check')).filter((l) => /^[^+].*:\d+: (trailing|space before|new blank)/.test(l)).length;

@@ -52,9 +52,7 @@ async function mergeInto({ main, path, branch, base }: Checkouts, project: Proje
     const merged = gitIn(main, 'merge', '--no-ff', '--no-edit', '-q', branch);
     if (merged.status !== 0) {
       gitIn(main, 'merge', '--abort');
-      throw new Refusal(
-        `${merged.stdout}${merged.stderr}team: close --merge: conflict merging ${branch} into ${base}; merge aborted, nothing closed`,
-      );
+      throw new Refusal(`${merged.stdout}${merged.stderr}team: close --merge: conflict merging ${branch} into ${base}; merge aborted, nothing closed`);
     }
     say(`merge: ${gitIn(main, 'log', '-1', '--format=%h %s').stdout.trim()}`);
   }
