@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Refusal } from '../config/refusal.ts';
 
 const WAIT_MS = 60_000;
+const SQLITE_BUSY = 5;
 
 /** Locks `file`, waiting up to `ms` for another holder; closing the returned handle releases it. */
 export function lock(file: string, ms: number) {
@@ -34,5 +35,20 @@ export function withLock<T>(dir: string, fn: () => T): T {
   } finally {
     // Closing rolls the transaction back, which releases the lock.
     db.close();
+  }
+}
+
+/** Held by `close` for its whole run and by `gate open`, so no gate appears between close's gate2 check and its end. */
+export function deliveryLock(dir: string) {
+  const file = join(dir, 'delivery.lock.db');
+  try {
+    return lock(file, WAIT_MS);
+  } catch (error) {
+    const { errcode = 0, message } = error as Error & { errcode?: number };
+    const why =
+      errcode % 256 === SQLITE_BUSY
+        ? `a team close or gate open of this Run is still running (waited ${String(WAIT_MS / 1000)}s); run it again when it has ended`
+        : `cannot lock ${file}: ${message}; fix the file or its permissions and run it again`;
+    throw new Refusal(why, { cause: error });
   }
 }

@@ -22,3 +22,5 @@ Read the module your ticket names and its `README.md`; learn other commands from
 | `tests/` | `node:test` files, run by `pnpm --dir cli test` |
 
 Every rule has a test with a refused case. `bin/tests/*.test.sh` stay green; change one only where the ticket changes behavior.
+
+A change to a command's flow, state or refusals needs a live smoke before Gate 2. The Builder runs `bin/e2e-live` only to scaffold and check the printed steps; the Orchestrator runs the live smoke and records its outcome in `decisions.md`.

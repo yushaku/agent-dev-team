@@ -2,7 +2,7 @@
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
 import { dispatchRefusals } from './dispatch.spec.ts';
-import { flags, help, optional, positional, stateRefusals, toggle } from './help.ts';
+import { flags, help, optional, positional, stateRefusals, toggle, runRefusal } from './help.ts';
 
 export type RetryFlags = { readonly reason?: string; readonly catalog?: string; readonly fresh?: boolean };
 
@@ -29,6 +29,7 @@ export const retry = buildCommand<RetryFlags, [string], Context>({
         'no <task-id|role>, or one without a Dispatch in run.json',
         'a completed Task (a new round is team fix, rereview or start)',
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals,
       ],
       'team retry csv builder --reason "insufficient balance" --catalog codex-work',

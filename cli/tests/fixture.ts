@@ -48,8 +48,12 @@ function fakeOrca(lines: string[]) {
   return file;
 }
 
+/** The session is bound to run_1 unless a test names another Run; only then is the check logged. */
+const BOUND = 'if [ "$1 $2" = "orchestration run-current" ] && [ -z "$FAKE_CURRENT" ]; then echo \'{"ok":true,"result":{"runId":"run_1"}}\'; exit 0; fi';
+
 const gateOrca = fakeOrca([
   '#!/bin/sh',
+  BOUND,
   'echo "$*" >>"$MARKER"',
   'sleep "${FAKE_SLEEP:-0}"',
   'n=$(grep -c . "$MARKER")',
@@ -68,19 +72,22 @@ export function scratch() {
     TEAM_ORCA_BIN: gateOrca,
     TEAM_FEATURE: '',
     MARKER: join(root, 'called'),
+    FAKE_CURRENT: '',
   };
   execFileSync('git', ['init', '-q', '-b', 'main', repo], { env: vars });
-  writeFileSync(join(feature, 'run.json'), JSON.stringify({ workspace: { path: repo }, tasks: { task_1: {} } }));
+  writeFileSync(join(feature, 'run.json'), JSON.stringify({ run: 'run_1', workspace: { path: repo }, tasks: { task_1: {} } }));
   return { repo, feature, vars, state: () => JSON.parse(readFileSync(join(feature, 'run.json'), 'utf8')) as Record<string, unknown> };
 }
 
 const runOrca = fakeOrca([
   '#!/bin/sh',
+  BOUND,
   'echo "$*" >>"$MARKER"',
   'n=$(grep -c . "$MARKER")',
   'if [ "$1 $2" = "$FAKE_FAIL" ]; then echo \'{"ok":false,"error":{"code":"refused"}}\'; exit 1; fi',
   'if [ "$1 $2" = "$FAKE_EMPTY" ]; then echo \'{"ok":true,"result":{}}\'; exit 0; fi',
   'case "$1 $2" in',
+  String.raw`  "orchestration run-current") printf '{"ok":true,"result":{"runId":"%s"}}' "$FAKE_CURRENT";;`,
   String.raw`  "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_1"}}';;`,
   // A commit landing while the Task is being created.
   '  "orchestration task-create") [ -z "$FAKE_COMMIT_IN" ] || (cd "$FAKE_COMMIT_IN" && git commit -qm during --allow-empty)',
@@ -90,6 +97,9 @@ const runOrca = fakeOrca([
   '  "orchestration worker-start") term=term_$n; while [ $# -gt 0 ]; do [ "$1" = --terminal ] && term=$2; shift; done',
   String.raw`    printf '{"ok":true,"result":{"dispatchId":"ctx_%s","terminal":"%s"}}' "$n" "$term";;`,
   String.raw`  "agent installed") if [ -n "$FAKE_AGENTS" ]; then printf '{"ok":true,"result":{"agents":%s}}' "$FAKE_AGENTS"; else echo '{"ok":true,"result":{"agents":[{"id":"ghost","name":"Ghost"}]}}'; fi;;`,
+  '  "worktree rm") if [ -n "$FAKE_DELETE_BRANCH" ]; then git -C "$FAKE_REPO" worktree remove --force "${4#path:}"; git -C "$FAKE_REPO" branch -qD "$FAKE_DELETE_BRANCH"; fi',
+  '    [ -z "$FAKE_LOCK_REF" ] || chmod 000 "$FAKE_LOCK_REF"',
+  String.raw`    echo '{"ok":true,"result":{"branchDeleteOutcome":"preserved"}}';;`,
   '  "worktree create") while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done',
   '    git -C "$FAKE_REPO" worktree add -q -b "feat/$name" "$FAKE_WT/$name" main',
   String.raw`    printf '{"ok":true,"result":{"worktree":{"path":"%s"}}}' "$FAKE_WT/$name";;`,
@@ -136,6 +146,9 @@ export function scratchRun() {
     TEAM_ORCA_BIN: runOrca,
     FAKE_FAIL: '',
     FAKE_EMPTY: '',
+    FAKE_DELETE_BRANCH: '',
+    FAKE_LOCK_REF: '',
+    FAKE_CURRENT: '',
     CLAUDE_CONFIG_DIR: join(at.repo, 'claude'),
   };
   for (const args of [

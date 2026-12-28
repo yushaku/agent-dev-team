@@ -17,3 +17,5 @@ export const help = (summary: string, refusals: string[], example: string) =>
 
 export const parseRefusal = 'an unknown flag or argument, a flag given twice, a value given to a flag that takes none';
 export const stateRefusals = ['no run.json for the feature or a malformed record in it, a config.yaml outside the YAML subset', parseRefusal];
+/** The commands that act on the feature's Run in Orca. */
+export const runRefusal = "another Run bound to this session (team binds run.json's Run and says so) that Orca refuses to replace";

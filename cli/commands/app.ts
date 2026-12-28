@@ -83,7 +83,7 @@ const commands: Partial<Record<string, Command>> = {
   status: command(status, {}, { toggles: ['--json'] }),
   board: command(board, boardMissing),
   read: command(read, {}),
-  close: command(close, {}, { toggles: ['--merge', '--remove-worktree', '--delete-branch'] }),
+  close: command(close, {}, { toggles: ['--merge', '--remove-worktree', '--delete-branch', '--stop-workers'] }),
   retry: command(retry, {}, { toggles: ['--fresh'] }),
   'pr-preflight': command(prPreflight, {}),
   verify: command(verify, {}, { toggles: ['--reuse'] }),

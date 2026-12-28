@@ -1,5 +1,5 @@
-import { realpathSync, writeFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { object, text } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
@@ -7,26 +7,27 @@ import { checkReviewTier } from '../state/rules.ts';
 import { bindLinks, type Facts, factsOf, runInfo, specsOf, tasksOf } from '../state/run.ts';
 import { readState, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
-import { open } from './feature.ts';
+import { open, openRun } from './feature.ts';
 import { mark, say } from './output.ts';
-import { isFile } from './spec.impl.ts';
+import { specPath } from './spec.impl.ts';
+import { shortTitle } from './task.rules.ts';
 import type { TaskFlags } from './task.spec.ts';
 
 /** Ticket name or Goal, prefixed with the kind for follow-ups ("fix r1: ..."). */
 function defaultTitle(facts: Facts) {
   const [goal = ''] = (facts.goal ?? '').trim().split(/\r?\n/);
-  const what = facts.ticket ? basename(facts.ticket, '.md').replace(/^\d+-/, '').replaceAll('-', ' ') : goal.slice(0, 70);
-  const plain = facts.kind === 'build' || facts.kind === 'review';
+  const what = facts.ticket ? basename(facts.ticket, '.md').replace(/^\d+-/, '').replaceAll('-', ' ') : shortTitle(goal);
+  const plain = ['build', 'review', 'other'].includes(facts.kind);
   const round = facts.round ? ` r${String(facts.round)}` : '';
   return what && !plain ? `${facts.kind}${round}: ${what}` : what;
 }
 
 export function createTask(named: string | undefined, given: string, { title, deps }: TaskFlags) {
   const { dir } = open(named);
-  if (!isFile(given)) {
+  const spec = specPath(dir, given);
+  if (!spec) {
     throw new Refusal(`task: spec ${given} not found`);
   }
-  const spec = realpathSync(resolve(given));
   const state = readState(dir);
   const { run } = runInfo(state);
   const specs = specsOf(state);
@@ -59,5 +60,6 @@ export function createTask(named: string | undefined, given: string, { title, de
 }
 
 export function runTask(this: Context, flags: TaskFlags, spec: string) {
+  openRun(this.feature);
   say(createTask(this.feature, spec, flags));
 }

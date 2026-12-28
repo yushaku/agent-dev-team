@@ -13,22 +13,16 @@ import { type Facts, runInfo, tasksOf, withTask } from '../state/run.ts';
 import { featureDir, hasState, readState, updateState } from '../state/store.ts';
 import { ignore } from '../workspace/links.ts';
 import type { Context } from './context.ts';
+import { openRun } from './feature.ts';
 import { ensureRun } from './init.impl.ts';
 import { mark, note, say } from './output.ts';
 import { factsIn } from './rounds.impl.ts';
 import type { SoloFlags } from './solo.spec.ts';
 import { nextNumber, refuseFill } from './spec.impl.ts';
+import { shortTitle } from './task.rules.ts';
 
 const ROLE = 'qc';
 type Info = ReturnType<typeof runInfo>;
-
-function takeRun(run: string) {
-  try {
-    orcaCall(['orchestration', 'run-use', '--id', run]);
-  } catch {
-    note('team: run-use refused; task-create works only if this session already coordinates the Run');
-  }
-}
 
 function createTask(dir: string, info: Info, goal: string, scope: string) {
   const specs = join(dir, 'specs');
@@ -63,7 +57,7 @@ function createTask(dir: string, info: Info, goal: string, scope: string) {
     '',
   ];
   writeFileSync(spec, lines.join('\n'), { flag: 'wx' });
-  const title = `${ROLE}: ${goal.replaceAll(/\s+/g, ' ').slice(0, 70)}`;
+  const title = `${ROLE}: ${shortTitle(goal.replaceAll(/\s+/g, ' '))}`;
   let receipt: Record<string, unknown>;
   try {
     receipt = object(orcaCall(['orchestration', 'task-create', '--run', info.run, '--spec-file', spec, '--task-title', title]));
@@ -118,17 +112,14 @@ export function runSolo(this: Context, flags: SoloFlags, feature: string) {
   if (!goal) {
     throw new Refusal('solo: --goal required');
   }
+  if (hasState(feature)) {
+    openRun(feature); // a refused bind must leave .git/info/exclude as it was
+  }
   ignore(mainCheckout(), '.team'); // a repo without init-team does not ignore it yet
-  const existed = hasState(feature);
-  const handoff = { next: `${ROLE} works the Task itself (team solo), then team submit`, skills: ROLE };
-  ensureRun({ objective: goal, base: flags.base, here: true }, feature, handoff);
+  ensureRun({ objective: goal, base: flags.base, here: true }, feature, ROLE);
   const dir = featureDir(feature);
   const state = readState(dir);
   const info = runInfo(state);
-  if (existed) {
-    // A new session must coordinate the Run before task-create; a live coordinator keeps it.
-    takeRun(info.run);
-  }
   const unfinished = tasksOf(state).findLast(([, task]) => task.role === ROLE && !task.done);
   let task: { id: string; spec: string; output: string };
   let dispatch = '';

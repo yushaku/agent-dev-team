@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseYaml } from '../config/yaml.ts';
 import { updateState } from '../state/store.ts';
-import { each, exec, scratch, team, test } from './fixture.ts';
+import { each, exec, scratch, scratchRun, team, test } from './fixture.ts';
 
 const GATE = 'gate';
 const MATERIAL = '--material';
@@ -74,7 +74,7 @@ test('a task that is not a record in run.json is refused before Orca', async () 
 test('a Task whose record is not an object is refused before Orca, named or by default', async () => {
   const at = scratch();
   await each([null, 'x', 1, true, []], async (record) => {
-    writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ workspace: { path: at.repo }, tasks: { task_1: {}, task_2: record } }));
+    writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ run: 'run_1', workspace: { path: at.repo }, tasks: { task_1: {}, task_2: record } }));
     await each([['--task', 'task_2'], []], async (selection) => {
       const r = await run(at, GATE, 'open', 'g', ...selection, MATERIAL, 'a');
       assert.equal(r.status, 1, `${JSON.stringify(record)} ${selection.join(' ')}`);
@@ -98,7 +98,7 @@ test('malformed gate records are refused before Orca and the file is kept', asyn
   const at = scratch();
   const file = join(at.feature, 'run.json');
   await each([{ oldGate: { status: 'open' } }, 'x', null, [{ status: 'open' }], [null]], async (bad) => {
-    const before = JSON.stringify({ workspace: { path: at.repo }, tasks: { task_1: {} }, gates: bad });
+    const before = JSON.stringify({ run: 'run_1', workspace: { path: at.repo }, tasks: { task_1: {} }, gates: bad });
     writeFileSync(file, before);
     await each([['open', 'sample', MATERIAL, 'spec.md'], ['resolve', 'sample', '--answer', 'y'], ['list']], async (args) => {
       const r = await run(at, GATE, ...args);
@@ -162,4 +162,69 @@ test('a killed lock holder does not block the next writer', async () => {
   updateState(at.feature, (state) => ({ ...state, after: true }));
   assert.ok(Date.now() - started < 5000);
   assert.equal(at.state().after, true);
+});
+
+test('gate1 opens before any Task, on a planning Task that is no worker Task', async () => {
+  const at = scratchRun();
+  assert.match(await at.ok([GATE, 'open', 'gate1', MATERIAL, 'spec.md']), /^gate gate1 opened: gate_1 on task_1 /);
+  await at.refused([GATE, 'open', 'gate1', MATERIAL, 'b.md'], /already open/);
+  await at.refused(['accept'], /no dispatched review Task/);
+  assert.deepEqual([at.state().tasks, at.state().planning], [{}, ['task_1']]);
+  const listed = await at.call(['status'], { FAKE_TASKS: '[{"id":"task_1","status":"blocked","task_title":"planning: gate1"}]' });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.doesNotMatch(listed.stdout, /task_1/);
+  assert.match(await at.ok([GATE, 'list']), /^open\tgate1\tgate_1\ttask_1\tspec\.md$/);
+  await at.ok([GATE, 'resolve', 'gate1', '--answer', 'approved']);
+  assert.match(readFileSync(at.vars.MARKER, 'utf8'), /task-update --id task_1 --status completed/);
+  await at.ok(['close']);
+  assert.doesNotMatch(readFileSync(at.vars.MARKER, 'utf8'), /worker-release/);
+});
+
+test('a refused gate-create leaves its planning Task to the next open', async () => {
+  const at = scratchRun();
+  const open = [GATE, 'open', 'gate1', MATERIAL, 'spec.md'];
+  assert.equal((await at.call(open, { FAKE_FAIL: 'orchestration gate-create' })).status, 1);
+  assert.match(await at.ok(open), / on task_1 /);
+  assert.deepEqual(at.state().planning, ['task_1']);
+  assert.equal(readFileSync(at.vars.MARKER, 'utf8').match(/task-create/g)?.length, 1);
+});
+
+test('resolve finishes a planning Task whose completion failed, without sending the decision again', async () => {
+  const at = scratchRun();
+  const resolve = [GATE, 'resolve', 'gate1', '--answer', 'approved'];
+  await at.ok([GATE, 'open', 'gate1', MATERIAL, 'spec.md']);
+  assert.equal((await at.call(resolve, { FAKE_FAIL: 'orchestration task-update' })).status, 1);
+  await at.refused([GATE, 'resolve', 'gate1', '--answer', 'rejected'], /already resolved with "approved"/);
+  await at.ok(resolve);
+  const calls = readFileSync(at.vars.MARKER, 'utf8');
+  assert.equal(calls.match(/gate-resolve/g)?.length, 1);
+  assert.equal(calls.match(/task-update --id task_1 --status completed/g)?.length, 2);
+  await at.refused(resolve, /no open gate gate1/);
+});
+
+test('a delivery lock that cannot be opened is reported as that, not as another command', async () => {
+  const at = scratchRun();
+  mkdirSync(join(at.feature, 'delivery.lock.db'));
+  await at.refused([GATE, 'open', 'gate1', MATERIAL, 'spec.md'], /cannot lock .*delivery\.lock\.db: /);
+  const r = await at.call(['close']);
+  assert.doesNotMatch(r.stderr, /still running/);
+});
+
+test('tasks that are no object are refused before a planning Task', async () => {
+  const at = scratchRun();
+  const state = at.state();
+  await each([[], 'x', null, undefined], async (tasks) => {
+    writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...state, tasks }));
+    await at.refused([GATE, 'open', 'gate1', MATERIAL, 'spec.md'], /run\.json: tasks is not an object/);
+  });
+});
+
+test('a refused planning Task or a malformed planning list opens no gate', async () => {
+  const at = scratchRun();
+  const open = [GATE, 'open', 'gate1', MATERIAL, 'spec.md'];
+  const failed = await at.call(open, { FAKE_FAIL: 'orchestration task-create' });
+  assert.equal(failed.status, 1);
+  assert.equal(at.state().gates, undefined);
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...at.state(), planning: 'x' }));
+  await at.refused(open, /run\.json: planning/);
 });

@@ -38,12 +38,18 @@ function tierOf(project: Project, role: string, alias: string, asked: string) {
     }
     return asked;
   }
+  // The role's configured tier settles an alias of several tiers, and refuses one it does not hold.
+  const own = text(object(project.roles[role]).tier);
+  if (holding.includes(own)) {
+    return own;
+  }
   const [only, ...more] = holding;
   if (!only) {
     throw new Refusal(`spec: ${alias} is in no models.tiers entry; add it there or pass --tier`);
   }
-  if (more.length > 0) {
-    throw new Refusal(`spec: ${alias} is in tiers ${holding.join(',')}; pass --tier`);
+  if (more.length > 0 || own) {
+    const configured = own ? ` (models.roles.${role}.tier is ${own})` : '';
+    throw new Refusal(`spec: ${alias} is in tiers ${holding.join(',')}; pass --tier${configured}`);
   }
   return only;
 }

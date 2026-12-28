@@ -1,7 +1,7 @@
 // `team accept`: flags, help and refusals. The implementation is accept.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, optional, stateRefusals } from './help.ts';
+import { flags, help, optional, stateRefusals, runRefusal } from './help.ts';
 
 export type AcceptFlags = { readonly material?: string; readonly unreviewed?: string };
 
@@ -28,6 +28,7 @@ export const accept = buildCommand<AcceptFlags, [], Context>({
         'an open gate2 of another Task or with other material than --material',
         'a verify that fails, or that leaves uncommitted changes or another HEAD; a gate Orca refuses (nothing is recorded)',
         'a value starting with FILL:',
+        runRefusal,
         ...stateRefusals,
       ],
       'team accept csv --material .team/csv/reports/delivery.md',

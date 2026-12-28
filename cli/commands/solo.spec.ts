@@ -1,7 +1,7 @@
 // `team solo`: flags, help and refusals. The implementation is solo.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, optional, parseRefusal, positional, value } from './help.ts';
+import { flags, help, optional, parseRefusal, positional, value, runRefusal } from './help.ts';
 
 export type SoloFlags = { readonly role: string; readonly goal: string; readonly scope?: string; readonly base?: string };
 
@@ -28,6 +28,7 @@ export const solo = buildCommand<SoloFlags, [string], Context>({
         'no <feature> or one starting with "-", a --role other than qc, no --goal, a value starting with FILL:',
         'not inside a git repo, a config.yaml outside the YAML subset, a malformed run.json',
         'a task-create Orca refuses (its spec is removed), a receipt without an id',
+        runRefusal,
         parseRefusal,
       ],
       'team solo login --role qc --goal "QC fix/login"',

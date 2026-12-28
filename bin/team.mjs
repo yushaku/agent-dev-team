@@ -100,12 +100,23 @@ function withLock(dir, fn) {
     db.close();
   }
 }
-var WAIT_MS;
+function deliveryLock(dir) {
+  const file = join2(dir, "delivery.lock.db");
+  try {
+    return lock(file, WAIT_MS);
+  } catch (error) {
+    const { errcode = 0, message } = error;
+    const why = errcode % 256 === SQLITE_BUSY ? `a team close or gate open of this Run is still running (waited ${String(WAIT_MS / 1e3)}s); run it again when it has ended` : `cannot lock ${file}: ${message}; fix the file or its permissions and run it again`;
+    throw new Refusal(why, { cause: error });
+  }
+}
+var WAIT_MS, SQLITE_BUSY;
 var init_lock = __esm({
   "state/lock.ts"() {
     "use strict";
     init_refusal();
     WAIT_MS = 6e4;
+    SQLITE_BUSY = 5;
   }
 });
 
@@ -185,9 +196,9 @@ function openRuns() {
   return runsUnder("").filter(({ state }) => !state.closed).map(({ feature }) => feature);
 }
 function inferFeature() {
-  const named = featureFromEnv();
-  if (named) {
-    return named;
+  const named2 = featureFromEnv();
+  if (named2) {
+    return named2;
   }
   const dir = teamDir();
   const all = existsSync(dir) ? readdirSync(dir).filter((f) => hasState(f)) : [];
@@ -241,8 +252,8 @@ function commandEnv(dir) {
     return env;
   }
   const asked = spawnSync2("npm", ["config", "get", "cache"], { cwd: dir, encoding: "utf8" });
-  const named = asked.status === 0 ? asked.stdout.trim() : "";
-  if (writable(named && named !== "undefined" ? named : join4(userHome(), ".npm"))) {
+  const named2 = asked.status === 0 ? asked.stdout.trim() : "";
+  if (writable(named2 && named2 !== "undefined" ? named2 : join4(userHome(), ".npm"))) {
     return env;
   }
   const cache = join4(tmpdir(), "team-npm-cache");
@@ -251,17 +262,17 @@ function commandEnv(dir) {
   return { ...env, npm_config_cache: cache };
 }
 function start(command2, cwd, file, environment) {
-  return new Promise((resolve7) => {
+  return new Promise((resolve4) => {
     const out = openSync(file, "a");
     const child2 = spawn("sh", ["-c", command2], { cwd, env: environment, stdio: ["ignore", out, out] });
     closeSync(out);
     child2.on("error", (error) => {
       appendFileSync(file, `${error.message}
 `);
-      resolve7(false);
+      resolve4(false);
     });
     child2.on("close", (code) => {
-      resolve7(code === 0);
+      resolve4(code === 0);
     });
   });
 }
@@ -361,6 +372,16 @@ function gateRecords(state) {
     throw new Refusal(`run.json: gates is not a list of gate records (${fields.join(", ")}; status open|resolved); fix the file, nothing was changed`);
   }
   return gates;
+}
+function planningTasks(state) {
+  if (state.planning === void 0) {
+    return [];
+  }
+  const ids = array(string)(state.planning);
+  if (!ids) {
+    throw new Refusal("run.json: planning is not a list of Task ids; fix the file, nothing was changed");
+  }
+  return ids;
 }
 var fields, isGate;
 var init_gates = __esm({
@@ -463,8 +484,8 @@ function isRouting(value2) {
   const r = object(value2);
   return value2 === null || ["tier", "catalog", "agent"].every((k) => typeof r[k] === "string") && nullable(r.model) && nullable(r.effort);
 }
-function factsOf(record, where) {
-  const f = object(record);
+function factsOf(record2, where) {
+  const f = object(record2);
   if (f.kind === void 0) {
     return;
   }
@@ -504,8 +525,8 @@ var init_run = __esm({
     isReview = ([id, task2]) => task2.role === "reviewer" && ["review", "re-review"].includes(factsOf(task2, `tasks.${id}`)?.kind ?? "");
     workOf = ({ ticket, goal, scope }) => ticket ?? goal ? JSON.stringify([ticket, ticket ? null : [goal, scope]]) : void 0;
     factsAt = (tasks, id) => {
-      const record = tasks.find(([key2]) => key2 === id)?.[1];
-      return record ? factsOf(record, `tasks.${id ?? ""}`) : void 0;
+      const record2 = tasks.find(([key2]) => key2 === id)?.[1];
+      return record2 ? factsOf(record2, `tasks.${id ?? ""}`) : void 0;
     };
     covers = ({ dispatches = [] }, task2) => dispatches.includes(task2.dispatches.at(-1)?.id ?? "");
     linksOf = (tasks, facts) => facts.links ?? linksFor(tasks, facts.kind, facts);
@@ -766,20 +787,55 @@ var init_project = __esm({
   }
 });
 
+// orca/run.ts
+function bindRun(run3) {
+  if (!run3) {
+    throw new Refusal("run.json: no run; fix the file, nothing was changed");
+  }
+  const current = text(object(orcaCall(["orchestration", "run-current"])).runId);
+  if (current === run3) {
+    return;
+  }
+  const bound = current || "none";
+  try {
+    orcaCall(["orchestration", "run-use", "--id", run3]);
+  } catch (error) {
+    throw new Refusal(`${error.message}
+team: run-use refused: this session's Run is ${bound}, run.json's Run is ${run3}; nothing changed`);
+  }
+  process.stderr.write(`team: bound this session to Run ${run3} (was ${bound})
+`);
+}
+var init_run2 = __esm({
+  "orca/run.ts"() {
+    "use strict";
+    init_json();
+    init_refusal();
+    init_client();
+  }
+});
+
 // commands/feature.ts
-function open(named) {
+function open(named2) {
   const project2 = readProject(teamDir());
-  const feature = named ?? inferFeature();
+  const feature = named2 ?? inferFeature();
   if (!hasState(feature)) {
     throw new Refusal(`no ${featureDir(feature)}/run.json; run: team init ${feature} --objective ...`);
   }
   return { feature, dir: featureDir(feature), project: project2 };
+}
+function openRun(named2) {
+  const found = open(named2);
+  bindRun(text(readState(found.dir).run));
+  return found;
 }
 var init_feature = __esm({
   "commands/feature.ts"() {
     "use strict";
     init_project();
     init_refusal();
+    init_json();
+    init_run2();
     init_store();
   }
 });
@@ -868,6 +924,47 @@ function checkName(action, name) {
     throw new Refusal(`gate ${action}: ${JSON.stringify(name)} refused: ${gateNameRule}`);
   }
 }
+function checkNotOpen(gates, name) {
+  if (gates.some((g) => g.name === name && g.status === "open")) {
+    throw new Refusal(`gate open: ${name} is already open; resolve it first (team gate resolve ${name} --answer ...)`);
+  }
+}
+function planningTask(dir, name) {
+  let id = "";
+  updateState(dir, (state) => {
+    const gates = gateRecords(state);
+    checkNotOpen(gates, name);
+    const planning2 = planningTasks(state);
+    id = planning2.find((task2) => !gates.some((g) => g.task === task2)) ?? "";
+    if (id) {
+      return state;
+    }
+    const spec2 = `PO decision ${name} before any worker Task. It only carries the gate: never dispatch it.`;
+    const args = ["orchestration", "task-create", "--run", runInfo(state).run, "--spec", spec2, "--task-title", `planning: ${name}`];
+    const result = object(orcaCall(args));
+    id = text(result.taskId) || text(result.id);
+    if (!id) {
+      throw new Refusal("gate open: task-create receipt has no taskId");
+    }
+    return { ...state, planning: [...planning2, id] };
+  });
+  return id;
+}
+function gateTask(state, named2) {
+  if (typeof state.tasks !== "object" || state.tasks === null || Array.isArray(state.tasks)) {
+    throw new Refusal("run.json: tasks is not an object; fix the file, nothing was changed");
+  }
+  const tasks = object(state.tasks);
+  const task2 = named2 || Object.keys(tasks).at(-1);
+  if (!task2) {
+    return "";
+  }
+  const record2 = Object.hasOwn(tasks, task2) ? tasks[task2] : void 0;
+  if (typeof record2 !== "object" || record2 === null || Array.isArray(record2)) {
+    throw new Refusal(`gate open: ${task2} not in run.json as a Task record`);
+  }
+  return task2;
+}
 function openGate(flags2, name) {
   const dir = open(this.feature).dir;
   if (!name) {
@@ -878,21 +975,31 @@ function openGate(flags2, name) {
   if (!material) {
     throw new Refusal(`gate open: ${gateMissing.open.material}`);
   }
+  const held = deliveryLock(dir);
+  try {
+    createGate(dir, flags2, name, material);
+  } finally {
+    held.close();
+  }
+}
+function createGate(dir, flags2, name, material) {
+  const before = readState(dir);
+  gateRecords(before);
+  if (name === "gate2" && before.closed) {
+    throw new Refusal("gate open: the Run is closed; there is no delivery left to decide");
+  }
+  const named2 = gateTask(before, flags2.task);
+  checkNotOpen(gateRecords(before), name);
+  if (!named2) {
+    planningTasks(before);
+  }
+  bindRun(text(before.run));
+  const planning2 = named2 ? "" : planningTask(dir, name);
   let done = "";
   updateState(dir, (state) => {
-    const tasks = object(state.tasks);
-    const task2 = flags2.task || Object.keys(tasks).at(-1);
-    if (!task2) {
-      throw new Refusal("gate open: no Task in run.json; pass --task");
-    }
-    const record = Object.hasOwn(tasks, task2) ? tasks[task2] : void 0;
-    if (typeof record !== "object" || record === null || Array.isArray(record)) {
-      throw new Refusal(`gate open: ${task2} not in run.json as a Task record`);
-    }
+    const task2 = planning2 || gateTask(state, flags2.task);
     const gates = gateRecords(state);
-    if (gates.some((g) => g.name === name && g.status === "open")) {
-      throw new Refusal(`gate open: ${name} is already open; resolve it first (team gate resolve ${name} --answer ...)`);
-    }
+    checkNotOpen(gates, name);
     const question = `[${name}] ${flags2.question || `PO decision for ${name}`} (material: ${material})`;
     const args = ["orchestration", "gate-create", "--task", task2, "--question", question];
     const id = gateId(orcaCall(flags2.options ? [...args, "--options", flags2.options] : args));
@@ -900,6 +1007,22 @@ function openGate(flags2, name) {
     return { ...state, gates: [...gates, { name, id, task: task2, material, opened: now(), status: "open" }] };
   });
   say(done);
+}
+function gateToResolve(state, key2, answer2) {
+  const gates = gateRecords(state);
+  const carriers = planningTasks(state);
+  const matches = gates.filter((g) => g.name === key2 || g.id === key2);
+  const pending = matches.findLast((g) => g.status === "open");
+  const gate2 = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
+  if (!gate2) {
+    throw new Refusal(`gate resolve: no open gate ${key2} in run.json (team gate list)`);
+  }
+  if (!pending && gate2.answer !== answer2) {
+    throw new Refusal(
+      `gate resolve: ${key2} is already resolved with ${JSON.stringify(gate2.answer)}; that answer stands. Pass it again to finish completing ${gate2.task}`
+    );
+  }
+  return { gates, carriers, gate: gate2, pending };
 }
 function resolveGate({ answer: answer2 }, key2) {
   const dir = open(this.feature).dir;
@@ -910,17 +1033,25 @@ function resolveGate({ answer: answer2 }, key2) {
   if (!answer2) {
     throw new Refusal(`gate resolve: ${gateMissing.resolve.answer}`);
   }
+  const before = readState(dir);
+  gateToResolve(before, key2, answer2);
+  bindRun(text(before.run));
   let id = "";
+  let planning2 = "";
   updateState(dir, (state) => {
-    const gates = gateRecords(state);
-    const gate2 = gates.findLast((g) => g.status === "open" && (g.name === key2 || g.id === key2));
-    if (!gate2) {
-      throw new Refusal(`gate resolve: no open gate ${key2} in run.json (team gate list)`);
-    }
+    const { gates, carriers, gate: gate2, pending } = gateToResolve(state, key2, answer2);
     id = gate2.id;
+    planning2 = carriers.includes(gate2.task) ? gate2.task : "";
+    if (!pending) {
+      return state;
+    }
     orcaCall(["orchestration", "gate-resolve", "--id", id, "--resolution", answer2]);
-    return { ...state, gates: gates.map((g) => g.id === id ? { ...g, status: "resolved", resolved: now() } : g) };
+    return { ...state, gates: gates.map((g) => g.id === id ? { ...g, status: "resolved", resolved: now(), answer: answer2 } : g) };
   });
+  if (planning2) {
+    orcaCall(["orchestration", "task-update", "--id", planning2, "--status", "completed"]);
+    updateState(dir, (state) => ({ ...state, gates: gateRecords(state).map((g) => g.id === id ? { ...g, completed: now() } : g) }));
+  }
   say(`gate ${key2} resolved: ${id}`);
 }
 function listGates() {
@@ -935,7 +1066,10 @@ var init_gate_impl = __esm({
     init_json();
     init_refusal();
     init_client();
+    init_run2();
     init_gates();
+    init_lock();
+    init_run();
     init_store();
     init_feature();
     init_gate_rules();
@@ -1126,12 +1260,12 @@ var init_finding = __esm({
 import { existsSync as existsSync5, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync5, renameSync as renameSync3, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join7 } from "node:path";
 function read(dir, id) {
-  const record = object(parse(readFileSync5(fileOf(dir, id), "utf8")));
-  const strings = ["task", "severity", "location", "text"].every((k) => typeof record[k] === "string");
-  if (record.id !== id || !strings || !statuses.some((s) => s === record.status) || !Object.hasOwn(axes, String(record.axis))) {
+  const record2 = object(parse(readFileSync5(fileOf(dir, id), "utf8")));
+  const strings = ["task", "severity", "location", "text"].every((k) => typeof record2[k] === "string");
+  if (record2.id !== id || !strings || !statuses.some((s) => s === record2.status) || !Object.hasOwn(axes, String(record2.axis))) {
     throw new Refusal(`${fileOf(dir, id)} is not a finding record; fix the file, nothing was changed`);
   }
-  return record;
+  return record2;
 }
 function readFindings(dir) {
   const files = existsSync5(folder(dir)) ? readdirSync2(folder(dir)) : [];
@@ -1311,12 +1445,17 @@ function tierOf(project2, role, alias, asked) {
     }
     return asked;
   }
+  const own = text(object(project2.roles[role]).tier);
+  if (holding.includes(own)) {
+    return own;
+  }
   const [only, ...more] = holding;
   if (!only) {
     throw new Refusal(`spec: ${alias} is in no models.tiers entry; add it there or pass --tier`);
   }
-  if (more.length > 0) {
-    throw new Refusal(`spec: ${alias} is in tiers ${holding.join(",")}; pass --tier`);
+  if (more.length > 0 || own) {
+    const configured = own ? ` (models.roles.${role}.tier is ${own})` : "";
+    throw new Refusal(`spec: ${alias} is in tiers ${holding.join(",")}; pass --tier${configured}`);
   }
   return only;
 }
@@ -1438,10 +1577,15 @@ __export(spec_impl_exports, {
   nextNumber: () => nextNumber,
   refuseFill: () => refuseFill,
   runSpec: () => runSpec,
+  specPath: () => specPath,
   writeSpec: () => writeSpec
 });
 import { existsSync as existsSync6, mkdirSync as mkdirSync4, readdirSync as readdirSync3, realpathSync as realpathSync2, statSync, writeFileSync as writeFileSync5 } from "node:fs";
-import { join as join9, resolve } from "node:path";
+import { basename, join as join9, resolve } from "node:path";
+function specPath(dir, ref2) {
+  const found = [...ref2 && basename(ref2) === ref2 ? [join9(dir, "specs", ref2)] : [], ref2].find((path) => isFile(path));
+  return found ? realpathSync2(resolve(found)) : "";
+}
 function features() {
   const dir = teamDir();
   return existsSync6(dir) ? readdirSync3(dir).filter((f) => existsSync6(join9(dir, f, "run.json"))) : [];
@@ -1520,9 +1664,9 @@ function nextNumber(dir) {
   const used = readdirSync3(dir).flatMap((f) => /^(\d{2,})-.*\.md$/.exec(f)?.[1] ?? []);
   return String(Math.max(0, ...used.map(Number)) + 1).padStart(2, "0");
 }
-function writeSpec(named, role, flags2, given) {
+function writeSpec(named2, role, flags2, given) {
   const kind = checkFlags(role, flags2);
-  const { dir, project: project2 } = open(named);
+  const { dir, project: project2 } = open(named2);
   let file = "";
   updateState(dir, (state) => {
     const info = runInfo(state);
@@ -1735,8 +1879,8 @@ __export(dispatch_impl_exports, {
   reuseTerminal: () => reuseTerminal,
   runDispatch: () => runDispatch
 });
-import { appendFileSync as appendFileSync2, existsSync as existsSync9, readFileSync as readFileSync8, realpathSync as realpathSync4 } from "node:fs";
-import { relative, resolve as resolve2 } from "node:path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync9, readFileSync as readFileSync8 } from "node:fs";
+import { relative } from "node:path";
 function recorded(dispatch2, task2, what, write2) {
   try {
     write2();
@@ -1762,9 +1906,9 @@ function checkFlags2({ terminal, reuse: reuse2, catalog }) {
     throw new Refusal("dispatch: --terminal and --reuse are exclusive");
   }
 }
-function findTask(tasks, ref2) {
-  if (isFile(ref2)) {
-    const spec2 = realpathSync4(resolve2(ref2));
+function findTask(tasks, dir, ref2) {
+  const spec2 = specPath(dir, ref2);
+  if (spec2) {
     const found2 = tasks.findLast(([, t]) => t.spec === spec2);
     if (!found2) {
       throw new Refusal(`dispatch: no Task for ${spec2}; run team task first`);
@@ -1786,38 +1930,40 @@ function workerArgs(run3, id, routing, selector, terminal) {
   const model = routing.model ? ["--model", routing.model, ...effort] : [];
   return [...args, "--worktree", selector, "--agent", routing.agent, ...model];
 }
-function processed(state, { kind, round: round3, links }, dir, workspace) {
+function processed(state, { role, kind, round: round3, links }, dir, workspace) {
   const [sources, next] = (/* @__PURE__ */ new Map([
     ["review", [links?.builds ?? [], "review"]],
     ["fix", [[links?.review], `fix r${String(round3)}`]],
     ["re-review", [[links?.fix], `re-review r${String(round3)}`]]
   ])).get(kind) ?? [];
-  if (!sources) {
+  const build = kind === "build" && role === "builder";
+  if (!sources && !build) {
     return state;
   }
   const revision = headOf(workspace);
+  const passed2 = (id, task2) => isReview([id, task2]) && task2.verdict === "pass" && !task2.processed;
   const settled = (id, task2) => {
     const report = text(task2.output);
-    const checked = sources.includes(id) && (task2.role !== "builder" || covers(links ?? {}, task2));
-    return checked && task2.verdict && report ? { ...task2, processed: { report: relative(dir, report), revision, next } } : task2;
+    const checked = sources ? sources.includes(id) && (task2.role !== "builder" || covers(links ?? {}, task2)) : passed2(id, task2);
+    return checked && task2.verdict && report ? { ...task2, processed: { report: relative(dir, report), revision, next: next ?? "next build" } } : task2;
   };
   return { ...state, tasks: Object.fromEntries(tasksOf(state).map(([id, task2]) => [id, settled(id, task2)])) };
 }
-function dispatchTask(named, ref2, flags2) {
+function dispatchTask(named2, ref2, flags2) {
   checkFlags2(flags2);
-  const { dir, project: project2 } = open(named);
+  const { dir, project: project2 } = open(named2);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
-  const [id, record] = findTask(tasks, ref2);
-  const facts = factsOf(record, `tasks.${id}`);
+  const [id, record2] = findTask(tasks, dir, ref2);
+  const facts = factsOf(record2, `tasks.${id}`);
   const terminal = flags2.reuse ? reuseTerminal(tasks, flags2.reuse, facts?.links) : flags2.terminal ?? "";
   if (!facts?.routing) {
     throw new Refusal(`dispatch: ${id} has no Routing in run.json (not created by team task)`);
   }
-  const routing = flags2.catalog ? routingFor(project2, record.role, flags2.catalog, facts.routing.tier) : facts.routing;
-  checkReviewTier(tasks, record.role, routing.tier);
-  checkReviewTerminal(tasks, record.role, terminal);
+  const routing = flags2.catalog ? routingFor(project2, record2.role, flags2.catalog, facts.routing.tier) : facts.routing;
+  checkReviewTier(tasks, record2.role, routing.tier);
+  checkReviewTerminal(tasks, record2.role, terminal);
   if (!terminal && routing.agent === "claude") {
     claudeWriteCheck(info.main);
   }
@@ -1847,7 +1993,7 @@ team: dispatch: receipt has no dispatchId`);
     updateState(dir, (latest) => {
       const all = tasksOf(latest);
       const n = Math.max(0, ...all.flatMap(([, t]) => t.dispatches.map((d) => d.n ?? 0))) + 1;
-      const task2 = all.find(([key2]) => key2 === id)?.[1] ?? record;
+      const task2 = all.find(([key2]) => key2 === id)?.[1] ?? record2;
       const started = terminal ? {} : { tier: routing.tier };
       const sent = { id: dispatch2, terminal: text(result.terminal) || terminal, agent, catalog: routing.catalog, n, ...started };
       const dispatches = [...task2.dispatches.filter((d) => d.id !== dispatch2), sent];
@@ -1860,7 +2006,7 @@ team: dispatch: receipt has no dispatchId`);
     const about = { run: info.run, task: id, dispatch: dispatch2, workspace: info.path, branch: info.branch };
     writeSkeleton({
       path: facts.output,
-      role: record.role,
+      role: record2.role,
       kind: facts.kind,
       findings: scoped(readFindings(dir), id, priorReviews(tasksOf(readState(dir)), id)),
       ...about
@@ -1871,6 +2017,7 @@ team: dispatch: receipt has no dispatchId`);
   return dispatch2;
 }
 function runDispatch(flags2, ref2) {
+  openRun(this.feature);
   dispatchTask(this.feature, ref2, flags2);
 }
 var Launched, logged;
@@ -1904,27 +2051,46 @@ var init_dispatch_impl = __esm({
   }
 });
 
+// commands/task.rules.ts
+function shortTitle(goal) {
+  const [line2 = ""] = goal.trim().split(/\r?\n/);
+  const [clause = ""] = line2.split(/[!.:;?](?:\s|$)|\s[–—-]\s/);
+  if (clause.length <= WIDTH) {
+    return clause;
+  }
+  const space = clause.lastIndexOf(" ", WIDTH);
+  return `${clause.slice(0, space > 0 ? space : WIDTH).trimEnd()}\u2026`;
+}
+var taskMissing, WIDTH;
+var init_task_rules = __esm({
+  "commands/task.rules.ts"() {
+    "use strict";
+    taskMissing = { spec: "<spec> required" };
+    WIDTH = 70;
+  }
+});
+
 // commands/task.impl.ts
 var task_impl_exports = {};
 __export(task_impl_exports, {
   createTask: () => createTask,
   runTask: () => runTask
 });
-import { realpathSync as realpathSync5, writeFileSync as writeFileSync7 } from "node:fs";
-import { basename, resolve as resolve3 } from "node:path";
+import { writeFileSync as writeFileSync7 } from "node:fs";
+import { basename as basename2 } from "node:path";
 function defaultTitle(facts) {
   const [goal = ""] = (facts.goal ?? "").trim().split(/\r?\n/);
-  const what = facts.ticket ? basename(facts.ticket, ".md").replace(/^\d+-/, "").replaceAll("-", " ") : goal.slice(0, 70);
-  const plain = facts.kind === "build" || facts.kind === "review";
+  const what = facts.ticket ? basename2(facts.ticket, ".md").replace(/^\d+-/, "").replaceAll("-", " ") : shortTitle(goal);
+  const plain = ["build", "review", "other"].includes(facts.kind);
   const round3 = facts.round ? ` r${String(facts.round)}` : "";
   return what && !plain ? `${facts.kind}${round3}: ${what}` : what;
 }
-function createTask(named, given, { title, deps }) {
-  const { dir } = open(named);
-  if (!isFile(given)) {
+function createTask(named2, given, { title, deps }) {
+  const { dir } = open(named2);
+  const spec2 = specPath(dir, given);
+  if (!spec2) {
     throw new Refusal(`task: spec ${given} not found`);
   }
-  const spec2 = realpathSync5(resolve3(given));
   const state = readState(dir);
   const { run: run3 } = runInfo(state);
   const specs = specsOf(state);
@@ -1955,6 +2121,7 @@ function createTask(named, given, { title, deps }) {
   return id;
 }
 function runTask(flags2, spec2) {
+  openRun(this.feature);
   say(createTask(this.feature, spec2, flags2));
 }
 var init_task_impl = __esm({
@@ -1969,6 +2136,7 @@ var init_task_impl = __esm({
     init_feature();
     init_output();
     init_spec_impl();
+    init_task_rules();
   }
 });
 
@@ -1977,8 +2145,7 @@ var start_impl_exports = {};
 __export(start_impl_exports, {
   runStart: () => runStart
 });
-import { realpathSync as realpathSync6, rmSync as rmSync2 } from "node:fs";
-import { resolve as resolve4 } from "node:path";
+import { rmSync as rmSync2 } from "node:fs";
 function remove(dir, spec2) {
   rmSync2(spec2, { force: true });
   updateState(dir, (state) => ({ ...state, specs: Object.fromEntries(Object.entries(object(state.specs)).filter(([path]) => path !== spec2)) }));
@@ -1989,22 +2156,23 @@ function checkSession(dir, target, { terminal, reuse: reuse2 }, given) {
   const state = readState(dir);
   const tasks = tasksOf(state);
   const specs = specsOf(state);
-  const path = isFile(target) ? realpathSync6(resolve4(target)) : "";
+  const path = specPath(dir, target);
   const facts = path && Object.hasOwn(specs, path) ? factsOf(specs[path], `specs.${path}`) : void 0;
   const role = path ? facts?.role ?? "" : target;
   checkReviewTerminal(tasks, role, reuse2 ? reuseTerminal(tasks, reuse2, given ?? (facts && linksOf(tasks, facts))) : terminal ?? "");
 }
 function runStart(flags2, target, links) {
-  const { dir, feature } = open(this.feature);
   refuseFill("start", flags2);
+  const { dir, feature } = openRun(this.feature);
   checkSession(dir, target, flags2, links);
   const { title, deps, terminal, ...spec2 } = flags2;
+  const found = specPath(dir, target);
   const made = !isFile(target) && ["builder", "reviewer", "support-engineer"].includes(target);
   const [extra] = Object.keys(spec2).filter((k) => k !== "reuse" && spec2[k] !== void 0);
   if (!made && extra) {
     throw new Refusal(`start: spec flags (--${extra}) need a role, not an existing spec`);
   }
-  const file = made ? writeSpec(this.feature, target, spec2, links) : target;
+  const file = made ? writeSpec(this.feature, target, spec2, links) : found || target;
   let id;
   try {
     id = createTask(this.feature, file, { title, deps });
@@ -2057,9 +2225,9 @@ __export(rounds_impl_exports, {
   runReview: () => runReview
 });
 import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
-import { basename as basename2 } from "node:path";
-function round(named) {
-  const { dir, project: project2 } = open(named);
+import { basename as basename3 } from "node:path";
+function round(named2) {
+  const { dir, project: project2 } = openRun(named2);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
@@ -2156,7 +2324,7 @@ function runReview(flags2) {
   const earlier = order.slice(last.at + 1).filter((entry) => entry[0] !== builder[0] && entry[1].role === "builder" && factsIn(entry).kind === "build").filter((entry) => written2(factsIn(entry).output));
   const others = earlier.map((entry) => factsIn(entry));
   const tickets = others.flatMap((f) => f.ticket ?? []);
-  const more = tickets.map((t) => basename2(t)).join(", ");
+  const more = tickets.map((t) => basename3(t)).join(", ");
   const head = headOf(info.path);
   const log = prechecked(at, base, head, facts.ticket);
   const range = `${base}...${shortOf(info.path, head, 7)}`;
@@ -2334,8 +2502,8 @@ function gateIsOpen(dir, task2, material) {
   }
   return gate2 !== void 0;
 }
-function reviewed(named, flags2) {
-  const { dir, info, order, project: project2, review: review2 } = round(named);
+function reviewed(named2, flags2) {
+  const { dir, info, order, project: project2, review: review2 } = round(named2);
   if (!review2) {
     throw new Refusal("accept: no dispatched review Task in run.json");
   }
@@ -2789,6 +2957,29 @@ function checkRemovable({ main: main2, path }, links) {
     throw new Refusal(`close: ${path} has uncommitted changes (${dirty.slice(0, 5).join(",")}); commit or ask the PO first`);
   }
 }
+function removeWorktree({ main: main2, path, branch, base }, deleteBranch) {
+  const head = branchOf(path);
+  const own = head === "HEAD" ? branch : head;
+  const receipt2 = object(orcaCall(["worktree", "rm", "--worktree", `path:${path}`, ...deleteBranch ? ["--delete-branch"] : []]));
+  if (!deleteBranch) {
+    say(`removed ${path}`);
+    return;
+  }
+  const ref2 = gitIn(main2, "show-ref", "--exists", `refs/heads/${own}`);
+  if (ref2.status === 2) {
+    say(`removed ${path} and its branch`);
+    return;
+  }
+  const outcome = text(receipt2.branchDeleteOutcome) && `Orca: ${text(receipt2.branchDeleteOutcome)}`;
+  if (ref2.status !== 0) {
+    const error = ref2.stderr.trim() || ref2.error?.message;
+    say(`removed ${path}; unknown whether branch ${own} was deleted${outcome ? ` (${outcome})` : ""}: git failed in ${main2}: ${error ?? "no output"}`);
+    return;
+  }
+  const unmerged = gitIn(main2, "merge-base", "--is-ancestor", own, base).status === 1 && `not merged into ${base}`;
+  const reason = [outcome, unmerged].filter(Boolean).join("; ");
+  say(`removed ${path}; branch ${own} was kept${reason ? ` (${reason})` : ""}`);
+}
 function setupAfterMerge({ main: main2, branch, base }) {
   const [merge] = gitIn(main2, "log", "--first-parent", "--merges", "--ancestry-path", "--reverse", "--format=%H", `${branch}..${base}`).stdout.split("\n");
   if (!merge || gitIn(main2, "diff", "--quiet", `${merge}^1`, merge, "--", "cli", "bin", "skills").status === 0) {
@@ -2842,16 +3033,58 @@ async function mergeInto({ main: main2, path, branch, base }, project2, log) {
     );
   }
 }
-async function runClose(flags2) {
-  const { merge = false, "remove-worktree": remove2 = false, "delete-branch": deleteBranch = false } = flags2;
+function inFlight(run3, tasks) {
+  const listed2 = array(unknown)(object(orcaCall(["orchestration", "task-list", "--run", run3])).tasks);
+  if (!listed2) {
+    throw new Refusal("close: orca orchestration task-list returned no tasks; cannot tell which workers are running");
+  }
+  const live = new Map(listed2.map((t) => object(t)).flatMap((t) => t.status === "dispatched" ? [[text(t.id), text(t.dispatchId)]] : []));
+  return tasks.flatMap(([id, { role }]) => live.has(id) ? [{ id, role, dispatch: live.get(id) ?? "" }] : []);
+}
+function refuseInFlight(running, stop) {
+  if (!stop && running.length > 0) {
+    throw new Refusal(`close: workers still running: ${named(running)}; wait for their worker_done, or team close --stop-workers`);
+  }
+  const unnamed = running.filter(({ dispatch: dispatch2 }) => !dispatch2);
+  if (unnamed.length > 0) {
+    throw new Refusal(`close: orca lists no dispatchId for ${named(unnamed)}; stop it by hand (orca orchestration worker-stop) first`);
+  }
+}
+function record(dir, id, dispatch2) {
+  updateState(dir, (latest) => {
+    const all = tasksOf(latest);
+    const dispatches = all.find(([key2]) => key2 === id)?.[1].dispatches ?? [];
+    if (dispatches.some((d) => d.id === dispatch2)) {
+      return latest;
+    }
+    const n = Math.max(0, ...all.flatMap(([, t]) => t.dispatches.map((d) => d.n ?? 0))) + 1;
+    return withTask(latest, id, { dispatches: [...dispatches, { id: dispatch2, n }] });
+  });
+}
+function stopWorkers(dir, running) {
+  for (const { id, role, dispatch: dispatch2 } of running) {
+    const stopped = object(orcaCall(["orchestration", "worker-stop", "--dispatch", dispatch2]));
+    record(dir, id, dispatch2);
+    say(`stopped ${dispatch2} (${id} ${role}): ${text(stopped.state) || "ok"}`);
+    orcaCall(["orchestration", "task-update", "--id", id, "--status", "failed", "--result", "cancelled"]);
+  }
+}
+async function closeRun(feature, dir, project2, flags2) {
+  const { merge = false, "remove-worktree": remove2 = false, "delete-branch": deleteBranch = false, "stop-workers": stop = false } = flags2;
+  const state = readState(dir);
+  const gate2 = gateRecords(state).find((g) => g.name === "gate2" && g.status === "open");
+  if (gate2) {
+    throw new Refusal(`close: gate2 is open (${gate2.id}); the PO decides first: team gate resolve gate2 --answer "<answer>"`);
+  }
   if (deleteBranch && !remove2) {
     throw new Refusal("close: --delete-branch needs --remove-worktree");
   }
-  const { feature, dir, project: project2 } = open(this.feature);
-  const state = readState(dir);
   const info = runInfo(state);
   const checkouts = { ...info, base: text(object(state.workspace).base) || project2.base };
-  const dispatches = new Set(tasksOf(state).flatMap(([, task2]) => task2.dispatches.map((d) => d.id)));
+  const running = inFlight(info.run, tasksOf(state));
+  refuseInFlight(running, stop);
+  const recorded2 = tasksOf(state).flatMap(([, task2]) => task2.dispatches.map((d) => d.id));
+  const dispatches = /* @__PURE__ */ new Set([...recorded2, ...running.map(({ dispatch: dispatch2 }) => dispatch2)]);
   if (remove2) {
     checkRemovable(checkouts, project2.worktreeLinks);
   }
@@ -2860,6 +3093,12 @@ async function runClose(flags2) {
     if (others.length > 0) {
       throw new Refusal(`close --merge: Run not closed: ${others.join(", ")}; finish it with team close <feature> first`);
     }
+  }
+  stopWorkers(dir, running);
+  if (remove2 && running.length > 0) {
+    checkRemovable(checkouts, project2.worktreeLinks);
+  }
+  if (merge) {
     await mergeInto(checkouts, project2, join14(dir, "logs", "close-verify.log"));
   }
   for (const dispatch2 of dispatches) {
@@ -2870,12 +3109,21 @@ async function runClose(flags2) {
     say("board: completed");
   }
   if (remove2) {
-    orcaCall(["worktree", "rm", "--worktree", `path:${info.path}`, ...deleteBranch ? ["--delete-branch"] : []]);
-    say(`removed ${info.path}${deleteBranch ? " and its branch" : ""}`);
+    removeWorktree(checkouts, deleteBranch);
   }
   const closed = { at: (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z"), merged: merge, worktreeRemoved: remove2 };
   updateState(dir, (latest) => ({ ...latest, closed }));
 }
+async function runClose(flags2) {
+  const { feature, dir, project: project2 } = openRun(this.feature);
+  const held = deliveryLock(dir);
+  try {
+    await closeRun(feature, dir, project2, flags2);
+  } finally {
+    held.close();
+  }
+}
+var named;
 var init_close_impl = __esm({
   "commands/close.impl.ts"() {
     "use strict";
@@ -2883,6 +3131,8 @@ var init_close_impl = __esm({
     init_json();
     init_refusal();
     init_client();
+    init_gates();
+    init_lock();
     init_repo();
     init_run();
     init_store();
@@ -2890,6 +3140,7 @@ var init_close_impl = __esm({
     init_board_impl();
     init_feature();
     init_output();
+    named = (tasks) => tasks.map(({ id, role }) => `${id} (${role})`).join(", ");
   }
 });
 
@@ -2922,11 +3173,11 @@ __export(finding_impl_exports, {
   verifyFinding: () => verifyFinding
 });
 function checkReviewTask(action, state, task2) {
-  const record = tasksOf(state).find(([id]) => id === task2)?.[1];
-  if (record?.role !== "reviewer" || !reviewKinds.has(factsOf(record, `tasks.${task2}`)?.kind ?? "")) {
+  const record2 = tasksOf(state).find(([id]) => id === task2)?.[1];
+  if (record2?.role !== "reviewer" || !reviewKinds.has(factsOf(record2, `tasks.${task2}`)?.kind ?? "")) {
     throw new Refusal(`finding ${action}: ${task2} is not a review Task in run.json`);
   }
-  return record;
+  return record2;
 }
 function addFinding({ task: task2, axis, severity, location }, text2) {
   const { dir } = open(this.feature);
@@ -3066,11 +3317,12 @@ __export(init_impl_exports, {
   ensureRun: () => ensureRun,
   runInit: () => runInit
 });
-import { existsSync as existsSync15, mkdirSync as mkdirSync7, realpathSync as realpathSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync15, mkdirSync as mkdirSync7, realpathSync as realpathSync4, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join15 } from "node:path";
 function reuse(main2, dir, project2) {
   const state = readState(dir);
   note(`team: reusing ${join15(dir, "run.json")}`);
+  bindRun(text(state.run));
   mark("init", text(state.run));
   const workspace = text(object(state.workspace).path);
   if (workspace && workspace !== main2 && existsSync15(workspace)) {
@@ -3097,7 +3349,7 @@ function coordinator() {
   }
   return `${agent ?? "?"} ${kind ?? "?"}, terminal ${terminal ?? "none"}, orca_session_id:${session2 ?? "unknown"} (team whoami)`;
 }
-function ensureRun(flags2, feature, { next, skills: skills2 } = planned) {
+function ensureRun(flags2, feature, skills2 = planned) {
   if (!feature || feature.startsWith("-")) {
     throw new Refusal(`init: ${initMissing.feature}`);
   }
@@ -3148,16 +3400,14 @@ function ensureRun(flags2, feature, { next, skills: skills2 } = planned) {
       `- Repo: ${main2}. Workspace: ${path}, branch ${branch} (base ${base}).`,
       `- Coordinator: ${coordinator()}.`,
       `- Run: ${run3}. Routing log: routing.jsonl. State: run.json (bin/team).`,
-      "- Stage: planning.",
-      `- Tasks: see \`team status ${feature}\`.`,
-      `- Next: ${next}.`,
+      `- Tasks, stage and next command: run \`team status ${feature}\`.`,
       `- Skills: ${skills2}.`,
       ""
     ];
     writeFileSync8(handoff, lines.join("\n"));
   }
   tryBoard(selector, "in-progress");
-  if (!here && realpathSync7(path) !== realpathSync7(process.cwd())) {
+  if (!here && realpathSync4(path) !== realpathSync4(process.cwd())) {
     note(`team: workers start in ${path}. This session can stay where it is and keep running team commands;`);
     note("team: to move coordination there, write handoff.md and start a new coordinator session there.");
   }
@@ -3175,6 +3425,7 @@ var init_init_impl = __esm({
     init_refusal();
     init_client();
     init_identity();
+    init_run2();
     init_repo();
     init_store();
     init_links();
@@ -3183,7 +3434,7 @@ var init_init_impl = __esm({
     init_init_rules();
     init_output();
     usesClaude = (project2) => Object.values(project2.catalog).some((entry) => object(entry).agent === "claude" && object(entry).enabled !== false);
-    planned = { next: "grill-with-docs, to-spec, to-tickets", skills: "orchestrator, orchestration; orca-cli only when a step needs it" };
+    planned = "orchestrator, orchestration; orca-cli only when a step needs it";
   }
 });
 
@@ -3348,7 +3599,7 @@ function runRetry(flags2, ref2) {
   if (!reason) {
     throw new Refusal("retry: --reason required (the error the worker hit), or --fresh to start over in a new session");
   }
-  const { dir, feature, project: project2 } = open(this.feature);
+  const { dir, feature, project: project2 } = openRun(this.feature);
   const state = readState(dir);
   const tasks = tasksOf(state);
   const { id, task: task2, dispatch: dispatch2 } = dispatchOf(tasks, "retry", ref2);
@@ -3401,13 +3652,6 @@ __export(solo_impl_exports, {
 });
 import { existsSync as existsSync16, mkdirSync as mkdirSync8, rmSync as rmSync3, writeFileSync as writeFileSync9 } from "node:fs";
 import { join as join17 } from "node:path";
-function takeRun(run3) {
-  try {
-    orcaCall(["orchestration", "run-use", "--id", run3]);
-  } catch {
-    note("team: run-use refused; task-create works only if this session already coordinates the Run");
-  }
-}
 function createTask2(dir, info, goal, scope) {
   const specs = join17(dir, "specs");
   mkdirSync8(specs, { recursive: true });
@@ -3441,7 +3685,7 @@ function createTask2(dir, info, goal, scope) {
     ""
   ];
   writeFileSync9(spec2, lines.join("\n"), { flag: "wx" });
-  const title = `${ROLE}: ${goal.replaceAll(/\s+/g, " ").slice(0, 70)}`;
+  const title = `${ROLE}: ${shortTitle(goal.replaceAll(/\s+/g, " "))}`;
   let receipt2;
   try {
     receipt2 = object(orcaCall(["orchestration", "task-create", "--run", info.run, "--spec-file", spec2, "--task-title", title]));
@@ -3492,22 +3736,20 @@ function runSolo(flags2, feature) {
   if (!goal) {
     throw new Refusal("solo: --goal required");
   }
+  if (hasState(feature)) {
+    openRun(feature);
+  }
   ignore(mainCheckout(), ".team");
-  const existed = hasState(feature);
-  const handoff = { next: `${ROLE} works the Task itself (team solo), then team submit`, skills: ROLE };
-  ensureRun({ objective: goal, base: flags2.base, here: true }, feature, handoff);
+  ensureRun({ objective: goal, base: flags2.base, here: true }, feature, ROLE);
   const dir = featureDir(feature);
   const state = readState(dir);
   const info = runInfo(state);
-  if (existed) {
-    takeRun(info.run);
-  }
-  const unfinished = tasksOf(state).findLast(([, task3]) => task3.role === ROLE && !task3.done);
+  const unfinished2 = tasksOf(state).findLast(([, task3]) => task3.role === ROLE && !task3.done);
   let task2;
   let dispatch2 = "";
-  if (unfinished) {
-    const [id, { spec: spec2, self }] = unfinished;
-    task2 = { id, spec: spec2, output: factsIn(unfinished).output };
+  if (unfinished2) {
+    const [id, { spec: spec2, self }] = unfinished2;
+    task2 = { id, spec: spec2, output: factsIn(unfinished2).output };
     note(`team: resuming ${id} (${spec2})`);
     mark("task", info.run, { task: id });
     dispatch2 = currentDispatch(info.run, id, self);
@@ -3517,7 +3759,7 @@ function runSolo(flags2, feature) {
   dispatch2 ||= dispatchToSelf(dir, info.run, task2.id);
   dispatch2 ||= "none";
   const about = { run: info.run, task: task2.id, dispatch: dispatch2, workspace: info.path, branch: info.branch };
-  if (!unfinished || !existsSync16(task2.output)) {
+  if (!unfinished2 || !existsSync16(task2.output)) {
     writeSkeleton({ path: task2.output, role: ROLE, ...about });
   } else {
     rebind(task2.output, dispatch2);
@@ -3538,11 +3780,121 @@ var init_solo_impl = __esm({
     init_run();
     init_store();
     init_links();
+    init_feature();
     init_init_impl();
     init_output();
     init_rounds_impl();
     init_spec_impl();
+    init_task_rules();
     ROLE = "qc";
+  }
+});
+
+// commands/status.stage.ts
+function planning(feature, state, tasks) {
+  const gates = gateRecords(state);
+  const open3 = gates.find((g) => g.status === "open");
+  if (open3) {
+    return `team gate ${feature} resolve ${open3.name} --answer "<answer>"`;
+  }
+  const ready = tasks.find(([, t]) => t.role === "builder" && t.dispatches.length === 0);
+  if (ready) {
+    return `team dispatch ${feature} ${ready[0]}`;
+  }
+  return gates.some((g) => g.name === "gate1") ? `team start ${feature} builder ${NEW_WORKER} --ticket <ticket>` : `team gate ${feature} open gate1 --material spec.md`;
+}
+function startAgain(feature, role, facts) {
+  const work = facts?.ticket ? `--ticket ${quoted(facts.ticket)}` : '--goal "<the same goal>" --scope "<the same scope>"';
+  const round3 = facts?.round ? ` --kind ${facts.kind} --round ${String(facts.round)}` : "";
+  return `team start ${feature} ${role} ${NEW_WORKER} ${work}${round3}`;
+}
+function unfinished(feature, [id, task2]) {
+  const verdict = text(task2.verdict);
+  if (!verdict) {
+    return `team read ${feature} ${id} (the worker ends with team submit)`;
+  }
+  if (verdict === "blocked" || verdict === "failed") {
+    return `team retry ${feature} ${id} --reason "<why>"`;
+  }
+  return task2.role === "reviewer" ? "-" : `${startAgain(feature, task2.role, factsOf(task2, `tasks.${id}`))} (${id} is "${verdict}")`;
+}
+function waiting(feature, tasks, [lastId, last]) {
+  const follows = ({ builds = [], review: review2, fix: fix2, ...links }) => last.role === "reviewer" ? review2 === lastId && !fix2 : (builds.includes(lastId) || fix2 === lastId) && covers(links, last);
+  const found = tasks.findLast(([id, t]) => {
+    const links = t.dispatches.length === 0 ? factsOf(t, `tasks.${id}`)?.links : void 0;
+    return links !== void 0 && follows(links);
+  });
+  if (!found) {
+    return;
+  }
+  const reuse2 = /* @__PURE__ */ new Map([
+    ["fix", " --reuse builder"],
+    ["re-review", " --reuse reviewer"]
+  ]);
+  return `team dispatch ${feature} ${found[0]}${reuse2.get(kindOf2(found)) ?? ""}`;
+}
+function afterBuild(feature, last) {
+  const facts = factsOf(last[1], `tasks.${last[0]}`);
+  const fix2 = facts?.kind === "fix";
+  const stage = fix2 ? `fix round ${String(facts.round ?? 1)}` : "building";
+  if (last[1].verdict !== "implemented") {
+    return { stage, next: unfinished(feature, last) };
+  }
+  return { stage, next: fix2 ? `team rereview ${feature}` : `team review ${feature} --catalog <alias>` };
+}
+function afterReview(feature, state, tasks, last) {
+  const [id, task2] = last;
+  const stage = "in review";
+  if (task2.verdict === "changes requested") {
+    const round3 = (factsOf(task2, `tasks.${id}`)?.round ?? 0) + 1;
+    return { stage, next: round3 > 2 ? `team fix ${feature} --round ${String(round3)} (ask the PO first)` : `team fix ${feature}` };
+  }
+  if (task2.verdict !== "pass") {
+    return { stage, next: unfinished(feature, last) };
+  }
+  const gate2 = gateRecords(state).findLast((g) => g.name === "gate2" && g.task === id);
+  if (gate2) {
+    return { stage: "Gate 2 resolved", next: `team close ${feature} (if accepted; the answer: ${JSON.stringify(gate2.answer)})` };
+  }
+  const ready = tasks.find(([, t]) => t.role === "builder" && t.dispatches.length === 0);
+  return {
+    stage,
+    next: ready ? `team dispatch ${feature} ${ready[0]}` : `team accept ${feature} (tickets left: team start ${feature} builder ${NEW_WORKER} --ticket <next>)`
+  };
+}
+function stageOf(name, state) {
+  const feature = quoted(name);
+  if (state.closed) {
+    return { stage: "closed", next: "-" };
+  }
+  if (gateRecords(state).some((g) => g.name === "gate2" && g.status === "open")) {
+    return { stage: "Gate 2 pending", next: `team gate ${feature} resolve gate2 --answer "<answer>"` };
+  }
+  const tasks = tasksOf(state);
+  const solo2 = tasks.findLast(([, t]) => t.role === "qc");
+  const qc = solo2?.[1];
+  if (solo2 && !solo2[1].done && !tasks.slice(tasks.indexOf(solo2)).some((entry) => roundKinds.has(kindOf2(entry)))) {
+    const output = factsOf(solo2[1], `tasks.${solo2[0]}`)?.output ?? "<report path>";
+    return { stage: "qc", next: `team submit ${quoted(output)} --verdict "<ship|fix first|needs human|blocked>"` };
+  }
+  const last = dispatched(tasks).findLast((entry) => roundKinds.has(kindOf2(entry)));
+  if (!last) {
+    return qc?.done ? { stage: "qc done", next: "-" } : { stage: "planning", next: planning(feature, state, tasks) };
+  }
+  const got = last[1].role === "reviewer" ? afterReview(feature, state, tasks, last) : afterBuild(feature, last);
+  return { stage: got.stage, next: waiting(feature, tasks, last) ?? got.next };
+}
+var quoted, NEW_WORKER, roundKinds, kindOf2;
+var init_status_stage = __esm({
+  "commands/status.stage.ts"() {
+    "use strict";
+    init_json();
+    init_gates();
+    init_run();
+    quoted = (value2) => /^[\w./-]+$/.test(value2) ? value2 : `'${value2.replaceAll("'", String.raw`'\''`)}'`;
+    NEW_WORKER = '--catalog <alias> --selection "<why>"';
+    roundKinds = /* @__PURE__ */ new Set(["build", "fix", "review", "re-review"]);
+    kindOf2 = ([id, task2]) => factsOf(task2, `tasks.${id}`)?.kind ?? "";
   }
 });
 
@@ -3551,7 +3903,7 @@ var status_impl_exports = {};
 __export(status_impl_exports, {
   runStatus: () => runStatus
 });
-import { basename as basename3, relative as relative3 } from "node:path";
+import { basename as basename4, relative as relative3 } from "node:path";
 function rowOf(entry, tasks) {
   const listed2 = object(entry);
   const id = text(listed2.id);
@@ -3569,7 +3921,7 @@ function rowOf(entry, tasks) {
     verdict: stored || (finished ? "missing" : "-")
   };
   const ran = finished && task2 !== void 0 && task2.dispatches.length > 0;
-  return { row, unprocessed: ran && facts !== void 0 && roundKinds.includes(facts.kind) && !task2.processed };
+  return { row, unprocessed: ran && facts !== void 0 && roundKinds2.includes(facts.kind) && !task2.processed };
 }
 function table2(rows3) {
   const widths = (rows3[0] ?? []).map((_, i) => Math.max(...rows3.map((r) => (r[i] ?? "").length)));
@@ -3578,37 +3930,43 @@ function table2(rows3) {
   );
 }
 function runStatus({ json: json2 }) {
-  const { dir, feature } = open(this.feature);
+  const { dir, feature } = openRun(this.feature);
   const state = readState(dir);
   const { run: run3, path, branch } = runInfo(state);
   const tasks = new Map(tasksOf(state));
   const listed2 = array(unknown)(object(orcaCall(["orchestration", "task-list", "--run", run3])).tasks) ?? [];
-  const all = listed2.map((entry) => rowOf(entry, tasks));
+  const planning2 = new Set(planningTasks(state));
+  const all = listed2.filter((entry) => !planning2.has(text(object(entry).id))).map((entry) => rowOf(entry, tasks));
   const rows3 = all.map(({ row }) => row);
   const warnings = all.filter(({ unprocessed }) => unprocessed).map(({ row }) => `not processed: ${relative3(dir, row.report)} (${settle(row.verdict)})`);
+  const { stage, next } = stageOf(feature, state);
   if (json2) {
-    say(JSON.stringify({ feature, run: run3, tasks: rows3, warnings }, null, 2));
+    say(JSON.stringify({ feature, run: run3, stage, next, tasks: rows3, warnings }, null, 2));
     return;
   }
   say(`${feature}  Run ${run3}  ${path} (${branch})`);
-  for (const line2 of table2(rows3.map((r) => [r.task, r.status, r.dispatch, r.title, basename3(r.report) || "-", r.verdict]))) {
+  say(`stage: ${stage}`);
+  say(`next: ${next}`);
+  for (const line2 of table2(rows3.map((r) => [r.task, r.status, r.dispatch, r.title, basename4(r.report) || "-", r.verdict]))) {
     say(line2);
   }
   for (const warning of warnings) {
     say(`warn: ${warning}`);
   }
 }
-var roundKinds, settle;
+var roundKinds2, settle;
 var init_status_impl = __esm({
   "commands/status.impl.ts"() {
     "use strict";
     init_json();
     init_client();
+    init_gates();
     init_run();
     init_store();
     init_feature();
     init_output();
-    roundKinds = ["build", "fix", "review", "re-review"];
+    init_status_stage();
+    roundKinds2 = ["build", "fix", "review", "re-review"];
     settle = (verdict) => verdict === "missing" ? "no stored verdict: team submit by its worker, or team retry" : "team review, fix, rereview or accept records it";
   }
 });
@@ -3619,14 +3977,14 @@ __export(submit_impl_exports, {
   submitReport: () => submitReport
 });
 import { readFileSync as readFileSync11, writeFileSync as writeFileSync10 } from "node:fs";
-import { basename as basename4, dirname as dirname6, relative as relative4, resolve as resolve6 } from "node:path";
-function readReport(named) {
-  if (!isFile(named)) {
-    throw new Refusal(`submit: ${named} not found`);
+import { basename as basename5, dirname as dirname6, relative as relative4, resolve as resolve3 } from "node:path";
+function readReport(named2) {
+  if (!isFile(named2)) {
+    throw new Refusal(`submit: ${named2} not found`);
   }
-  const path = resolve6(named);
+  const path = resolve3(named2);
   const dir = dirname6(dirname6(path));
-  if (!hasState(basename4(dir))) {
+  if (!hasState(basename5(dir))) {
     throw new Refusal(`submit: ${path} is not in a feature's reports/ (no run.json in ${dir})`);
   }
   const content = readFileSync11(path, "utf8");
@@ -3637,19 +3995,19 @@ function readReport(named) {
   return { path, dir, content, role, task: header(content, "Task"), dispatch: header(content, "Dispatch") };
 }
 function recordOf(state, { path, task: task2, role, dispatch: dispatch2 }) {
-  const record = tasksOf(state).find(([id]) => id === task2)?.[1];
-  if (record?.role !== role) {
+  const record2 = tasksOf(state).find(([id]) => id === task2)?.[1];
+  if (record2?.role !== role) {
     throw new Refusal(`submit: ${task2 || "the report (no Task: line)"} is not a ${role} Task in run.json`);
   }
-  const output = factsOf(record, `tasks.${task2}`)?.output ?? "";
+  const output = factsOf(record2, `tasks.${task2}`)?.output ?? "";
   if (real(path) !== real(output)) {
     throw new Refusal(`submit: ${path} is not the report of ${task2}; that is ${output}`);
   }
-  const active = record.dispatches.at(-1)?.id ?? (text(object(record.self).dispatch) || "none");
+  const active = record2.dispatches.at(-1)?.id ?? (text(object(record2.self).dispatch) || "none");
   if (dispatch2 !== active) {
     throw new Refusal(`submit: Dispatch ${dispatch2 || "(no Dispatch: line)"} of ${task2} was replaced by ${active}; only the report of ${active} counts`);
   }
-  return record;
+  return record2;
 }
 function textErrors({ content, role }, previous) {
   const rows3 = content.split("\n");
@@ -3697,23 +4055,23 @@ function revisionOf({ head, dirty }, role, target) {
 }
 function evaluate(state, report, flags2) {
   const { dir, content, role, task: task2 } = report;
-  const record = recordOf(state, report);
+  const record2 = recordOf(state, report);
   const info = runInfo(state);
   const findings = scoped(readFindings(dir), task2, priorReviews(tasksOf(state), task2));
   const given = givenVerdict(role, flags2);
   const word = given?.word ?? (role === "reviewer" ? reviewerVerdict(findings) : "implemented");
   const reason = given?.reason ?? "";
-  const previous = verdictLine(text(record.verdict), text(record.reason));
+  const previous = verdictLine(text(record2.verdict), text(record2.reason));
   const git2 = { path: info.path, head: headOf(info.path), dirty: dirtyOf(info.path).join(",") };
   const errors = [...textErrors(report, previous), ...proofErrors(word, git2, dir, readProject(dirname6(dir)), findings)];
   if (errors.length > 0) {
     throw new Refusal(`${errors.map((e) => `submit: ${e}`).join("\nteam: ")}
 team: submit: fix ${report.path} and run it again`);
   }
-  const revision = revisionOf(git2, role, factsOf(record, `tasks.${task2}`)?.target ?? "");
+  const revision = revisionOf(git2, role, factsOf(record2, `tasks.${task2}`)?.target ?? "");
   const generated2 = role === "reviewer" ? { Standards: axisLines(findings, "S"), Spec: axisLines(findings, "P") } : void 0;
   const next = rewrite(content, { verdictLine: verdictLine(word, reason), previous, revision, findings: generated2 });
-  return { word, reason, revision, next, record, info };
+  return { word, reason, revision, next, record: record2, info };
 }
 function session(from) {
   const id = from ?? identity().session;
@@ -3735,9 +4093,9 @@ function finishSolo(report, run3, workspace, word, body2) {
   });
   say(`Task ${task2}: ${status2} (qc). Report: ${path}`);
 }
-function submitReport(flags2, named) {
+function submitReport(flags2, named2) {
   refuseFill("submit", flags2);
-  const report = readReport(named);
+  const report = readReport(named2);
   const { dir, path, role, task: task2, dispatch: dispatch2 } = report;
   if (flags2.check) {
     const { word: word2, revision: revision2 } = evaluate(readState(dir), report, flags2);
@@ -3754,8 +4112,8 @@ function submitReport(flags2, named) {
     done = evaluate(state, report, flags2);
     from = role === "qc" ? "" : session(flags2.from);
     writeFileSync10(path, done.next);
-    const { word: word2, reason, record } = done;
-    const { reason: _old, ...rest } = record;
+    const { word: word2, reason, record: record2 } = done;
+    const { reason: _old, ...rest } = record2;
     const stored = { ...rest, submitted: true, verdict: word2, ...reason ? { reason } : {} };
     return { ...state, tasks: { ...object(state.tasks), [task2]: stored } };
   });
@@ -6099,6 +6457,7 @@ var positional = (placeholder, brief) => ({ kind: "tuple", parameters: [{ parse:
 var help2 = (summary, refusals2, example) => [summary, "", "Refused:", ...refusals2.map((r) => `  - ${r}`), "", "Example:", `  ${example}`].join("\n");
 var parseRefusal = "an unknown flag or argument, a flag given twice, a value given to a flag that takes none";
 var stateRefusals = ["no run.json for the feature or a malformed record in it, a config.yaml outside the YAML subset", parseRefusal];
+var runRefusal = "another Run bound to this session (team binds run.json's Run and says so) that Orca refuses to replace";
 
 // commands/accept.spec.ts
 var accept = buildCommand({
@@ -6124,6 +6483,7 @@ var accept = buildCommand({
         "an open gate2 of another Task or with other material than --material",
         "a verify that fails, or that leaves uncommitted changes or another HEAD; a gate Orca refuses (nothing is recorded)",
         "a value starting with FILL:",
+        runRefusal,
         ...stateRefusals
       ],
       "team accept csv --material .team/csv/reports/delivery.md"
@@ -6179,7 +6539,8 @@ var close = buildCommand({
     flags: flags({
       merge: toggle("first merge the feature branch into the base branch (--no-ff) in the main checkout and verify there"),
       "remove-worktree": toggle("remove the feature worktree"),
-      "delete-branch": toggle("with --remove-worktree: delete its branch too")
+      "delete-branch": toggle("with --remove-worktree: delete its branch too (says when Orca or git kept it)"),
+      "stop-workers": toggle("first stop the workers of Tasks still dispatched, and cancel those Tasks")
     })
   },
   docs: {
@@ -6188,14 +6549,17 @@ var close = buildCommand({
       [
         "After the PO accepts the delivery: optional merge (then bin/setup in the team repo), release every recorded worker, board completed, optional",
         "worktree removal; recorded as closed in run.json.",
-        "Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]]"
+        "Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]] [--stop-workers]"
       ].join("\n"),
       [
+        "an open gate2 (team gate resolve gate2 --answer ... first)",
+        "a worker Task still dispatched in Orca, without --stop-workers",
         "--delete-branch without --remove-worktree",
         "--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree",
         "--merge while another Run of the repo is not closed",
         "--merge when the main checkout is not on the base branch or has uncommitted changes",
         "a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed",
+        runRefusal,
         ...stateRefusals
       ],
       "team close csv --remove-worktree"
@@ -6224,13 +6588,13 @@ var dispatch = buildCommand({
       reuse: optional("ROLE", "the terminal of that role's last worker"),
       catalog: optional("ALIAS", "retry on another entry of the Task's tier (stop the failed Dispatch first)")
     }),
-    positional: positional("task-id|spec", "Task id, or the path of its spec")
+    positional: positional("task-id|spec", "Task id, or its spec: a path or a file name in specs/")
   },
   docs: {
     brief: "start the worker",
     fullDescription: help2(
       "Start a worker (--keep-open) on the feature workspace or a kept terminal, append routing.jsonl, record\nthe Dispatch and prefill the report.\nUsage: team dispatch [feature] <task-id|spec> [flags]",
-      [...dispatchRefusals, ...stateRefusals],
+      [...dispatchRefusals, runRefusal, ...stateRefusals],
       "team dispatch csv task_1234"
     )
   }
@@ -6331,8 +6695,12 @@ init_gate_rules();
 
 // commands/gate.spec.ts
 init_gate_rules();
-var openRefusals = [`open: no NAME (${gateNameRule}), no --material, no Task in run.json, a --task not in run.json, or an open gate of the same NAME`];
-var resolveRefusals = [`resolve: no NAME or id (${gateNameRule}), no --answer, or no open gate of that NAME or id`];
+var openRefusals = [
+  `open: no NAME (${gateNameRule}), no --material, a --task not in run.json, or an open gate of the same NAME, gate2 on a closed Run, a close still running after 60s`
+];
+var resolveRefusals = [
+  `resolve: no NAME or id (${gateNameRule}), no --answer, or no open gate of that NAME or id, or another --answer than the one recorded when retrying`
+];
 var openExample = "team gate open gate1 --material .team/csv/spec.md";
 var open2 = buildCommand({
   loader: async () => (await Promise.resolve().then(() => (init_gate_impl(), gate_impl_exports))).openGate,
@@ -6340,17 +6708,17 @@ var open2 = buildCommand({
     flags: flags({
       material: value("PATH", "the document the PO decides on"),
       question: optional("TEXT", 'the question (default: "PO decision for <NAME>")'),
-      task: optional("ID", "Task of the gate (default: the latest Task)"),
+      task: optional("ID", "Task of the gate (default: the latest Task, else a planning Task team creates)"),
       options: optional("JSON", "answer options, passed to Orca")
     }),
     positional: positional("NAME", "gate1, gate2, g-ui, g-pr, g-reply, g-scope or any label")
   },
   docs: {
     brief: "create the gate on a Task, material path in its question",
-    fullDescription: help2("Create the gate on a Task, material path in its question.", [...openRefusals, ...stateRefusals], openExample)
+    fullDescription: help2("Create the gate on a Task, material path in its question.", [...openRefusals, runRefusal, ...stateRefusals], openExample)
   }
 });
-var resolve5 = buildCommand({
+var resolve2 = buildCommand({
   loader: async () => (await Promise.resolve().then(() => (init_gate_impl(), gate_impl_exports))).resolveGate,
   parameters: {
     flags: flags({ answer: value("TEXT", "the PO's answer") }),
@@ -6360,7 +6728,7 @@ var resolve5 = buildCommand({
     brief: "pass the PO's answer and close the latest open gate of that name",
     fullDescription: help2(
       "Pass the PO's answer and close the latest open gate of that name.",
-      [...resolveRefusals, ...stateRefusals],
+      [...resolveRefusals, runRefusal, ...stateRefusals],
       "team gate resolve gate1 --answer approved"
     )
   }
@@ -6373,14 +6741,14 @@ var list5 = buildCommand({
     fullDescription: help2("Print status, name, gate id, Task and material of every gate.", stateRefusals, "team gate list")
   }
 });
-var gateActions = { open: open2, resolve: resolve5, list: list5 };
+var gateActions = { open: open2, resolve: resolve2, list: list5 };
 var gate = buildRouteMap({
   routes: gateActions,
   docs: {
     brief: "PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself)",
     fullDescription: help2(
       "PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself).\nUsage: team gate [feature] <open|resolve|list> ...",
-      [...openRefusals, ...resolveRefusals, "no action or an unknown action", ...stateRefusals],
+      [...openRefusals, ...resolveRefusals, "no action or an unknown action", runRefusal, ...stateRefusals],
       openExample
     )
   }
@@ -6389,7 +6757,7 @@ var gate = buildRouteMap({
 // commands/spec.spec.ts
 var specFlags = {
   catalog: optional("ALIAS", "models.catalog entry; its tier comes from models.tiers"),
-  tier: optional("TIER", "fast|work|top; must contain the catalog entry (needed when several do)"),
+  tier: optional("TIER", "fast|work|top; must contain the catalog entry (needed when several do and the role's tier is not one)"),
   selection: optional("TEXT", "why this tier and entry (Selection:)"),
   ticket: optional("PATH", "ticket file; replaces --goal and --scope"),
   goal: optional("TEXT", "observable result, for Tasks without a ticket"),
@@ -6410,7 +6778,7 @@ var specRefusals = [
   "an unknown role (builder, reviewer, support-engineer)",
   "a bad --kind or --cause, a fix or re-review without a positive --round, a --name that is not a file name part",
   "--ticket with --goal or --scope, a --ticket that is not a file, a --target that is no commit",
-  "a --catalog alias not in models.catalog, disabled, without agent, in no tier or in several without --tier, or not in --tier",
+  "a --catalog alias not in models.catalog, disabled, without agent, in no tier or in several without --tier and none is models.roles.<role>.tier, or not in --tier",
   "--reuse of a role with no dispatched Task, or with another --tier",
   "a Reviewer catalog whose tier is not above every Builder's (top is enough when a Builder is top)"
 ];
@@ -6458,6 +6826,7 @@ var review = buildCommand({
         "a build whose stored verdict is not implemented",
         "a --base that is no commit",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       "team review csv --catalog codex-top"
@@ -6483,6 +6852,7 @@ var fix = buildCommand({
         "a review whose stored verdict is not changes requested",
         "a --round that is not the next one; round 3 or later without --round N (after the PO approves it)",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       "team fix csv"
@@ -6515,6 +6885,7 @@ var init = buildCommand({
       [
         'no <feature> or one starting with "-", no --objective, not inside a git repo',
         "a worktree or run-create receipt without a path or Run id, a config.yaml outside the YAML subset",
+        runRefusal,
         parseRefusal
       ],
       'team init csv --objective "CSV export"'
@@ -6598,6 +6969,7 @@ var rereview = buildCommand({
         "no dispatched Builder Task, the last one is no fix, or it already has its review",
         "a fix whose stored verdict is not implemented, or that answers no review",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       "team rereview csv"
@@ -6629,6 +7001,7 @@ var retry = buildCommand({
         "no <task-id|role>, or one without a Dispatch in run.json",
         "a completed Task (a new round is team fix, rereview or start)",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       'team retry csv builder --reason "insufficient balance" --catalog codex-work'
@@ -6663,6 +7036,7 @@ var solo = buildCommand({
         'no <feature> or one starting with "-", a --role other than qc, no --goal, a value starting with FILL:',
         "not inside a git repo, a config.yaml outside the YAML subset, a malformed run.json",
         "a task-create Orca refuses (its spec is removed), a receipt without an id",
+        runRefusal,
         parseRefusal
       ],
       'team solo login --role qc --goal "QC fix/login"'
@@ -6676,16 +7050,18 @@ var specMissing = { role: "<role> required (builder, reviewer, support-engineer)
 // commands/status.spec.ts
 var status = buildCommand({
   loader: async () => (await Promise.resolve().then(() => (init_status_impl(), status_impl_exports))).runStatus,
-  parameters: { flags: flags({ json: toggle("print feature, run, tasks and warnings as JSON") }) },
+  parameters: { flags: flags({ json: toggle("print feature, run, stage, next, tasks and warnings as JSON") }) },
   docs: {
     brief: "Tasks, Dispatches, reports and verdicts",
     fullDescription: help2(
       [
-        'The Orca Tasks of the Run with their latest Dispatch, report path and stored verdict ("missing": finished',
-        "without one). Warns about a completed or failed build, fix or review no round command processed.",
+        "Prints the stage (planning, building, in review, fix round N, Gate 2 pending or resolved, closed; qc or qc done for a",
+        'solo Run) and the next team command ("-" when none is certain), both from run.json, then',
+        'the Orca Tasks of the Run with their latest Dispatch, report path and stored verdict ("missing": finished',
+        "without one). Warns about a completed or failed build, fix or review no round command processed (a new build records a passed review).",
         "Usage: team status [feature] [--json]"
       ].join("\n"),
-      ["a task list Orca refuses", ...stateRefusals],
+      ["a task list Orca refuses", runRefusal, ...stateRefusals],
       "team status csv"
     )
   }
@@ -6732,7 +7108,7 @@ var startMissing = { "spec|role": "<spec|role> required" };
 
 // commands/task.spec.ts
 var taskFlags = {
-  title: optional("TEXT", "Task title (default: the ticket name or Goal, with the kind for a follow-up)"),
+  title: optional("TEXT", "Task title (default: the ticket name or the Goal's first clause, with the kind for a follow-up)"),
   deps: optional("ID,ID", "Tasks this one waits for")
 };
 var taskRefusals = [
@@ -6743,12 +7119,12 @@ var taskRefusals = [
 ];
 var task = buildCommand({
   loader: async () => (await Promise.resolve().then(() => (init_task_impl(), task_impl_exports))).runTask,
-  parameters: { flags: flags(taskFlags), positional: positional("spec", "path printed by team spec") },
+  parameters: { flags: flags(taskFlags), positional: positional("spec", "path printed by team spec, or its file name in specs/") },
   docs: {
     brief: "create the Orca Task",
     fullDescription: help2(
       "Create the Orca Task from what team spec generated (edits to the file are dropped) and record the Task facts in run.json. Prints the Task id.\nUsage: team task [feature] <spec> [flags]",
-      [...taskRefusals, ...stateRefusals],
+      [...taskRefusals, runRefusal, ...stateRefusals],
       "team task csv .team/csv/specs/01-builder.md"
     )
   }
@@ -6759,20 +7135,20 @@ var start3 = buildCommand({
   loader: async () => (await Promise.resolve().then(() => (init_start_impl(), start_impl_exports))).runStart,
   parameters: {
     flags: flags({ ...specFlags, ...taskFlags, terminal: terminalFlag }),
-    positional: positional("spec|role", "a role writes the spec first; a spec file is used as it is")
+    positional: positional("spec|role", "a role writes the spec first; a spec (a path or a file name in specs/) is used as it is")
   },
   docs: {
     brief: "spec + task + dispatch",
     fullDescription: help2(
       "spec, task and dispatch in one step; a spec that start wrote is removed when the Task is refused.\nUsage: team start [feature] <spec|role> [spec, task and dispatch flags]",
-      ["spec flags other than --reuse with an existing spec file", ...specRefusals, ...taskRefusals, ...dispatchRefusals, ...stateRefusals],
+      ["spec flags other than --reuse with an existing spec file", ...specRefusals, ...taskRefusals, ...dispatchRefusals, runRefusal, ...stateRefusals],
       'team start csv builder --catalog claude-work --ticket .team/csv/issues/01-export.md --selection "bounded port"'
     )
   }
 });
 
-// commands/task.rules.ts
-var taskMissing = { spec: "<spec> required" };
+// commands/app.ts
+init_task_rules();
 
 // commands/verify.spec.ts
 var verify2 = buildCommand({
@@ -6828,7 +7204,7 @@ var commands = {
   status: command(status, {}, { toggles: ["--json"] }),
   board: command(board, boardMissing),
   read: command(read3, {}),
-  close: command(close, {}, { toggles: ["--merge", "--remove-worktree", "--delete-branch"] }),
+  close: command(close, {}, { toggles: ["--merge", "--remove-worktree", "--delete-branch", "--stop-workers"] }),
   retry: command(retry, {}, { toggles: ["--fresh"] }),
   "pr-preflight": command(prPreflight, {}),
   verify: command(verify2, {}, { toggles: ["--reuse"] }),
@@ -6864,8 +7240,8 @@ function scanMessage(label, args, error) {
     return `${label}: unknown ${args.find((a) => a === `--${error.input}` || a.startsWith(`--${error.input}=`)) ?? error.input}`;
   }
   if (error instanceof AliasNotFoundError) {
-    const named = (missing("NAME") ?? missing("NAME|gate-id")) !== void 0;
-    return `${label}: unknown -${error.input}${named ? `; ${gateNameRule}` : ""}`;
+    const named2 = (missing("NAME") ?? missing("NAME|gate-id")) !== void 0;
+    return `${label}: unknown -${error.input}${named2 ? `; ${gateNameRule}` : ""}`;
   }
   if (error instanceof UnexpectedPositionalError) {
     return `${label}: unknown ${error.input}`;
