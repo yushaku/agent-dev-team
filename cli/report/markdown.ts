@@ -13,7 +13,7 @@ function answered(f: Finding) {
   return ` (${how}; not verified)`;
 }
 
-/** One line per finding, in the form `team-legacy` reads for the next round. */
+/** One line per finding. */
 function line(f: Finding) {
   const severity = f.severity === 'must' ? 'Must fix' : 'Should fix';
   const where = `${f.location}: ${flat(f.text)}`;

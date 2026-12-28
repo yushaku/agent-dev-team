@@ -18,7 +18,8 @@ const teamWorkspace = 'team-workspace';
 const teamAgents = 'team-agents';
 const teamRecords = 'team-records';
 const teamReport = 'team-report';
-const teamModules = [teamModule, teamWorkspace, teamAgents, teamRecords, teamReport];
+const teamChecks = 'team-checks';
+const teamModules = [teamModule, teamWorkspace, teamAgents, teamRecords, teamReport, teamChecks];
 /** A module imports itself and the shared ones (state, orca, config), never another module. */
 const moduleImports = (category) => ({
   from: { file: { categories: category } },
@@ -48,6 +49,7 @@ export default defineConfig(
         { category: teamAgents, pattern: 'agents/**' },
         { category: teamRecords, pattern: 'records/**' },
         { category: teamReport, pattern: 'report/**' },
+        { category: teamChecks, pattern: 'checks/**' },
         { category: 'tooling', pattern: toolingFiles },
       ],
     },

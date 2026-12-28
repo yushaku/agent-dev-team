@@ -1,0 +1,35 @@
+// `team close`: flags, help and refusals. The implementation is close.impl.ts.
+import { buildCommand } from '@stricli/core';
+import type { Context } from './context.ts';
+import { flags, help, stateRefusals, toggle } from './help.ts';
+
+export type CloseFlags = { readonly merge?: boolean; readonly 'remove-worktree'?: boolean; readonly 'delete-branch'?: boolean };
+
+export const close = buildCommand<CloseFlags, [], Context>({
+  loader: async () => (await import('./close.impl.ts')).runClose,
+  parameters: {
+    flags: flags({
+      merge: toggle('first merge the feature branch into the base branch (--no-ff) in the main checkout and verify there'),
+      'remove-worktree': toggle('remove the feature worktree'),
+      'delete-branch': toggle('with --remove-worktree: delete its branch too'),
+    }),
+  },
+  docs: {
+    brief: 'finish an accepted feature',
+    fullDescription: help(
+      [
+        'After the PO accepts the delivery: optional merge, release every recorded worker, board completed, optional',
+        'worktree removal; recorded as closed in run.json.',
+        'Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]]',
+      ].join('\n'),
+      [
+        '--delete-branch without --remove-worktree',
+        '--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree',
+        '--merge when the main checkout is not on the base branch or has uncommitted changes',
+        'a merge conflict (merge aborted), a verify that fails after the merge (merge kept); nothing is closed',
+        ...stateRefusals,
+      ],
+      'team close csv --remove-worktree',
+    ),
+  },
+});

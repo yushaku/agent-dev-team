@@ -4,7 +4,6 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { legacy } from '../commands/legacy.ts';
 import { scratch, team } from './fixture.ts';
 
 const MATERIAL = '--material';
@@ -28,8 +27,7 @@ const listedIn = (help: string) => (help.split('\nCOMMANDS\n')[1] ?? '').split('
 const unbriefed = (help: string) => (help.split('\nCOMMANDS\n')[1] ?? '').split('\n').flatMap((l) => /^ {2}([a-z-]+)\s*$/.exec(l)?.[1] ?? []);
 
 void test('every ported command declares a summary, flag help, refusals and an example', () => {
-  const unported = new Set(legacy.map((c) => c.name));
-  const ported = listedIn(run(['--help']).stdout).filter((name) => !unported.has(name));
+  const ported = listedIn(run(['--help']).stdout);
   assert.ok(ported.includes('gate'));
   assert.deepEqual(unbriefed(run(['--help']).stdout), []);
   for (const name of ported) {

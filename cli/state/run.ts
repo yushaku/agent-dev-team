@@ -27,7 +27,7 @@ export type Facts = {
 export type Links = { builds?: string[]; review?: string; fix?: string; dispatch?: string };
 type Work = Pick<Facts, 'ticket' | 'goal' | 'scope'>;
 /** `tier` is set only on the Dispatch that started its worker: a later one on that terminal runs the same model. */
-type Dispatch = Record<string, unknown> & { id: string; terminal?: string; n?: number; tier?: string };
+type Dispatch = Record<string, unknown> & { id: string; terminal?: string; n?: number; tier?: string; catalog?: string };
 export type Task = Record<string, unknown> & { spec: string; role: string; dispatches: Dispatch[] };
 
 const refuse = (what: string): never => {
@@ -52,7 +52,7 @@ const isRecord = (value: unknown) => value !== null && typeof value === 'object'
 const isDispatch = (value: unknown): value is Dispatch => {
   const d = object(value);
   const optional = (v: unknown, type: string) => v === undefined || typeof v === type;
-  return typeof d.id === 'string' && optional(d.terminal, 'string') && optional(d.tier, 'string') && optional(d.n, 'number');
+  return typeof d.id === 'string' && optional(d.terminal, 'string') && optional(d.tier, 'string') && optional(d.catalog, 'string') && optional(d.n, 'number');
 };
 const isTask = (value: unknown): value is Task => {
   const task = object(value);
@@ -72,7 +72,17 @@ export function dispatched(tasks: [string, Task][]) {
   return tasks.filter(([, t]) => t.dispatches.length > 0).toSorted(([, a], [, b]) => (a.dispatches.at(-1)?.n ?? 0) - (b.dispatches.at(-1)?.n ?? 0));
 }
 
-const lastOfRole = (tasks: [string, Task][], role: string) => dispatched(tasks).findLast(([, t]) => t.role === role);
+export const lastOfRole = (tasks: [string, Task][], role: string) => dispatched(tasks).findLast(([, t]) => t.role === role);
+
+/** The Task `ref` names, by ID or as the last dispatched one of a role, with its latest Dispatch. */
+export function dispatchOf(tasks: [string, Task][], command: string, ref: string) {
+  const [id = '', task] = tasks.find(([key]) => key === ref) ?? lastOfRole(tasks, ref) ?? [];
+  const dispatch = task?.dispatches.at(-1);
+  if (!task || !dispatch) {
+    throw new Refusal(`${command}: no Dispatch recorded for ${ref}`);
+  }
+  return { id, task, dispatch };
+}
 
 /** A Reviewer Task that reviews work: a retro or any other Reviewer Task never counts as a review (decision 20). */
 export const isReview = ([id, task]: [string, Task]) => task.role === 'reviewer' && ['review', 're-review'].includes(factsOf(task, `tasks.${id}`)?.kind ?? '');
@@ -185,6 +195,12 @@ export function factsOf(record: unknown, where: string): Facts | undefined {
   const { role, kind, round, cause, target, routing, output, ticket, goal, scope = null, selection = null, links } = f as Facts;
   const facts = { role, kind, round, cause, target, routing, refs: refs ?? [], output, ticket, goal, scope, selection };
   return valid ? { ...facts, ...(links ? { links } : {}) } : refuse(`${where} has malformed Task facts`);
+}
+
+/** `state` with `fields` set on Task `id`. */
+export function withTask(state: State, id: string, fields: Record<string, unknown>): State {
+  const tasks = object(state.tasks);
+  return { ...state, tasks: { ...tasks, [id]: { ...object(tasks[id]), ...fields } } };
 }
 
 /** Facts of the specs `team spec` wrote, by real path. */

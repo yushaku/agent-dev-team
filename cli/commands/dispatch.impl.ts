@@ -109,6 +109,7 @@ const logged = (file: string, dispatch: string) =>
       }
     });
 
+/** Returns the id of the new Dispatch. */
 export function dispatchTask(named: string | undefined, ref: string, flags: DispatchFlags) {
   checkFlags(flags);
   const { dir, project } = open(named);
@@ -154,10 +155,10 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
       const n = Math.max(0, ...all.flatMap(([, t]) => t.dispatches.map((d) => d.n ?? 0))) + 1;
       const task = all.find(([key]) => key === id)?.[1] ?? record;
       const started = terminal ? {} : { tier: routing.tier };
-      const sent = { id: dispatch, terminal: text(result.terminal) || terminal, agent, n, ...started };
+      const sent = { id: dispatch, terminal: text(result.terminal) || terminal, agent, catalog: routing.catalog, n, ...started };
       const dispatches = [...task.dispatches.filter((d) => d.id !== dispatch), sent];
-      // A new worker starts without the verdict of the last one.
-      const { verdict: _verdict, reason: _reason, ...rest } = task;
+      // A new worker starts without the verdict of the last one, and its report is not processed yet.
+      const { verdict: _verdict, reason: _reason, processed: _processed, ...rest } = task;
       const next_ = { ...latest, tasks: { ...object(latest.tasks), [id]: { ...rest, dispatches } } };
       return processed(next_, facts, dir, info.path);
     });
@@ -174,6 +175,7 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
   });
   mark('dispatch', info.run, { task: id, dispatch });
   say(JSON.stringify({ task: id, dispatch, terminal: result.terminal ?? null, next: result.next ?? null }));
+  return dispatch;
 }
 
 export function runDispatch(this: Context, flags: DispatchFlags, ref: string) {

@@ -2,6 +2,7 @@
 // the processed report on that Task. Nothing is read from a report's or a spec's text.
 import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { precheck } from '../checks/precheck.ts';
 import { object, text } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { type Finding, readFindings } from '../records/finding.ts';
@@ -12,7 +13,6 @@ import { dispatched, type Facts, factsOf, isReview, type Links, priorReviews, ru
 import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { open } from './feature.ts';
-import { legacyPrecheck } from './legacy.ts';
 import type { FixFlags } from './fix.spec.ts';
 import type { ReviewFlags, RoundFlags } from './review.spec.ts';
 import { refuseFill } from './spec.impl.ts';
@@ -21,15 +21,16 @@ import type { StartFlags } from './start.spec.ts';
 
 type Entry = [string, Task];
 
-function round(named: string | undefined) {
-  const { dir, feature, project } = open(named);
+/** The feature with its last build or fix and its last review. */
+export function round(named: string | undefined) {
+  const { dir, project } = open(named);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
   const order = dispatched(tasks);
   return {
     dir,
-    feature,
+    project,
     info,
     tasks,
     order,
@@ -40,7 +41,7 @@ function round(named: string | undefined) {
   };
 }
 
-function factsIn([id, task]: Entry) {
+export function factsIn([id, task]: Entry) {
   const facts = factsOf(task, `tasks.${id}`);
   if (!facts) {
     throw new Refusal(`run.json: ${id} has no Task facts`);
@@ -48,14 +49,15 @@ function factsIn([id, task]: Entry) {
   return facts;
 }
 
-const written = (path: string) =>
+/** Whether a worker wrote the report: it exists and is no prefilled one. */
+export const written = (path: string) =>
   existsSync(path) &&
   !readFileSync(path, 'utf8')
     .split('\n')
     .some((l) => l.startsWith(skeletonMark));
 
 /** Refuses unless `entry` was submitted with the verdict `want`. */
-function checkVerdict(what: string, entry: Entry, want: string) {
+export function checkVerdict(what: string, entry: Entry, want: string) {
   const [id, task] = entry;
   const got = text(task.verdict);
   if (got === want) {
@@ -112,13 +114,20 @@ function start(context: Context, command: string, role: string, links: Links, fl
 }
 
 /** The revision the next review starts from: the last passed review's, while it is in the branch. */
-function passed(order: Entry[], path: string) {
+export function passed(order: Entry[], path: string) {
   const entry = order.findLast((e) => isReview(e) && e[1].verdict === 'pass' && factsIn(e).target);
   if (!entry) {
     return { at: -1, base: '' };
   }
   const sha = commitOf(path, factsIn(entry).target ?? '');
   return { at: order.indexOf(entry), base: sha && isAncestor(path, sha, 'HEAD') ? shortOf(path, sha, 7) : '' };
+}
+
+/** Runs precheck of base...head: its lines go to stderr, the log is returned. Must lines do not stop a review. */
+function prechecked(at: ReturnType<typeof round>, base: string, head: string, ticket: string | null) {
+  const { log, text: lines } = precheck({ workspace: at.info.path, dir: at.dir, base, branch: at.base, at: head, ticket });
+  process.stderr.write(`${lines}\n`);
+  return log;
 }
 
 export function runReview(this: Context, flags: ReviewFlags) {
@@ -148,7 +157,7 @@ export function runReview(this: Context, flags: ReviewFlags) {
   const tickets = others.flatMap((f) => f.ticket ?? []);
   const more = tickets.map((t) => basename(t)).join(', ');
   const head = headOf(info.path);
-  const log = legacyPrecheck(at.feature, base, head);
+  const log = prechecked(at, base, head, facts.ticket);
   const range = `${base}...${shortOf(info.path, head, 7)}`;
   const report = facts.output;
   start(
@@ -243,7 +252,7 @@ export function runRereview(this: Context, flags: RoundFlags) {
   const prior = factsIn(review);
   const n = String(facts.round ?? 1);
   const head = headOf(info.path);
-  const log = legacyPrecheck(at.feature, passed(order, info.path).base || at.base, head);
+  const log = prechecked(at, passed(order, info.path).base || at.base, head, facts.ticket);
   start(
     this,
     'rereview',

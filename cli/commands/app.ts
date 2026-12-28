@@ -1,4 +1,4 @@
-// The Stricli application: the ported commands, plus a help-only entry for each command still in bin/team-legacy.
+// The Stricli application: every command of `team`.
 import {
   AliasNotFoundError,
   type ApplicationContext,
@@ -15,9 +15,11 @@ import {
 } from '@stricli/core';
 import { Refusal } from '../config/refusal.ts';
 import { hasState } from '../state/store.ts';
+import { accept } from './accept.spec.ts';
 import { agents } from './agents.spec.ts';
 import { boardMissing } from './board.rules.ts';
 import { board } from './board.spec.ts';
+import { close } from './close.spec.ts';
 import type { Context } from './context.ts';
 import { dispatchMissing } from './dispatch.rules.ts';
 import { dispatch } from './dispatch.spec.ts';
@@ -28,22 +30,29 @@ import { gate, gateActions } from './gate.spec.ts';
 import { fix } from './fix.spec.ts';
 import { initMissing } from './init.rules.ts';
 import { init } from './init.spec.ts';
-import { legacy } from './legacy.ts';
+import { prPreflight } from './pr-preflight.spec.ts';
+import { precheck } from './precheck.spec.ts';
+import { read } from './read.spec.ts';
 import { rereview } from './rereview.spec.ts';
+import { retry } from './retry.spec.ts';
 import { reviewMissing } from './review.rules.ts';
 import { review } from './review.spec.ts';
+import { solo } from './solo.spec.ts';
 import { specMissing } from './spec.rules.ts';
 import { spec } from './spec.spec.ts';
+import { status } from './status.spec.ts';
 import { submitMissing } from './submit.rules.ts';
 import { submit } from './submit.spec.ts';
 import { startMissing } from './start.rules.ts';
 import { start } from './start.spec.ts';
 import { taskMissing } from './task.rules.ts';
 import { task } from './task.spec.ts';
+import { verify } from './verify.spec.ts';
+import { whoami } from './whoami.spec.ts';
 
 /** By action ('' for a command without actions), then by the flag or positional that is missing. */
 type Missing = Partial<Record<string, Partial<Record<string, string>>>>;
-type Ported = {
+type Command = {
   route: ReturnType<typeof buildCommand<Context>> | typeof gate;
   missing: Missing;
   /** A route map's actions. */
@@ -54,13 +63,13 @@ type Ported = {
   toggles?: string[];
 };
 
-const command = (route: unknown, missing: Partial<Record<string, string>>, more: Partial<Ported> = {}): Ported => ({
-  route: route as Ported['route'],
+const command = (route: unknown, missing: Partial<Record<string, string>>, more: Partial<Command> = {}): Command => ({
+  route: route as Command['route'],
   missing: { '': missing },
   feature: true,
   ...more,
 });
-const ported: Partial<Record<string, Ported>> = {
+const commands: Partial<Record<string, Command>> = {
   init: command(init, initMissing, { feature: false, toggles: ['--here'] }),
   spec: command(spec, specMissing),
   task: command(task, taskMissing),
@@ -69,30 +78,27 @@ const ported: Partial<Record<string, Ported>> = {
   review: command(review, reviewMissing),
   fix: command(fix, {}),
   rereview: command(rereview, {}),
+  precheck: command(precheck, {}),
+  accept: command(accept, {}),
+  status: command(status, {}, { toggles: ['--json'] }),
   board: command(board, boardMissing),
+  read: command(read, {}),
+  close: command(close, {}, { toggles: ['--merge', '--remove-worktree', '--delete-branch'] }),
+  retry: command(retry, {}, { toggles: ['--fresh'] }),
+  'pr-preflight': command(prPreflight, {}),
+  verify: command(verify, {}, { toggles: ['--reuse'] }),
+  solo: command(solo, { role: '--role must be qc', goal: '--goal required' }, { feature: false }),
   submit: command(submit, submitMissing, { feature: false, toggles: ['--check'] }),
   gate: { route: gate, actions: gateActions, missing: gateMissing, feature: true },
   finding: { route: finding, actions: findingActions, missing: findingMissing, feature: true },
   agents: command(agents, {}, { feature: false, toggles: ['--json', '--check'] }),
+  whoami: command(whoami, {}, { feature: false }),
 };
 
-export const isPorted = (name: string) => Object.hasOwn(ported, name);
-
-/** Listed by `team --help` only: main.ts hands a legacy command to its script before Stricli sees it. */
-const listed = (brief: string) =>
-  buildCommand({
-    func: () => {
-      /* never routed to */
-    },
-    parameters: {},
-    docs: { brief },
-  });
+export const isCommand = (name: string) => Object.hasOwn(commands, name);
 
 const root = buildRouteMap({
-  routes: {
-    ...Object.fromEntries(legacy.map((c) => [c.name, listed(c.summary)])),
-    ...Object.fromEntries(Object.entries(ported).flatMap(([name, c]) => (c ? [[name, c.route]] : []))),
-  },
+  routes: Object.fromEntries(Object.entries(commands).flatMap(([name, c]) => (c ? [[name, c.route]] : []))),
   docs: {
     brief: 'worktrees, Tasks, workers, reports and gates of a team Run',
     fullDescription: [
@@ -111,7 +117,7 @@ const root = buildRouteMap({
 
 function scanMessage(label: string, args: string[], error: unknown) {
   const [name = '', action = ''] = label.split(' ');
-  const missing = (param: string) => ported[name]?.missing[action]?.[param];
+  const missing = (param: string) => commands[name]?.missing[action]?.[param];
   if (error instanceof FlagNotFoundError) {
     return `${label}: unknown ${args.find((a) => a === `--${error.input}` || a.startsWith(`--${error.input}=`)) ?? error.input}`;
   }
@@ -155,21 +161,7 @@ function application(label: string, args: string[]) {
 }
 
 const helpFlags = new Set(['--help', '-h', '--helpAll', '-H']);
-/** Toggles of the legacy commands, so `--help=` after one is still seen as a flag. */
-const legacyToggles = ['--json', '--check', '--merge', '--remove-worktree', '--delete-branch', '--here'];
-
-/** Flags of the legacy commands that take a value. */
-const legacyValues = new Set(
-  ['at', 'base', 'branch', 'catalog', 'from', 'goal', 'last', 'material', 'reason', 'remote', 'role', 'scope', 'summary', 'unreviewed'].map(
-    (flag) => `--${flag}`,
-  ),
-);
-
-const togglesOf = (name: string) => {
-  const own = ported[name]?.toggles ?? [];
-  const old = isPorted(name) ? [] : [...legacyToggles, ...(name === 'verify' ? ['--reuse'] : [])];
-  return new Set([...helpFlags, ...own, ...old]);
-};
+const togglesOf = (name: string) => new Set([...helpFlags, ...(commands[name]?.toggles ?? [])]);
 
 /**
  * Stricli reads `--help=` as a request for help, and a value given to any flag that takes none would be read
@@ -177,7 +169,7 @@ const togglesOf = (name: string) => {
  */
 export function refuseToggleValues(name: string, args: string[]) {
   const toggles = togglesOf(name);
-  const valued = isPorted(name) ? (arg: string) => /^--[a-z-]{2,}$/i.test(arg) && !toggles.has(arg) : (arg: string) => legacyValues.has(arg);
+  const valued = (arg: string) => /^--[a-z-]{2,}$/i.test(arg) && !toggles.has(arg);
   let awaiting = false;
   for (const arg of args) {
     const [, flag] = /^(--?[a-z-]+)=/i.exec(arg) ?? [];
@@ -220,7 +212,7 @@ function isFeature(name: string) {
 
 /** `[feature]` comes first, which Stricli cannot express: take it out, then check a route map's action. */
 function route(name: string, args: string[]) {
-  const { actions, feature: takesFeature } = ported[name] ?? { feature: false };
+  const { actions, feature: takesFeature } = commands[name] ?? { feature: false };
   const toggles = togglesOf(name);
   const [first = ''] = args;
   const help = normalize(args, toggles).some((a) => helpFlags.has(a));
@@ -237,9 +229,9 @@ function route(name: string, args: string[]) {
   return { feature, inputs: [name, ...rest], label: actions ? `${name} ${action ?? ''}` : name };
 }
 
-/** Runs a ported command, or prints `team --help` when `argv` asks for it. */
+/** Runs a command, or prints `team --help` when `argv` asks for it. */
 export async function runApp([name = '', ...args]: string[], stdout: NodeJS.WritableStream = process.stdout) {
-  const { feature, inputs, label } = isPorted(name) ? route(name, args) : { feature: undefined, inputs: [name], label: name };
+  const { feature, inputs, label } = isCommand(name) ? route(name, args) : { feature: undefined, inputs: [name], label: name };
   const app = application(label, inputs);
   const streams: ApplicationContext['process'] = { stdout, stderr: process.stderr };
   const context: ApplicationContext & Context = { process: streams, feature };

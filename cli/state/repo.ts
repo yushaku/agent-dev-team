@@ -10,6 +10,10 @@ function git(...args: string[]) {
   return r.stdout.trimEnd();
 }
 
+/** Git in `cwd`, for a caller that reads the exit code itself. Paths come unquoted. */
+export const gitIn = (cwd: string, ...args: string[]) =>
+  spawnSync('git', ['-C', cwd, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 256 << 20 });
+
 export const mainCheckout = () => dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
 /** The commit `name` stands for in `cwd`, or '' when it is none. */
 export function commitOf(cwd: string, name: string) {

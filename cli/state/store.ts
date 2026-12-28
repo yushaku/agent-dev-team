@@ -41,7 +41,8 @@ export function updateState(dir: string, change: (state: State) => State) {
   });
 }
 
-function real(path: string) {
+/** `path` with its symlinks resolved; as given when it does not exist. */
+export function real(path: string) {
   try {
     return realpathSync(path);
   } catch {

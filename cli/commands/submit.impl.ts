@@ -1,16 +1,18 @@
 // The worker's end: check the report, compute or take the verdict, store it, then tell the Orchestrator.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
-import { object, parse, text } from '../config/json.ts';
+import { basename, dirname, relative, resolve } from 'node:path';
+import { isGreen, verifyLog } from '../checks/verify.ts';
+import { object, text } from '../config/json.ts';
+import { type Project, readProject } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
+import { identity } from '../orca/identity.ts';
 import { type Finding, readFindings } from '../records/finding.ts';
 import { axisLines, bodyOf, rewrite, sections, written } from '../report/markdown.ts';
 import { givenVerdict, isRole, reviewerVerdict, type Role, rolesNamed, scoped, typedVerdict, unanswered, type VerdictFlags } from '../report/verdict.ts';
-import { dirtyOf, headOf, shortOf } from '../state/repo.ts';
+import { dirtyOf, headOf } from '../state/repo.ts';
 import { factsOf, priorReviews, runInfo, tasksOf } from '../state/run.ts';
 import { hasState, readState, type State, updateState } from '../state/store.ts';
-import { legacyOutput, verifiedGreen } from './legacy.ts';
 import { note, say } from './output.ts';
 import { isFile, refuseFill } from './spec.impl.ts';
 import type { SubmitFlags } from './submit.spec.ts';
@@ -63,7 +65,7 @@ const verdictLine = (word: string, reason: string) => (word ? `${word}.${reason 
 type Git = { path: string; head: string; dirty: string };
 
 /** What a computed or passing word needs: an implemented Builder, a passing Reviewer. */
-function proofErrors(word: string, git: Git, dir: string, findings: Finding[]) {
+function proofErrors(word: string, git: Git, dir: string, project: Project, findings: Finding[]) {
   const errors: string[] = [];
   if (word === 'implemented') {
     const open = unanswered(findings).map((f) => f.id);
@@ -75,8 +77,8 @@ function proofErrors(word: string, git: Git, dir: string, findings: Finding[]) {
     }
   }
   if (word === 'implemented' || word === 'pass') {
-    const log = join(dir, 'logs', `verify-${shortOf(git.path, git.head)}.log`);
-    if (!verifiedGreen(git.path, log)) {
+    const log = verifyLog(dir, git.path);
+    if (!isGreen(log, project)) {
       errors.push(`${word} needs a green verify at HEAD: run team verify${word === 'pass' ? ' --reuse' : ''} (no ok ${log})`);
     }
   }
@@ -109,7 +111,7 @@ function evaluate(state: State, report: Report, flags: VerdictFlags) {
   const reason = given?.reason ?? '';
   const previous = verdictLine(text(record.verdict), text(record.reason));
   const git = { path: info.path, head: headOf(info.path), dirty: dirtyOf(info.path).join(',') };
-  const errors = [...textErrors(report, previous), ...proofErrors(word, git, dir, findings)];
+  const errors = [...textErrors(report, previous), ...proofErrors(word, git, dir, readProject(dirname(dir)), findings)];
   if (errors.length > 0) {
     throw new Refusal(`${errors.map((e) => `submit: ${e}`).join('\nteam: ')}\nteam: submit: fix ${report.path} and run it again`);
   }
@@ -120,7 +122,7 @@ function evaluate(state: State, report: Report, flags: VerdictFlags) {
 }
 
 function session(from: string | undefined) {
-  const id = from ?? text(object(parse(legacyOutput(['whoami']))).session);
+  const id = from ?? identity().session;
   if (!id) {
     throw new Refusal('submit: no Orca session found here; pass --from <the orca_session_id from your preamble>');
   }

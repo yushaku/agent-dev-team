@@ -33,7 +33,7 @@ type Run = { dir: string; run: string; routingLog: string; path: string; branch:
 
 export function render(facts: Facts, flags: SpecFlags, project: Project, run: Run, number: string) {
   const work = facts.ticket ? [`Ticket: ${facts.ticket}`] : [`Goal: ${facts.goal ?? ''}`, `Scope: ${facts.scope ?? ''}`];
-  const evidence = `${project.verify || 'the acceptance checks of this Task'}${project.serial ? ` (serial: ${project.serial})` : ''}`;
+  const evidence = `${project.verify.join('; ') || 'the acceptance checks of this Task'}${project.serial ? ` (serial: ${project.serial})` : ''}`;
   return [
     `Role: ${facts.role}`,
     `Run: ${run.run}`,

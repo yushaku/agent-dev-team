@@ -1,7 +1,7 @@
 // `.team` and config `worktree_links` linked into a feature worktree, hidden from its git status.
-import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { gitIn } from '../state/repo.ts';
 
 const linked = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 
@@ -17,24 +17,36 @@ function linkInto(source: string, target: string) {
   symlinkSync(source, target);
 }
 
-const git = (cwd: string, ...args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
-
 /** A ".team/" ignore line matches a directory, not the symlink, and an untracked link would block `git worktree remove`. */
 function exclude(worktree: string, names: string[]) {
-  const file = join(git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir').stdout.trim(), 'info/exclude');
   for (const name of names) {
-    if (linked(join(worktree, name))?.isSymbolicLink() && git(worktree, 'check-ignore', '-q', name).status !== 0) {
-      mkdirSync(dirname(file), { recursive: true });
-      appendFileSync(file, `/${name}\n`);
+    if (linked(join(worktree, name))?.isSymbolicLink()) {
+      ignore(worktree, name);
     }
   }
 }
 
+/** Adds `name` to info/exclude unless git ignores it already. */
+export function ignore(checkout: string, name: string) {
+  if (gitIn(checkout, 'check-ignore', '-q', name).status === 0) {
+    return;
+  }
+  const file = join(gitIn(checkout, 'rev-parse', '--path-format=absolute', '--git-common-dir').stdout.trim(), 'info/exclude');
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `/${name}\n`);
+}
+
+const namesOf = (links: string[]) => ['.team', ...links.filter(Boolean)];
+
+/** Hides the links of a worktree from its git status, also those added since `team init`. */
+export const hideLinks = (worktree: string, links: string[]) => {
+  exclude(worktree, namesOf(links));
+};
+
 /** Existing paths in the worktree stay. */
 export function linkWorktree(main: string, worktree: string, links: string[]) {
-  const names = ['.team', ...links.filter(Boolean)];
-  for (const name of names) {
+  for (const name of namesOf(links)) {
     linkInto(join(main, name), join(worktree, name));
   }
-  exclude(worktree, names);
+  hideLinks(worktree, links);
 }

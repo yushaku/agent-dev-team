@@ -1,17 +1,18 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { object, parse, text } from '../config/json.ts';
+import { object, text } from '../config/json.ts';
 import { type Project, readProject } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
+import { identity } from '../orca/identity.ts';
 import { branchOf, mainCheckout, toplevel } from '../state/repo.ts';
-import { createState, featureDir, hasState, readState, teamDir } from '../state/store.ts';
+import { createState, featureDir, hasState, readState, type State, teamDir } from '../state/store.ts';
 import { linkWorktree } from '../workspace/links.ts';
 import { claudeWriteCheck } from '../workspace/sandbox.ts';
+import { tryBoard } from './board.impl.ts';
 import type { Context } from './context.ts';
 import { initMissing } from './init.rules.ts';
 import type { InitFlags } from './init.spec.ts';
-import { legacyOutput } from './legacy.ts';
 import { mark, note, say } from './output.ts';
 
 const usesClaude = (project: Project) => Object.values(project.catalog).some((entry) => object(entry).agent === 'claude' && object(entry).enabled !== false);
@@ -28,7 +29,7 @@ function reuse(main: string, dir: string, project: Project) {
   if (usesClaude(project)) {
     claudeWriteCheck(main);
   }
-  say(JSON.stringify(state, null, 2));
+  return state;
 }
 
 function createWorktree(main: string, feature: string, branch: string, base: string) {
@@ -42,24 +43,18 @@ function createWorktree(main: string, feature: string, branch: string, base: str
 
 /** This session's Orca identity, as `team whoami` reports it. */
 function coordinator() {
-  const me = object(parse(legacyOutput(['whoami'])));
-  const terminal = text(me.terminal);
-  const session = text(me.session);
+  const { terminal, session, agent, kind } = identity();
   if (!terminal && !session) {
     return 'FILL: receiver identity and surface; team found no Orca identity in this environment';
   }
-  return `${text(me.agent) || '?'} ${text(me.kind) || '?'}, terminal ${terminal || 'none'}, orca_session_id:${session || 'unknown'} (team whoami)`;
+  return `${agent ?? '?'} ${kind ?? '?'}, terminal ${terminal ?? 'none'}, orca_session_id:${session ?? 'unknown'} (team whoami)`;
 }
 
-function setBoard(selector: string) {
-  try {
-    orcaCall(['worktree', 'set', '--worktree', selector, '--workspace-status', 'in-progress']);
-  } catch {
-    note('team: could not set board status (non-fatal)');
-  }
-}
+type Handoff = { next: string; skills: string };
+const planned: Handoff = { next: 'grill-with-docs, to-spec, to-tickets', skills: 'orchestrator, orchestration; orca-cli only when a step needs it' };
 
-export function runInit(this: Context, flags: InitFlags, feature: string) {
+/** The state of the feature's Run, created unless it exists. `handoff` words the first handoff.md. */
+export function ensureRun(flags: InitFlags, feature: string, { next, skills } = planned): State {
   if (!feature || feature.startsWith('-')) {
     throw new Refusal(`init: ${initMissing.feature}`);
   }
@@ -71,8 +66,7 @@ export function runInit(this: Context, flags: InitFlags, feature: string) {
   const dir = featureDir(feature);
   const project = readProject(teamDir());
   if (hasState(feature)) {
-    reuse(main, dir, project);
-    return;
+    return reuse(main, dir, project);
   }
   const base = flags.base || project.base;
   const path = here ? toplevel() : createWorktree(main, feature, flags.branch || `feat/${feature}`, base);
@@ -113,16 +107,20 @@ export function runInit(this: Context, flags: InitFlags, feature: string) {
       `- Run: ${run}. Routing log: routing.jsonl. State: run.json (bin/team).`,
       '- Stage: planning.',
       `- Tasks: see \`team status ${feature}\`.`,
-      '- Next: grill-with-docs, to-spec, to-tickets.',
-      '- Skills: orchestrator, orchestration; orca-cli only when a step needs it.',
+      `- Next: ${next}.`,
+      `- Skills: ${skills}.`,
       '',
     ];
     writeFileSync(handoff, lines.join('\n'));
   }
-  setBoard(selector);
+  tryBoard(selector, 'in-progress');
   if (!here && realpathSync(path) !== realpathSync(process.cwd())) {
     note(`team: workers start in ${path}. This session can stay where it is and keep running team commands;`);
     note('team: to move coordination there, write handoff.md and start a new coordinator session there.');
   }
-  say(JSON.stringify(state, null, 2));
+  return state;
+}
+
+export function runInit(this: Context, flags: InitFlags, feature: string) {
+  say(JSON.stringify(ensureRun(flags, feature), null, 2));
 }
