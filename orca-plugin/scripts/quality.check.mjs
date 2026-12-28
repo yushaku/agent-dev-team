@@ -72,6 +72,12 @@ test('ESLint rejects unsafe types, invalid imports, architecture violations and 
       "import { test } from 'node:test'; import assert from 'node:assert/strict'; test('empty', () => { String(1); }); test('real', () => { assert.ok(true); });",
       'sonarjs/assertions-in-tests',
     ],
+    ...[
+      ['team/state/run.ts', '../workspace/links.ts', 'linkWorktree'],
+      ['team/state/run.ts', '../agents/table.ts', 'table'],
+      ['team/agents/check.ts', '../workspace/links.ts', 'linkWorktree'],
+      ['team/workspace/links.ts', '../agents/table.ts', 'table'],
+    ].map(([file, from, name]) => [file, `import { ${name} } from '${from}'; export { ${name} };`, 'boundaries/dependencies']),
     ['dashboard-web/js/md.js', '// eslint' + '-disable-next-line no-undef\nmissingFunction();', 'no-undef'],
   ];
   await Promise.all(

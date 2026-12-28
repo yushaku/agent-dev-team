@@ -68,17 +68,17 @@ void test('team gate --help shows flags, refusals and an example', () => {
   }
 });
 
-void test('a legacy command --help prints its own block, spec with the spec flags', () => {
-  const { status, stdout } = run(['spec', '--help']);
+void test('a legacy command --help prints its own block', () => {
+  const { status, stdout } = run(['review', '--help']);
   assert.equal(status, 0);
-  assert.match(stdout, /spec \[feature\] <role>[\s\S]*--catalog ALIAS/);
-  assert.doesNotMatch(stdout, /rereview/);
+  assert.match(stdout, /review \[feature\] --catalog A/);
+  assert.doesNotMatch(stdout, /fix \[feature\]/);
 });
 
 void test('an unported command runs the legacy script with the same argv and exit code', () => {
-  const { status, stderr } = run(['agents', 'bogus value']);
+  const { status, stderr } = run(['submit', '--bogus']);
   assert.equal(status, 1);
-  assert.equal(stderr, 'team: agents: unknown bogus value\n');
+  assert.equal(stderr, 'team: submit: unknown --bogus\n');
 });
 
 void test('an unknown command is refused with the command list and never reaches legacy', () => {

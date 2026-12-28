@@ -1,13 +1,17 @@
 // `team`: routes argv to the Stricli application or to bin/team-legacy.
-import { isPorted, runApp } from './commands/app.ts';
+import { isPorted, refuseToggleValues, runApp } from './commands/app.ts';
 import { legacy, legacyHelp, runLegacy } from './commands/legacy.ts';
 
 const helpWords = new Set(['help', '--help', '-h']);
 
 async function main([name = 'help', ...args]: string[]) {
+  refuseToggleValues('team', [name]);
+  refuseToggleValues(name, args);
   if (helpWords.has(name)) {
     await runApp(['--help']);
-  } else if (isPorted(name)) {
+    return;
+  }
+  if (isPorted(name)) {
     await runApp([name, ...args]);
   } else if (!legacy.some((c) => c.name === name)) {
     process.stderr.write(`team: unknown command ${name}\n`);

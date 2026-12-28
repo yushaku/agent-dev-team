@@ -11,4 +11,11 @@ function git(...args: string[]) {
 }
 
 export const mainCheckout = () => dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
+/** The commit `name` stands for in `cwd`, or '' when it is none. */
+export function commitOf(cwd: string, name: string) {
+  const r = spawnSync('git', ['-C', cwd, 'rev-parse', '-q', '--verify', `${name}^{commit}`], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : '';
+}
+
+export const branchOf = (cwd: string) => git('-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
 export const toplevel = () => git('rev-parse', '--show-toplevel');

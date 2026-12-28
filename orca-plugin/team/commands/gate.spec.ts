@@ -2,26 +2,11 @@
 import { buildCommand, buildRouteMap } from '@stricli/core';
 import type { Context } from './context.ts';
 import { gateNameRule } from './gate.rules.ts';
+import { flags, help, optional, positional, stateRefusals, value } from './help.ts';
 
 export type OpenFlags = { readonly material: string; readonly question?: string; readonly task?: string; readonly options?: string };
 export type ResolveFlags = { readonly answer: string };
 
-/** Flags without a prototype: Stricli looks a flag up by name, so `--constructor` would otherwise pass as one. */
-const flags = <T extends object>(declared: T) => Object.assign(Object.create(null) as T, declared);
-
-/** A flag taking one value; `app.ts` words the error of a missing required one. */
-const value = (placeholder: string, brief: string) => ({ kind: 'parsed', parse: String, placeholder, brief }) as const;
-const optional = (placeholder: string, brief: string) => ({ ...value(placeholder, brief), optional: true }) as const;
-
-const positional = (placeholder: string, brief: string) => ({ kind: 'tuple', parameters: [{ parse: String, placeholder, brief }] }) as const;
-
-const help = (summary: string, refusals: string[], example: string) =>
-  [summary, '', 'Refused:', ...[...refusals, ...anyRefusals].map((r) => `  - ${r}`), '', 'Example:', `  ${example}`].join('\n');
-
-const anyRefusals = [
-  'no run.json for the feature, malformed gates in it, a config.yaml outside the YAML subset',
-  'an unknown flag or argument, a flag given twice',
-];
 const openRefusals = [`open: no NAME (${gateNameRule}), no --material, no Task in run.json, a --task not in run.json, or an open gate of the same NAME`];
 const resolveRefusals = [`resolve: no NAME or id (${gateNameRule}), no --answer, or no open gate of that NAME or id`];
 const openExample = 'team gate open gate1 --material .team/csv/spec.md';
@@ -39,7 +24,7 @@ const open = buildCommand<OpenFlags, [string], Context>({
   },
   docs: {
     brief: 'create the gate on a Task, material path in its question',
-    fullDescription: help('Create the gate on a Task, material path in its question.', openRefusals, openExample),
+    fullDescription: help('Create the gate on a Task, material path in its question.', [...openRefusals, ...stateRefusals], openExample),
   },
 });
 
@@ -51,7 +36,11 @@ const resolve = buildCommand<ResolveFlags, [string], Context>({
   },
   docs: {
     brief: "pass the PO's answer and close the latest open gate of that name",
-    fullDescription: help("Pass the PO's answer and close the latest open gate of that name.", resolveRefusals, 'team gate resolve gate1 --answer approved'),
+    fullDescription: help(
+      "Pass the PO's answer and close the latest open gate of that name.",
+      [...resolveRefusals, ...stateRefusals],
+      'team gate resolve gate1 --answer approved',
+    ),
   },
 });
 
@@ -60,7 +49,7 @@ const list = buildCommand<Record<string, never>, [], Context>({
   parameters: { flags: flags({}) },
   docs: {
     brief: 'status, name, gate id, Task and material of every gate',
-    fullDescription: help('Print status, name, gate id, Task and material of every gate.', [], 'team gate list'),
+    fullDescription: help('Print status, name, gate id, Task and material of every gate.', stateRefusals, 'team gate list'),
   },
 });
 
@@ -72,7 +61,7 @@ export const gate = buildRouteMap({
     brief: 'PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself)',
     fullDescription: help(
       'PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself).\nUsage: team gate [feature] <open|resolve|list> ...',
-      [...openRefusals, ...resolveRefusals, 'no action or an unknown action'],
+      [...openRefusals, ...resolveRefusals, 'no action or an unknown action', ...stateRefusals],
       openExample,
     ),
   },

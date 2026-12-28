@@ -13,6 +13,14 @@ const testFiles = ['**/*.test.*', 'tests/**', 'ledger/tests/**', 'team/tests/**'
 const toolingFiles = ['scripts/**', '*.config.mjs'];
 const teamCommand = 'team-command';
 const teamModule = 'team-module';
+const teamWorkspace = 'team-workspace';
+const teamAgents = 'team-agents';
+const teamModules = [teamModule, teamWorkspace, teamAgents];
+/** A module imports itself and the shared ones (state, orca, config), never another module. */
+const moduleImports = (category) => ({
+  from: { file: { categories: category } },
+  allow: { to: { file: { categories: [...new Set([category, teamModule, 'ledger'])] } } },
+});
 
 export default defineConfig(
   {
@@ -36,6 +44,8 @@ export default defineConfig(
         { category: 'team-entry', pattern: 'team/main.ts' },
         { category: teamCommand, pattern: 'team/commands/**' },
         { category: teamModule, pattern: ['team/state/**', 'team/orca/**', 'team/config/**'] },
+        { category: teamWorkspace, pattern: 'team/workspace/**' },
+        { category: teamAgents, pattern: 'team/agents/**' },
         { category: 'tooling', pattern: toolingFiles },
       ],
     },
@@ -67,15 +77,15 @@ export default defineConfig(
           policies: [
             {
               from: { file: { categories: 'test' } },
-              allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger', teamCommand, teamModule] } } },
+              allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger', teamCommand, ...teamModules] } } },
             },
-            { from: { file: { categories: 'team-entry' } }, allow: { to: { file: { categories: [teamCommand, teamModule] } } } },
+            { from: { file: { categories: 'team-entry' } }, allow: { to: { file: { categories: [teamCommand, ...teamModules] } } } },
             {
               from: { file: { categories: teamCommand } },
-              allow: { to: { file: { categories: [teamCommand, teamModule, 'ledger'] } } },
+              allow: { to: { file: { categories: [teamCommand, ...teamModules, 'ledger'] } } },
             },
-            // Modules never import commands. A new module (records, report, ...) is its own category that may import only these.
-            { from: { file: { categories: teamModule } }, allow: { to: { file: { categories: [teamModule, 'ledger'] } } } },
+            // Modules never import commands. A new module (records, report, ...) is its own category.
+            ...teamModules.map((category) => moduleImports(category)),
             { from: { file: { categories: 'panel' } }, allow: { to: { file: { categories: 'panel' } } } },
             { from: { file: { categories: 'worker' } }, allow: { to: { file: { categories: ['worker', 'ledger'] } } } },
             { from: { file: { categories: 'ledger' } }, allow: { to: { file: { categories: 'ledger' } } } },

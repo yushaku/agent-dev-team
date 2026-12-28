@@ -1,27 +1,16 @@
 // PO gates as Orca decision gates (the dashboard measures gate wait), recorded in run.json.
-import { join } from 'node:path';
 import { object, text } from '../../ledger/json.ts';
-import { loadConfig } from '../config/load.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
 import { gateRecords } from '../state/gates.ts';
-import { featureDir, hasState, inferFeature, readState, teamDir, updateState } from '../state/store.ts';
+import { readState, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
+import { open } from './feature.ts';
 import { gateMissing, gateName, gateNameRule } from './gate.rules.ts';
 import type { OpenFlags, ResolveFlags } from './gate.spec.ts';
+import { say } from './output.ts';
 
 const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-const say = (line: string) => process.stdout.write(line + '\n');
-
-/** The feature's directory; reads config.yaml first, so a bad one is refused by every command. */
-function directory(named: string | undefined) {
-  loadConfig(join(teamDir(), 'config.yaml'));
-  const feature = named ?? inferFeature();
-  if (!hasState(feature)) {
-    throw new Refusal(`no ${featureDir(feature)}/run.json; run: team init ${feature} --objective ...`);
-  }
-  return featureDir(feature);
-}
 
 function gateId(result: unknown) {
   const r = object(result);
@@ -40,7 +29,7 @@ function checkName(action: string, name: string) {
 }
 
 export function openGate(this: Context, flags: OpenFlags, name: string) {
-  const dir = directory(this.feature);
+  const dir = open(this.feature).dir;
   if (!name) {
     throw new Refusal(`gate open: ${gateMissing.open.NAME}`);
   }
@@ -75,7 +64,7 @@ export function openGate(this: Context, flags: OpenFlags, name: string) {
 }
 
 export function resolveGate(this: Context, { answer }: ResolveFlags, key: string) {
-  const dir = directory(this.feature);
+  const dir = open(this.feature).dir;
   if (!key) {
     throw new Refusal(`gate resolve: ${gateMissing.resolve['NAME|gate-id']}`);
   }
@@ -98,7 +87,7 @@ export function resolveGate(this: Context, { answer }: ResolveFlags, key: string
 }
 
 export function listGates(this: Context) {
-  for (const g of gateRecords(readState(directory(this.feature)))) {
+  for (const g of gateRecords(readState(open(this.feature).dir))) {
     say([g.status, g.name, g.id, g.task, g.material].join('\t'));
   }
 }

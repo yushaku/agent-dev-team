@@ -18,12 +18,26 @@ export function readState(dir: string): State {
   return object(parse(readFileSync(stateFile(dir), 'utf8')));
 }
 
+function write(dir: string, state: State) {
+  const tmp = `${stateFile(dir)}.tmp.${String(process.pid)}`;
+  writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
+  renameSync(tmp, stateFile(dir));
+}
+
+/** The first run.json of a feature; a run.json that appeared meanwhile is kept and refused. */
+export function createState(dir: string, state: State) {
+  withLock(dir, () => {
+    if (existsSync(stateFile(dir))) {
+      throw new Refusal(`${stateFile(dir)} appeared while creating the Run (${text(state.run)}); it was not overwritten`);
+    }
+    write(dir, state);
+  });
+}
+
 /** Read-modify-write under the feature's lock, then an atomic rename. A `change` that throws writes nothing. */
 export function updateState(dir: string, change: (state: State) => State) {
   withLock(dir, () => {
-    const tmp = `${stateFile(dir)}.tmp.${String(process.pid)}`;
-    writeFileSync(tmp, JSON.stringify(change(readState(dir)), null, 2) + '\n');
-    renameSync(tmp, stateFile(dir));
+    write(dir, change(readState(dir)));
   });
 }
 

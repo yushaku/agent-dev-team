@@ -26,9 +26,9 @@ case "$1 $2" in
     c=$(grep -c task-create "$FAKE_LOG"); echo "{\"ok\":true,\"result\":{\"taskId\":\"task_$c\",\"status\":\"ready\"}}";;
   "orchestration worker-start")
     [ -n "${FAKE_FAIL_START:-}" ] && { echo '{"ok":false,"error":{"code":"launch_failed"}}'; exit 1; }
-    task=""; agent=""; while [ $# -gt 0 ]; do case $1 in --task) task=$2;; --agent) agent=$2;; esac; shift; done
+    task=""; agent=""; term=""; while [ $# -gt 0 ]; do case $1 in --task) task=$2;; --agent) agent=$2;; --terminal) term=$2;; esac; shift; done
     c=$(grep -c worker-start "$FAKE_LOG")
-    echo "{\"ok\":true,\"result\":{\"dispatchId\":\"ctx_$c\",\"taskId\":\"$task\",\"runId\":\"run_test1\",\"state\":\"ready\",\"agent\":\"${agent:-claude}\",\"terminal\":\"term_$c\",\"next\":\"end turn\"}}";;
+    echo "{\"ok\":true,\"result\":{\"dispatchId\":\"ctx_$c\",\"taskId\":\"$task\",\"runId\":\"run_test1\",\"state\":\"ready\",\"agent\":\"${agent:-claude}\",\"terminal\":\"${term:-term_$c}\",\"next\":\"end turn\"}}";;
   "orchestration task-list") echo '{"ok":true,"result":{"tasks":[{"id":"task_1","status":"completed","title":"builder: one"},{"id":"task_2","status":"dispatched","title":"reviewer: two"}],"runId":"run_test1"}}';;
   "worktree set") echo '{"ok":true,"result":{}}';;
   "worktree rm") echo '{"ok":true,"result":{}}';;
@@ -145,14 +145,16 @@ check "npm cache: a writable cache set in npmrc is kept" '[ -z "$got" ]'
 chmod 755 "$tmp/ro/.npm"
 
 # spec
-s1=$("$team" spec csv builder --catalog claude-work)
+s1=$("$team" spec csv builder --catalog claude-work --selection x --goal g --scope s)
 check "spec numbers from 01" '[ "$s1" = "$F/specs/01-builder.md" ]'
 check "spec fills Run" 'grep -qx "Run: run_test1" "$s1"'
 check "spec resolves catalog" 'grep -q "\"agent\":\"claude\",\"model\":\"sonnet\",\"effort\":\"medium\"" "$s1"'
 check "spec fills verify" 'grep -q "Evidence: npm test; npm run lint" "$s1"'
 check "Spec line says none without spec.md" 'grep -qx "Spec: none (no to-spec for this feature)" "$s1"'
 check "spec fills Output" 'grep -q "Output: $F/reports/01-builder.md" "$s1"'
-check "spec leaves FILL for judgment" 'grep -q FILL: "$s1"'
+check "a team-written spec has no FILL line" '! grep -q FILL: "$s1"'
+"$team" spec csv builder --catalog claude-work >/dev/null 2>"$tmp/err"
+check "spec refuses missing judgment fields by flag name" '[ $? -ne 0 ] && grep -q "missing --selection, --goal, --scope" "$tmp/err"'
 check "spec takes tier from models.tiers" 'grep -q "Routing: {\"tier\":\"work\",\"catalog\":\"claude-work\"" "$s1"'
 "$team" spec csv builder --kind fix >/dev/null 2>&1
 check "fix spec without round refused" '[ $? -ne 0 ]'
@@ -167,10 +169,9 @@ check "disabled alias refused" '[ $? -ne 0 ] && grep -q disabled "$tmp/err"'
 check "refused specs leave no file" '[ "$(ls "$F/specs" | wc -l | tr -d " ")" = 1 ]'
 
 # task validation
-"$team" task csv "$s1" --title one >/dev/null 2>"$tmp/err"
-check "task refuses FILL lines" '[ $? -ne 0 ] && grep -q "unresolved FILL" "$tmp/err"'
-sed -i '' 's/FILL:[^\n]*/done/' "$s1"
+sed -i '' 's/^Selection: .*/Selection: FILL: by hand/' "$s1"
 t1=$("$team" task csv "$s1" --title one 2>"$tmp/err")
+check "task never reads the spec file" 'grep -qx "Selection: x" "$s1"'
 check "task marks Run and Task" 'grep -qx "{\"team\":\"task\",\"run\":\"run_test1\",\"task\":\"task_1\"}" "$tmp/err"'
 check "task returns task id" '[ "$t1" = task_1 ]'
 check "task title has role prefix" 'grep -q -- "--task-title builder: one" "$FAKE_LOG"'
@@ -192,7 +193,7 @@ check "run.json records dispatch terminal" '[ "$(jq -r ".tasks.task_1.dispatches
 # reviewer: own session, higher tier; the same agent is fine
 s2=$("$team" spec csv reviewer --catalog codex-work 2>"$tmp/err")
 check "reviewer at the Builder's tier refused at spec" '[ -z "$s2" ] && grep -q "not above the Builder" "$tmp/err"'
-s3=$("$team" spec csv reviewer --catalog claude-top --name alt); sed -i '' 's/FILL:[^\n]*/done/' "$s3"
+s3=$("$team" spec csv reviewer --catalog claude-top --name alt --selection x --goal g --scope s)
 "$team" start csv "$s3" --title three --terminal term_1 >/dev/null 2>"$tmp/err"
 check "reviewer in the Builder's terminal refused" '[ $? -ne 0 ] && grep -q "Builder.s session" "$tmp/err"'
 d=$("$team" start csv "$s3" --title three)
@@ -200,7 +201,7 @@ check "reviewer on the Builder's agent at a higher tier dispatches" '[ "$(jq -r 
 check "spec Peers lists builder dispatch" 'grep -q "Peers: task_1 builder dispatch:ctx_1" "$s3"'
 
 # follow-up on kept terminal, failure path
-s4=$("$team" spec csv builder --kind fix --round 1 --cause defect --catalog claude-work); sed -i '' 's/FILL:[^\n]*/done/' "$s4"
+s4=$("$team" spec csv builder --kind fix --round 1 --cause defect --catalog claude-work --selection x --goal g --scope s)
 check "fix spec named -r1" '[ "$s4" = "$F/specs/03-builder-r1.md" ]'
 t4=$("$team" task csv "$s4" --title "fix round 1")
 FAKE_FAIL_START=1 "$team" dispatch csv "$t4" --terminal term_1 >/dev/null 2>"$tmp/err"
@@ -221,13 +222,13 @@ check "Constraints carry matt, human_only and gortex from config" 'grep -q "^Con
 check "block-form catalog entry with tier fast" 'grep -q "\"tier\":\"fast\",\"catalog\":\"claude-fast\",\"agent\":\"claude\",\"model\":\"haiku\"" "$s5"'
 rm "$s5"
 "$team" start builder --catalog claude-work --goal "Fix X" >/dev/null 2>"$tmp/err"
-check "start refuses open FILL and names the lines" '[ $? -ne 0 ] && grep -q "unresolved FILL in Selection,Scope" "$tmp/err"'
-check "refused start removes its spec" '[ ! -f "$F/specs/04-builder.md" ]'
+check "start refuses missing judgment fields by flag name" '[ $? -ne 0 ] && grep -q "missing --selection, --scope" "$tmp/err"'
+check "refused start writes no spec" '[ ! -f "$F/specs/04-builder.md" ]'
 check "refused start creates no Task" '[ "$(grep -c task-create "$FAKE_LOG")" = 3 ]'
 d=$("$team" start builder --kind fix --round 2 --cause defect --reuse builder --goal "Fix X" --scope "src/" --selection "same worker" 2>"$tmp/err")
 check "start with a role writes spec, Task and Dispatch" '[ -f "$F/specs/04-builder-r2.md" ] && [ "$(jq -r .task <<<"$d")" = task_4 ]'
 check "default title from Goal, with the kind for a fix" 'grep task-create "$FAKE_LOG" | tail -1 | grep -q -- "--task-title builder: fix r2: Fix X"'
-check "--reuse dispatches to the role terminal" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--terminal term_4"'
+check "--reuse dispatches to the role terminal" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--terminal term_1"'
 check "--reuse copies the role Routing" 'grep -q "Routing: {\"tier\":\"work\",\"catalog\":\"claude-work\"" "$F/specs/04-builder-r2.md"'
 cd "$repo"
 "$team" init other --objective "Other" >/dev/null 2>"$tmp/err.other"
