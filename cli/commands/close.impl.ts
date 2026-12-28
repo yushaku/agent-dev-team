@@ -7,6 +7,8 @@ import { object, text } from '../config/json.ts';
 import type { Project } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
+import { gateRecords } from '../state/gates.ts';
+import { deliveryLock } from '../state/lock.ts';
 import { branchOf, dirtyOf, gitIn, isAncestor } from '../state/repo.ts';
 import { runInfo, tasksOf } from '../state/run.ts';
 import { openRuns, readState, real, updateState } from '../state/store.ts';
@@ -31,6 +33,33 @@ function checkRemovable({ main, path }: Checkouts, links: string[]) {
   if (dirty.length > 0) {
     throw new Refusal(`close: ${path} has uncommitted changes (${dirty.slice(0, 5).join(',')}); commit or ask the PO first`);
   }
+}
+
+/** `git` decides whether the branch is gone (an error decides nothing); the reason is what Orca reported, else what git knows. */
+function removeWorktree({ main, path, branch, base }: Checkouts, deleteBranch: boolean) {
+  const head = branchOf(path);
+  const own = head === 'HEAD' ? branch : head; // detached: the Run's branch
+  const receipt = object(orcaCall(['worktree', 'rm', '--worktree', `path:${path}`, ...(deleteBranch ? ['--delete-branch'] : [])]));
+  if (!deleteBranch) {
+    say(`removed ${path}`);
+    return;
+  }
+  // show-ref --exists: 0 the ref is there, 2 it is not, else git could not look (--verify says 1 for an unreadable ref too).
+  const ref = gitIn(main, 'show-ref', '--exists', `refs/heads/${own}`);
+  if (ref.status === 2) {
+    say(`removed ${path} and its branch`);
+    return;
+  }
+  const outcome = text(receipt.branchDeleteOutcome) && `Orca: ${text(receipt.branchDeleteOutcome)}`;
+  if (ref.status !== 0) {
+    const error = ref.stderr.trim() || ref.error?.message;
+    say(`removed ${path}; unknown whether branch ${own} was deleted${outcome ? ` (${outcome})` : ''}: git failed in ${main}: ${error ?? 'no output'}`);
+    return;
+  }
+  // merge-base --is-ancestor: only 1 means not merged.
+  const unmerged = gitIn(main, 'merge-base', '--is-ancestor', own, base).status === 1 && `not merged into ${base}`;
+  const reason = [outcome, unmerged].filter(Boolean).join('; ');
+  say(`removed ${path}; branch ${own} was kept${reason ? ` (${reason})` : ''}`);
 }
 
 /** A merge into the team repo that touched what bin/setup installs or links runs it again. */
@@ -91,13 +120,17 @@ async function mergeInto({ main, path, branch, base }: Checkouts, project: Proje
   }
 }
 
-export async function runClose(this: Context, flags: CloseFlags) {
+/** Everything close does, under the delivery lock: run.json is read and gate2 refused first, whatever the flags. */
+async function closeRun(feature: string, dir: string, project: Project, flags: CloseFlags) {
   const { merge = false, 'remove-worktree': remove = false, 'delete-branch': deleteBranch = false } = flags;
+  const state = readState(dir);
+  const gate2 = gateRecords(state).find((g) => g.name === 'gate2' && g.status === 'open');
+  if (gate2) {
+    throw new Refusal(`close: gate2 is open (${gate2.id}); the PO decides first: team gate resolve gate2 --answer "<answer>"`);
+  }
   if (deleteBranch && !remove) {
     throw new Refusal('close: --delete-branch needs --remove-worktree');
   }
-  const { feature, dir, project } = open(this.feature);
-  const state = readState(dir);
   const info = runInfo(state);
   const checkouts = { ...info, base: text(object(state.workspace).base) || project.base };
   const dispatches = new Set(tasksOf(state).flatMap(([, task]) => task.dispatches.map((d) => d.id)));
@@ -120,9 +153,18 @@ export async function runClose(this: Context, flags: CloseFlags) {
     say('board: completed');
   }
   if (remove) {
-    orcaCall(['worktree', 'rm', '--worktree', `path:${info.path}`, ...(deleteBranch ? ['--delete-branch'] : [])]);
-    say(`removed ${info.path}${deleteBranch ? ' and its branch' : ''}`);
+    removeWorktree(checkouts, deleteBranch);
   }
   const closed = { at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), merged: merge, worktreeRemoved: remove };
   updateState(dir, (latest) => ({ ...latest, closed }));
+}
+
+export async function runClose(this: Context, flags: CloseFlags) {
+  const { feature, dir, project } = open(this.feature);
+  const held = deliveryLock(dir);
+  try {
+    await closeRun(feature, dir, project, flags);
+  } finally {
+    held.close();
+  }
 }

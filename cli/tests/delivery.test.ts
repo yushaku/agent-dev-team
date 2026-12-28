@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
 import { lock } from '../state/lock.ts';
 import { BUILD_ARGS, each, flow, team, test } from './fixture.ts';
@@ -20,6 +21,8 @@ const STAGE = '- Stage: review.\n';
 const MATERIAL = '--material';
 const SELECTION = '--selection';
 const RELEASE = 'release note only';
+const DELETE_BRANCH = '--delete-branch';
+const RUN_Y = '.team/y/run.json';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 /** Replaces the commands section of the config, keeping the models. */
@@ -185,6 +188,20 @@ test('accept refuses what verify itself changed: an untracked file or a new comm
   await stopped('git commit -q --allow-empty -m during', /HEAD moved from \w+ to \w+ during verify/);
 });
 
+/** Waits until `path` exists, and holds `text` when given; fails after 20s. */
+async function appears(path: string, text?: RegExp) {
+  const deadline = Date.now() + 20_000;
+  const poll = async (): Promise<void> => {
+    if (existsSync(path) && (!text || text.test(read(path)))) {
+      return;
+    }
+    assert.ok(Date.now() < deadline, `no ${path}`);
+    await delay(20);
+    await poll();
+  };
+  await poll();
+}
+
 /** Feature `y` in a worktree of its own, with one commit. */
 async function worktree(at: ReturnType<typeof flow>, file: string) {
   writeFileSync(join(at.repo, '.git/info/exclude'), '.team\nclaude\n');
@@ -197,7 +214,7 @@ async function worktree(at: ReturnType<typeof flow>, file: string) {
   writeFileSync(join(path, file), 'feature\n');
   at.gitAt(path, 'add', '.');
   at.gitAt(path, 'commit', '-qm', `add ${file}`);
-  const closed = () => (JSON.parse(read(join(at.repo, '.team/y/run.json'))) as { closed?: { merged: boolean; worktreeRemoved: boolean } }).closed;
+  const closed = () => (JSON.parse(read(join(at.repo, RUN_Y))) as { closed?: { merged: boolean; worktreeRemoved: boolean } }).closed;
   return { path, git, closed };
 }
 
@@ -213,8 +230,8 @@ test('close --merge makes a merge commit, verifies on base, releases and removes
   assert.doesNotMatch(read(at.vars.MARKER), /worker-release/);
   at.gitAt(y.path, 'clean', '-qf');
   assert.match((await at.call([CLOSE, 'y', REMOVE], {}, y.path)).stderr, /run from outside/);
-  assert.match((await at.call([CLOSE, 'y', '--delete-branch'])).stderr, /--delete-branch needs --remove-worktree/);
-  const out = await at.ok([CLOSE, 'y', MERGE, REMOVE, '--delete-branch']);
+  assert.match((await at.call([CLOSE, 'y', DELETE_BRANCH])).stderr, /--delete-branch needs --remove-worktree/);
+  const out = await at.ok([CLOSE, 'y', MERGE, REMOVE, DELETE_BRANCH]);
   assert.match(out, /verify ok: test -f a\.txt[\s\S]*release ctx_\d+[\s\S]*board: completed/);
   assert.equal(y.git('log', '-1', '--format=%P').split(' ').length, 2);
   assert.match(read(at.vars.MARKER), /worktree rm --worktree path:\S+\/wt\/y --delete-branch/);
@@ -374,4 +391,91 @@ test('pr-preflight asks about another author and measures live wip lines, until 
   assert.match(out, /^preflight: 2 item\(s\) for the PO$/m);
   at.git('push', '-q', 'origin', 'HEAD:refs/heads/feat/x');
   assert.doesNotMatch(await at.ok(['pr-preflight', 'main']), /^ask PO/m);
+});
+
+test('close refuses while gate2 is open, whatever the flags, and changes nothing', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  const y = await worktree(at, 'a.txt');
+  const file = join(at.repo, RUN_Y);
+  const gate = { name: 'gate2', id: 'gate_9', task: 't', material: 'm', status: 'open' };
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(read(file)) as object), gates: [gate] }));
+  const head = y.git('rev-parse', 'HEAD');
+  const calls = read(at.vars.MARKER);
+  await each([[], [MERGE], [REMOVE], [DELETE_BRANCH], [MERGE, REMOVE, DELETE_BRANCH]], async (flags) => {
+    const r = await at.call([CLOSE, 'y', ...flags]);
+    assert.equal(r.status, 1, flags.join(' '));
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /gate2 is open \(gate_9\).*team gate resolve gate2/);
+  });
+  assert.equal(read(at.vars.MARKER), calls);
+  assert.equal(y.git('rev-parse', 'HEAD'), head);
+  assert.equal(y.closed(), undefined);
+  assert.ok(existsSync(y.path));
+});
+
+test('close --delete-branch says whether the branch is gone', async () => {
+  await each([false, true], async (deleted) => {
+    const at = flow();
+    at.git('switch', '-q', 'main');
+    await worktree(at, 'a.txt');
+    const r = await at.call([CLOSE, 'y', REMOVE, DELETE_BRANCH], deleted ? { FAKE_DELETE_BRANCH: 'feat/y' } : {});
+    assert.equal(r.status, 0, r.stderr);
+    if (deleted) {
+      assert.match(r.stdout, /removed \S+ and its branch/);
+    } else {
+      assert.match(r.stdout, /branch feat\/y was kept \(Orca: preserved; not merged into main\)/);
+      assert.doesNotMatch(r.stdout, /and its branch/);
+    }
+  });
+});
+
+test('close --delete-branch claims nothing when git cannot look for the branch', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  await worktree(at, 'a.txt');
+  const file = join(at.repo, RUN_Y);
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(read(file)) as object), main: dirname(at.repo) }));
+  const r = await at.call([CLOSE, 'y', REMOVE, DELETE_BRANCH]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /unknown whether branch feat\/y was deleted \(Orca: preserved\): git failed/);
+  assert.doesNotMatch(r.stdout, /and its branch|was kept|not merged/);
+});
+
+test('a gate2 opened while close runs waits for it, and close waits for one being opened', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  const y = await worktree(at, 'a.txt');
+  const open = ['gate', 'y', 'open', 'gate2', MATERIAL, 'm'];
+  const started = join(at.repo, '.git', 'verifying');
+  commands(at, [`touch ${started} && sleep 2`]);
+  const closing = at.call([CLOSE, 'y', MERGE]);
+  await appears(started);
+  const late = await at.call(open);
+  assert.equal((await closing).status, 0);
+  assert.equal(late.status, 1);
+  assert.match(late.stderr, /the Run is closed/);
+
+  const file = join(at.repo, RUN_Y);
+  const { closed: _closed, ...state } = JSON.parse(read(file)) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify(state));
+  const opening = at.call(open, { FAKE_SLEEP: '2' });
+  await appears(at.vars.MARKER, /gate-create/);
+  const close = await at.call([CLOSE, 'y']);
+  assert.equal((await opening).status, 0);
+  assert.equal(close.status, 1);
+  assert.match(close.stderr, /gate2 is open/);
+  assert.equal(y.closed(), undefined);
+});
+
+test('close --delete-branch does not call a branch it cannot read deleted', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  await worktree(at, 'a.txt');
+  const ref = join(at.repo, '.git/refs/heads/feat/y');
+  // Unreadable only once the worktree is gone: close itself reads HEAD before that.
+  const r = await at.call([CLOSE, 'y', REMOVE, DELETE_BRANCH], { FAKE_LOCK_REF: ref });
+  chmodSync(ref, 0o644);
+  assert.match(r.stdout, /unknown whether branch feat\/y was deleted/);
+  assert.doesNotMatch(r.stdout, /and its branch|was kept/);
 });

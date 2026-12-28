@@ -90,6 +90,9 @@ const runOrca = fakeOrca([
   '  "orchestration worker-start") term=term_$n; while [ $# -gt 0 ]; do [ "$1" = --terminal ] && term=$2; shift; done',
   String.raw`    printf '{"ok":true,"result":{"dispatchId":"ctx_%s","terminal":"%s"}}' "$n" "$term";;`,
   String.raw`  "agent installed") if [ -n "$FAKE_AGENTS" ]; then printf '{"ok":true,"result":{"agents":%s}}' "$FAKE_AGENTS"; else echo '{"ok":true,"result":{"agents":[{"id":"ghost","name":"Ghost"}]}}'; fi;;`,
+  '  "worktree rm") if [ -n "$FAKE_DELETE_BRANCH" ]; then git -C "$FAKE_REPO" worktree remove --force "${4#path:}"; git -C "$FAKE_REPO" branch -qD "$FAKE_DELETE_BRANCH"; fi',
+  '    [ -z "$FAKE_LOCK_REF" ] || chmod 000 "$FAKE_LOCK_REF"',
+  String.raw`    echo '{"ok":true,"result":{"branchDeleteOutcome":"preserved"}}';;`,
   '  "worktree create") while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done',
   '    git -C "$FAKE_REPO" worktree add -q -b "feat/$name" "$FAKE_WT/$name" main',
   String.raw`    printf '{"ok":true,"result":{"worktree":{"path":"%s"}}}' "$FAKE_WT/$name";;`,
@@ -136,6 +139,8 @@ export function scratchRun() {
     TEAM_ORCA_BIN: runOrca,
     FAKE_FAIL: '',
     FAKE_EMPTY: '',
+    FAKE_DELETE_BRANCH: '',
+    FAKE_LOCK_REF: '',
     CLAUDE_CONFIG_DIR: join(at.repo, 'claude'),
   };
   for (const args of [

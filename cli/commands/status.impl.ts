@@ -2,6 +2,7 @@
 import { basename, relative } from 'node:path';
 import { array, object, text, unknown } from '../config/json.ts';
 import { orcaCall } from '../orca/client.ts';
+import { planningTasks } from '../state/gates.ts';
 import { factsOf, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
@@ -51,7 +52,8 @@ export function runStatus(this: Context, { json }: StatusFlags) {
   const { run, path, branch } = runInfo(state);
   const tasks = new Map(tasksOf(state));
   const listed = array(unknown)(object(orcaCall(['orchestration', 'task-list', '--run', run])).tasks) ?? [];
-  const all = listed.map((entry) => rowOf(entry, tasks));
+  const planning = new Set(planningTasks(state));
+  const all = listed.filter((entry) => !planning.has(text(object(entry).id))).map((entry) => rowOf(entry, tasks));
   const rows = all.map(({ row }) => row);
   const warnings = all.filter(({ unprocessed }) => unprocessed).map(({ row }) => `not processed: ${relative(dir, row.report)} (${settle(row.verdict)})`);
   if (json) {

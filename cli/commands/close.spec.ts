@@ -11,7 +11,7 @@ export const close = buildCommand<CloseFlags, [], Context>({
     flags: flags({
       merge: toggle('first merge the feature branch into the base branch (--no-ff) in the main checkout and verify there'),
       'remove-worktree': toggle('remove the feature worktree'),
-      'delete-branch': toggle('with --remove-worktree: delete its branch too'),
+      'delete-branch': toggle('with --remove-worktree: delete its branch too (says when Orca or git kept it)'),
     }),
   },
   docs: {
@@ -23,6 +23,7 @@ export const close = buildCommand<CloseFlags, [], Context>({
         'Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]]',
       ].join('\n'),
       [
+        'an open gate2 (team gate resolve gate2 --answer ... first)',
         '--delete-branch without --remove-worktree',
         '--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree',
         '--merge while another Run of the repo is not closed',

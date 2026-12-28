@@ -100,12 +100,23 @@ function withLock(dir, fn) {
     db.close();
   }
 }
-var WAIT_MS;
+function deliveryLock(dir) {
+  const file = join2(dir, "delivery.lock.db");
+  try {
+    return lock(file, WAIT_MS);
+  } catch (error) {
+    const { errcode = 0, message } = error;
+    const why = errcode % 256 === SQLITE_BUSY ? `a team close or gate open of this Run is still running (waited ${String(WAIT_MS / 1e3)}s); run it again when it has ended` : `cannot lock ${file}: ${message}; fix the file or its permissions and run it again`;
+    throw new Refusal(why, { cause: error });
+  }
+}
+var WAIT_MS, SQLITE_BUSY;
 var init_lock = __esm({
   "state/lock.ts"() {
     "use strict";
     init_refusal();
     WAIT_MS = 6e4;
+    SQLITE_BUSY = 5;
   }
 });
 
@@ -361,6 +372,16 @@ function gateRecords(state) {
     throw new Refusal(`run.json: gates is not a list of gate records (${fields.join(", ")}; status open|resolved); fix the file, nothing was changed`);
   }
   return gates;
+}
+function planningTasks(state) {
+  if (state.planning === void 0) {
+    return [];
+  }
+  const ids = array(string)(state.planning);
+  if (!ids) {
+    throw new Refusal("run.json: planning is not a list of Task ids; fix the file, nothing was changed");
+  }
+  return ids;
 }
 var fields, isGate;
 var init_gates = __esm({
@@ -868,6 +889,47 @@ function checkName(action, name) {
     throw new Refusal(`gate ${action}: ${JSON.stringify(name)} refused: ${gateNameRule}`);
   }
 }
+function checkNotOpen(gates, name) {
+  if (gates.some((g) => g.name === name && g.status === "open")) {
+    throw new Refusal(`gate open: ${name} is already open; resolve it first (team gate resolve ${name} --answer ...)`);
+  }
+}
+function planningTask(dir, name) {
+  let id = "";
+  updateState(dir, (state) => {
+    const gates = gateRecords(state);
+    checkNotOpen(gates, name);
+    const planning = planningTasks(state);
+    id = planning.find((task2) => !gates.some((g) => g.task === task2)) ?? "";
+    if (id) {
+      return state;
+    }
+    const spec2 = `PO decision ${name} before any worker Task. It only carries the gate: never dispatch it.`;
+    const args = ["orchestration", "task-create", "--run", runInfo(state).run, "--spec", spec2, "--task-title", `planning: ${name}`];
+    const result = object(orcaCall(args));
+    id = text(result.taskId) || text(result.id);
+    if (!id) {
+      throw new Refusal("gate open: task-create receipt has no taskId");
+    }
+    return { ...state, planning: [...planning, id] };
+  });
+  return id;
+}
+function gateTask(state, named) {
+  if (typeof state.tasks !== "object" || state.tasks === null || Array.isArray(state.tasks)) {
+    throw new Refusal("run.json: tasks is not an object; fix the file, nothing was changed");
+  }
+  const tasks = object(state.tasks);
+  const task2 = named || Object.keys(tasks).at(-1);
+  if (!task2) {
+    return "";
+  }
+  const record = Object.hasOwn(tasks, task2) ? tasks[task2] : void 0;
+  if (typeof record !== "object" || record === null || Array.isArray(record)) {
+    throw new Refusal(`gate open: ${task2} not in run.json as a Task record`);
+  }
+  return task2;
+}
 function openGate(flags2, name) {
   const dir = open(this.feature).dir;
   if (!name) {
@@ -878,21 +940,25 @@ function openGate(flags2, name) {
   if (!material) {
     throw new Refusal(`gate open: ${gateMissing.open.material}`);
   }
+  const held = deliveryLock(dir);
+  try {
+    createGate(dir, flags2, name, material);
+  } finally {
+    held.close();
+  }
+}
+function createGate(dir, flags2, name, material) {
+  const before = readState(dir);
+  gateRecords(before);
+  if (name === "gate2" && before.closed) {
+    throw new Refusal("gate open: the Run is closed; there is no delivery left to decide");
+  }
+  const planning = gateTask(before, flags2.task) ? "" : planningTask(dir, name);
   let done = "";
   updateState(dir, (state) => {
-    const tasks = object(state.tasks);
-    const task2 = flags2.task || Object.keys(tasks).at(-1);
-    if (!task2) {
-      throw new Refusal("gate open: no Task in run.json; pass --task");
-    }
-    const record = Object.hasOwn(tasks, task2) ? tasks[task2] : void 0;
-    if (typeof record !== "object" || record === null || Array.isArray(record)) {
-      throw new Refusal(`gate open: ${task2} not in run.json as a Task record`);
-    }
+    const task2 = planning || gateTask(state, flags2.task);
     const gates = gateRecords(state);
-    if (gates.some((g) => g.name === name && g.status === "open")) {
-      throw new Refusal(`gate open: ${name} is already open; resolve it first (team gate resolve ${name} --answer ...)`);
-    }
+    checkNotOpen(gates, name);
     const question = `[${name}] ${flags2.question || `PO decision for ${name}`} (material: ${material})`;
     const args = ["orchestration", "gate-create", "--task", task2, "--question", question];
     const id = gateId(orcaCall(flags2.options ? [...args, "--options", flags2.options] : args));
@@ -911,16 +977,33 @@ function resolveGate({ answer: answer2 }, key2) {
     throw new Refusal(`gate resolve: ${gateMissing.resolve.answer}`);
   }
   let id = "";
+  let planning = "";
   updateState(dir, (state) => {
     const gates = gateRecords(state);
-    const gate2 = gates.findLast((g) => g.status === "open" && (g.name === key2 || g.id === key2));
+    const carriers = planningTasks(state);
+    const matches = gates.filter((g) => g.name === key2 || g.id === key2);
+    const pending = matches.findLast((g) => g.status === "open");
+    const gate2 = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
     if (!gate2) {
       throw new Refusal(`gate resolve: no open gate ${key2} in run.json (team gate list)`);
     }
     id = gate2.id;
+    planning = carriers.includes(gate2.task) ? gate2.task : "";
+    if (!pending) {
+      if (gate2.answer !== answer2) {
+        throw new Refusal(
+          `gate resolve: ${key2} is already resolved with ${JSON.stringify(gate2.answer)}; that answer stands. Pass it again to finish completing ${gate2.task}`
+        );
+      }
+      return state;
+    }
     orcaCall(["orchestration", "gate-resolve", "--id", id, "--resolution", answer2]);
-    return { ...state, gates: gates.map((g) => g.id === id ? { ...g, status: "resolved", resolved: now() } : g) };
+    return { ...state, gates: gates.map((g) => g.id === id ? { ...g, status: "resolved", resolved: now(), answer: answer2 } : g) };
   });
+  if (planning) {
+    orcaCall(["orchestration", "task-update", "--id", planning, "--status", "completed"]);
+    updateState(dir, (state) => ({ ...state, gates: gateRecords(state).map((g) => g.id === id ? { ...g, completed: now() } : g) }));
+  }
   say(`gate ${key2} resolved: ${id}`);
 }
 function listGates() {
@@ -936,6 +1019,8 @@ var init_gate_impl = __esm({
     init_refusal();
     init_client();
     init_gates();
+    init_lock();
+    init_run();
     init_store();
     init_feature();
     init_gate_rules();
@@ -2789,6 +2874,29 @@ function checkRemovable({ main: main2, path }, links) {
     throw new Refusal(`close: ${path} has uncommitted changes (${dirty.slice(0, 5).join(",")}); commit or ask the PO first`);
   }
 }
+function removeWorktree({ main: main2, path, branch, base }, deleteBranch) {
+  const head = branchOf(path);
+  const own = head === "HEAD" ? branch : head;
+  const receipt2 = object(orcaCall(["worktree", "rm", "--worktree", `path:${path}`, ...deleteBranch ? ["--delete-branch"] : []]));
+  if (!deleteBranch) {
+    say(`removed ${path}`);
+    return;
+  }
+  const ref2 = gitIn(main2, "show-ref", "--exists", `refs/heads/${own}`);
+  if (ref2.status === 2) {
+    say(`removed ${path} and its branch`);
+    return;
+  }
+  const outcome = text(receipt2.branchDeleteOutcome) && `Orca: ${text(receipt2.branchDeleteOutcome)}`;
+  if (ref2.status !== 0) {
+    const error = ref2.stderr.trim() || ref2.error?.message;
+    say(`removed ${path}; unknown whether branch ${own} was deleted${outcome ? ` (${outcome})` : ""}: git failed in ${main2}: ${error ?? "no output"}`);
+    return;
+  }
+  const unmerged = gitIn(main2, "merge-base", "--is-ancestor", own, base).status === 1 && `not merged into ${base}`;
+  const reason = [outcome, unmerged].filter(Boolean).join("; ");
+  say(`removed ${path}; branch ${own} was kept${reason ? ` (${reason})` : ""}`);
+}
 function setupAfterMerge({ main: main2, branch, base }) {
   const [merge] = gitIn(main2, "log", "--first-parent", "--merges", "--ancestry-path", "--reverse", "--format=%H", `${branch}..${base}`).stdout.split("\n");
   if (!merge || gitIn(main2, "diff", "--quiet", `${merge}^1`, merge, "--", "cli", "bin", "skills").status === 0) {
@@ -2842,13 +2950,16 @@ async function mergeInto({ main: main2, path, branch, base }, project2, log) {
     );
   }
 }
-async function runClose(flags2) {
+async function closeRun(feature, dir, project2, flags2) {
   const { merge = false, "remove-worktree": remove2 = false, "delete-branch": deleteBranch = false } = flags2;
+  const state = readState(dir);
+  const gate2 = gateRecords(state).find((g) => g.name === "gate2" && g.status === "open");
+  if (gate2) {
+    throw new Refusal(`close: gate2 is open (${gate2.id}); the PO decides first: team gate resolve gate2 --answer "<answer>"`);
+  }
   if (deleteBranch && !remove2) {
     throw new Refusal("close: --delete-branch needs --remove-worktree");
   }
-  const { feature, dir, project: project2 } = open(this.feature);
-  const state = readState(dir);
   const info = runInfo(state);
   const checkouts = { ...info, base: text(object(state.workspace).base) || project2.base };
   const dispatches = new Set(tasksOf(state).flatMap(([, task2]) => task2.dispatches.map((d) => d.id)));
@@ -2870,11 +2981,19 @@ async function runClose(flags2) {
     say("board: completed");
   }
   if (remove2) {
-    orcaCall(["worktree", "rm", "--worktree", `path:${info.path}`, ...deleteBranch ? ["--delete-branch"] : []]);
-    say(`removed ${info.path}${deleteBranch ? " and its branch" : ""}`);
+    removeWorktree(checkouts, deleteBranch);
   }
   const closed = { at: (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z"), merged: merge, worktreeRemoved: remove2 };
   updateState(dir, (latest) => ({ ...latest, closed }));
+}
+async function runClose(flags2) {
+  const { feature, dir, project: project2 } = open(this.feature);
+  const held = deliveryLock(dir);
+  try {
+    await closeRun(feature, dir, project2, flags2);
+  } finally {
+    held.close();
+  }
 }
 var init_close_impl = __esm({
   "commands/close.impl.ts"() {
@@ -2883,6 +3002,8 @@ var init_close_impl = __esm({
     init_json();
     init_refusal();
     init_client();
+    init_gates();
+    init_lock();
     init_repo();
     init_run();
     init_store();
@@ -3583,7 +3704,8 @@ function runStatus({ json: json2 }) {
   const { run: run3, path, branch } = runInfo(state);
   const tasks = new Map(tasksOf(state));
   const listed2 = array(unknown)(object(orcaCall(["orchestration", "task-list", "--run", run3])).tasks) ?? [];
-  const all = listed2.map((entry) => rowOf(entry, tasks));
+  const planning = new Set(planningTasks(state));
+  const all = listed2.filter((entry) => !planning.has(text(object(entry).id))).map((entry) => rowOf(entry, tasks));
   const rows3 = all.map(({ row }) => row);
   const warnings = all.filter(({ unprocessed }) => unprocessed).map(({ row }) => `not processed: ${relative3(dir, row.report)} (${settle(row.verdict)})`);
   if (json2) {
@@ -3604,6 +3726,7 @@ var init_status_impl = __esm({
     "use strict";
     init_json();
     init_client();
+    init_gates();
     init_run();
     init_store();
     init_feature();
@@ -6179,7 +6302,7 @@ var close = buildCommand({
     flags: flags({
       merge: toggle("first merge the feature branch into the base branch (--no-ff) in the main checkout and verify there"),
       "remove-worktree": toggle("remove the feature worktree"),
-      "delete-branch": toggle("with --remove-worktree: delete its branch too")
+      "delete-branch": toggle("with --remove-worktree: delete its branch too (says when Orca or git kept it)")
     })
   },
   docs: {
@@ -6191,6 +6314,7 @@ var close = buildCommand({
         "Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]]"
       ].join("\n"),
       [
+        "an open gate2 (team gate resolve gate2 --answer ... first)",
         "--delete-branch without --remove-worktree",
         "--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree",
         "--merge while another Run of the repo is not closed",
@@ -6331,8 +6455,12 @@ init_gate_rules();
 
 // commands/gate.spec.ts
 init_gate_rules();
-var openRefusals = [`open: no NAME (${gateNameRule}), no --material, no Task in run.json, a --task not in run.json, or an open gate of the same NAME`];
-var resolveRefusals = [`resolve: no NAME or id (${gateNameRule}), no --answer, or no open gate of that NAME or id`];
+var openRefusals = [
+  `open: no NAME (${gateNameRule}), no --material, a --task not in run.json, or an open gate of the same NAME, gate2 on a closed Run, a close still running after 60s`
+];
+var resolveRefusals = [
+  `resolve: no NAME or id (${gateNameRule}), no --answer, or no open gate of that NAME or id, or another --answer than the one recorded when retrying`
+];
 var openExample = "team gate open gate1 --material .team/csv/spec.md";
 var open2 = buildCommand({
   loader: async () => (await Promise.resolve().then(() => (init_gate_impl(), gate_impl_exports))).openGate,
@@ -6340,7 +6468,7 @@ var open2 = buildCommand({
     flags: flags({
       material: value("PATH", "the document the PO decides on"),
       question: optional("TEXT", 'the question (default: "PO decision for <NAME>")'),
-      task: optional("ID", "Task of the gate (default: the latest Task)"),
+      task: optional("ID", "Task of the gate (default: the latest Task, else a planning Task team creates)"),
       options: optional("JSON", "answer options, passed to Orca")
     }),
     positional: positional("NAME", "gate1, gate2, g-ui, g-pr, g-reply, g-scope or any label")
