@@ -12,8 +12,7 @@ FILL="FILL:"
 SKELETON="<!-- team skeleton"
 TEAM_BIN="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 ROLES="builder|reviewer|support-engineer"
-SENIOR="senior-backend|senior-frontend"  # PO-invoked builders that work their own Task (team solo)
-SOLO="$SENIOR|qc"                         # every team solo role; qc tests a branch, it does not build one
+SOLO="qc"  # PO-invoked roles that work their own Task (team solo); qc tests a branch, it does not build one
 
 # Bash clears set -e inside $(...). Functions that run there start with `set -e` again, so a refusal
 # deep inside (say a spec check under `start`) stops the step instead of creating the Task anyway.
@@ -88,12 +87,10 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
       Worker side: commands.verify in the workspace, logged as logs/verify-<sha>.log with the result
       per command (serial: true waits for other verifies). --reuse keeps a green log at the same
       clean HEAD. Uncommitted changes log as -dirty and do not count for submit.
-  solo <feature> --role senior-backend|senior-frontend|qc --goal TEXT [--scope TEXT] [--branch B]
-       [--base REF] [--worktree]
-      PO-invoked session working its own Task: init (current checkout, switched off the base
-      branch to B, default feat/<feature>; --worktree for a new one), spec, Orca Task, Dispatch
-      to this terminal (dashboard: in progress), prefilled report. Rerun resumes the role's open
-      Task. qc stays on the current branch and is its default B.
+  solo <feature> --role qc --goal TEXT [--scope TEXT] [--branch B] [--base REF]
+      PO-invoked session working its own Task: init on the current checkout and branch (the
+      default B), spec, Orca Task, Dispatch to this terminal (dashboard: in progress), prefilled
+      report. Rerun resumes the role's open Task.
   submit <report> [--summary <text>] [--check] [--from <orca_session_id:...>]
       Worker side: check the prefilled report (FILL lines, verdict word first, Evidence, Reviewer
       Standards/Spec, Builder "implemented" on a clean tree, a green team verify log at HEAD for
@@ -836,16 +833,16 @@ cmd_start() {
   trap - EXIT
 }
 
-# team solo: a PO-invoked senior session (skills/senior-*) is its own worker. It gets the same Run,
-# spec, Task and prefilled report as a dispatched Builder, and a Dispatch to its own terminal, so the
+# team solo: a PO-invoked session (skills/qc) is its own worker. It gets the same Run, spec, Task
+# and prefilled report as a dispatched worker, and a Dispatch to its own terminal, so the
 # dashboard shows the Task in progress and links this session to the Run. team submit finishes it.
 cmd_solo() {
   set -e
   local feature=${1:-}; [ -n "$feature" ] && [ "${feature#-}" = "$feature" ] || die "solo: feature name required"; shift
-  local role="" goal="" scope="" branch="" base="" wt=0
+  local role="" goal="" scope="" branch="" base=""
   while [ $# -gt 0 ]; do case $1 in
     --role) role=$2; shift 2;; --goal) goal=$2; shift 2;; --scope) scope=$2; shift 2;;
-    --branch) branch=$2; shift 2;; --base) base=$2; shift 2;; --worktree) wt=1; shift;;
+    --branch) branch=$2; shift 2;; --base) base=$2; shift 2;;
     *) die "solo: unknown $1";; esac; done
   [[ "$role" =~ ^($SOLO)$ ]] || die "solo: --role must be ${SOLO//|/ or }"
   [ -n "$goal" ] || die "solo: --goal required"
@@ -856,19 +853,15 @@ cmd_solo() {
   fi
   if [ -f "$fdir/run.json" ]; then
     cmd_init "$feature" --objective "$goal" >/dev/null
-    # A new session (qc after a senior) must coordinate the Run before task-create; a live coordinator keeps it.
+    # A new session (qc after a build) must coordinate the Run before task-create; a live coordinator keeps it.
     "$ORCA" orchestration run-use --id "$(jq -r .run "$fdir/run.json")" --environment "$ORCA_ENV" --json >/dev/null 2>&1 \
       || echo "team: run-use refused; task-create works only if this session already coordinates the Run" >&2
   else
     [ -n "$base" ] || base=$(cfg '.branches.base // "main"')
-    [ -n "$branch" ] || [ "$role" != qc ] || branch=$(git symbolic-ref --short -q HEAD || true)
+    [ -n "$branch" ] || branch=$(git symbolic-ref --short -q HEAD || true)
     [ -n "$branch" ] || branch="feat/$feature"
-    if [ $wt = 0 ] && [ "$role" != qc ] && [ "$(git symbolic-ref --short -q HEAD || true)" = "$base" ]; then
-      if git show-ref --verify -q "refs/heads/$branch"; then git switch -q "$branch"; else git switch -q -c "$branch"; fi
-      echo "team: switched to $branch (off $base)" >&2
-    fi
     local had=0; [ -f "$fdir/handoff.md" ] && had=1
-    local iargs=(--objective "$goal" --branch "$branch" --base "$base"); [ $wt = 1 ] || iargs+=(--here)
+    local iargs=(--objective "$goal" --branch "$branch" --base "$base" --here)
     cmd_init "$feature" "${iargs[@]}" >/dev/null
     if [ $had = 0 ]; then
       local tmpf; tmpf=$(mktemp "$fdir/handoff.md.XXXXXX")
@@ -892,20 +885,17 @@ cmd_solo() {
     local n; n=$(find "$fdir/specs" -maxdepth 1 -name '[0-9][0-9]-*.md' 2>/dev/null | sed -E 's#.*/([0-9]+)-.*#\1#' | sort -n | tail -1)
     n=$(printf '%02d' $(( 10#${n:-0} + 1 )))
     spec="$fdir/specs/$n-$role.md"; report="$fdir/reports/$n-$role.md"
-    local verify kind=build fmt="the FILL lines in the file"
-    verify=$(cfg '.commands.verify // [] | if type=="array" then join("; ") else tostring end')
-    [ "$role" != qc ] || { kind=qc; fmt="$SKILLS_DIR/qc/SKILL.md, Report"; verify="reproduced findings and the area coverage"; }
     {
       echo "Role: $role"
       echo "Run: $run"
-      echo "Measurement: {\"kind\":\"$kind\",\"round\":null,\"cause\":null}"
+      echo "Measurement: {\"kind\":\"$role\",\"round\":null,\"cause\":null}"
       echo "Goal: $goal"
       echo "Scope: ${scope:-set by the $role session within the Goal}"
       echo "Spec: none (PO-invoked $role session)"
       echo "Workspace: path:$wpath, branch $wbranch."
       echo "Skills: $SKILLS_DIR/$role/SKILL.md"
-      echo "Evidence: ${verify:-acceptance checks named in the report}"
-      echo "Output: $report (prefilled; format: $fmt)"
+      echo "Evidence: reproduced findings and the area coverage"
+      echo "Output: $report (prefilled; format: $SKILLS_DIR/$role/SKILL.md, Report)"
     } >"$spec"
     local res; res=$(orca_call orchestration task-create --run "$run" --spec-file "$spec" --task-title "$role: ${goal:0:70}") \
       || { rm -f "$spec"; die "solo: task-create refused; removed $spec"; }
@@ -966,7 +956,7 @@ whoami_line() {
 report_written() { [ -f "$1" ] && ! grep -q "^$SKELETON" "$1"; }
 verdicts_of() {
   case $1 in
-    builder|senior-*) echo "implemented|partial|blocked|failed";;
+    builder) echo "implemented|partial|blocked|failed";;
     qc) echo "ship|fix first|needs human|blocked";;
     reviewer) echo "pass|changes requested|blocked|inconclusive";;
     support-engineer) echo "confirmed|not reproduced|needs clarification|blocked";;
@@ -990,14 +980,14 @@ write_skeleton() {
     echo
     echo "## Result"
     case $role in
-      builder|senior-*) echo "FILL: verdict word first ($v), then the behavior delivered and criteria left unmet.";;
+      builder) echo "FILL: verdict word first ($v), then the behavior delivered and criteria left unmet.";;
       reviewer) echo "FILL: verdict word first ($v), then the reviewed base...HEAD.";;
       qc) echo "FILL: verdict word first ($v), then the tested base...HEAD and the build it ran on.";;
       *) echo "FILL: verdict word first ($v), then the answer to the investigation question.";;
     esac
     echo "## Evidence"
     case $role in
-      builder|senior-*) echo "FILL: each acceptance criterion with its check and result; failing-before and passing-after output; the team verify lines (run it after the final commit); other raw logs under logs/.";;
+      builder) echo "FILL: each acceptance criterion with its check and result; failing-before and passing-after output; the team verify lines (run it after the final commit); other raw logs under logs/.";;
       reviewer) echo "FILL: team verify --reuse lines; acceptance evidence inspected; targeted checks run.";;
       qc) echo "FILL: coverage: each area applies or skip (with files or reason); each check pass, fail or not checked, with its evidence.";;
       *) echo "FILL: requirements summary (at most 10 lines); reproduction and impact; confirmed cause or labelled hypotheses; affected path:line.";;
@@ -1012,7 +1002,7 @@ write_skeleton() {
         echo "## Findings"
         echo "FILL: Q1.. blockers first: area, severity, steps, expected/actual, evidence, cause file:line, proposed fix and test; suspects marked; or \"No findings.\""
         echo "## Human review"; echo "FILL: at most five diff spots where human judgment adds the most, each with the reason.";;
-      builder|senior-*)
+      builder)
         echo "## Findings"; echo "OPTIONAL: fix rounds: each finding ID with its fix commit or evidence-based rejection."
         echo "## Changed paths"; echo "OPTIONAL: paths changed."
         echo "## Commit body"; echo "OPTIONAL: when committing or delivering.";;
@@ -1039,8 +1029,7 @@ cmd_submit() {
   local role run task dispatch ws errs=()
   role=$(spec_line "$path" Role); run=$(spec_line "$path" Run); task=$(spec_line "$path" Task)
   dispatch=$(spec_line "$path" Dispatch); ws=$(spec_line "$path" Workspace | sed -E 's/ \(branch .*//')
-  local as=$role; [[ "$role" =~ ^($SENIOR)$ ]] && as=builder # senior roles pass the Builder's checks
-  case $as in builder|reviewer|support-engineer|qc) ;; *) die "submit: Role: must be builder, reviewer, support-engineer, ${SOLO//|/ or }";; esac
+  case $role in builder|reviewer|support-engineer|qc) ;; *) die "submit: Role: must be builder, reviewer, support-engineer, ${SOLO//|/ or }";; esac
   [ $check = 1 ] || { [ -n "$run" ] && [ -n "$task" ] && [ -n "$dispatch" ]; } \
     || die "submit: Run, Task and Dispatch lines are required to send worker_done (--check validates only)"
 
@@ -1064,10 +1053,10 @@ cmd_submit() {
   if [ -n "$ws" ] && git -C "$ws" rev-parse --git-dir >/dev/null 2>&1; then
     local head dirty; head=$(git -C "$ws" rev-parse HEAD); dirty=$(git -C "$ws" status --porcelain | cut -c4- | paste -sd, - || true)
     rev="$head ${dirty:+(uncommitted: $dirty)}"; rev=${rev% }; [ -n "$dirty" ] || rev="$head (clean)"
-    [ "$as:$ok" != builder:implemented ] || [ -z "$dirty" ] \
+    [ "$role:$ok" != builder:implemented ] || [ -z "$dirty" ] \
       || errs+=("verdict implemented with uncommitted changes in $ws: $dirty (commit them, or report partial)")
-    if [ "$as:$ok" = builder:implemented ] || [ "$as:$ok" = reviewer:pass ]; then
-      local vlog re=""; vlog=$(verify_log "$(dirname "$(dirname "$path")")" "$ws"); [ $as = builder ] || re=" --reuse"
+    if [ "$role:$ok" = builder:implemented ] || [ "$role:$ok" = reviewer:pass ]; then
+      local vlog re=""; vlog=$(verify_log "$(dirname "$(dirname "$path")")" "$ws"); [ $role = builder ] || re=" --reuse"
       verify_ok "$vlog" || errs+=("verdict $ok needs a green verify at HEAD: run team verify$re (no ok $vlog)")
     fi
   else

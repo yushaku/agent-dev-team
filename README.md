@@ -71,7 +71,7 @@ done
 
 Codex reads `~/.agents/skills` directly; Claude Code reads `~/.claude/skills`.
 
-OpenCode only, for `/qc`, `/senior-backend` and `/senior-frontend`: it hides user-invoked skills from its skill list, so the slash commands come from `opencode/commands/`. They work in the TUI; `opencode run` passes `/qc ...` to the model as plain text.
+OpenCode only, for `/qc`: it hides user-invoked skills from its skill list, so the slash command comes from `opencode/commands/`. It works in the TUI; `opencode run` passes `/qc ...` to the model as plain text.
 
 ```sh
 mkdir -p ~/.config/opencode/commands
@@ -115,7 +115,6 @@ No `missing:` lines means every skill and the CLI are in place.
 - **Planning** (the Orchestrator with the PO, not workers): `grill-with-docs`, `to-spec`, `to-tickets`; see `skills/orchestrator/SKILL.md`.
 - **Commands** (`/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`): sessions the PO starts and chats with directly; the Orchestrator never dispatches them.
 - **Solution research** (`skills/researcher/references/solution-research.md`): read-only subagents the Orchestrator or Builder calls to find existing solutions; not a role, so the dashboard has no row for it.
-- **Senior commands** (`/senior-backend <job>`, `/senior-frontend <job>`; pi: `/skill:senior-backend`, Codex: `$senior-backend`): user-invoked only (`disable-model-invocation`, Codex `agents/openai.yaml`). The session builds the job itself with a fixed skill set, test-first, without Orchestrator or Reviewer. `team solo` gives it a Run, a Task and a Dispatch to its own terminal, so the dashboard tracks it as role `senior-backend`/`senior-frontend`; `team submit` completes the Task.
 - **QC command** (`/qc [scope]`, user-invoked only): tests a change across function, UI/UX, API, database, performance, security and reliability, loading each area's pinned skills only when that area applies, and reports reproduced findings. `team solo --role qc` tracks it as an Orca Task (role `qc`, dashboard group verify) on the current branch; `team submit` completes it.
 
 Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, `support-engineer`.
@@ -124,7 +123,6 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 
 - `workflow.md`: short overview of the flow and what is fixed
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
-- `skills/senior-*/`: senior commands
 - `opencode/commands/`: OpenCode slash commands that load the user-invoked skills
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
 - `skills/orchestrator/SKILL.md`: the Orchestrator skill; Orca commands come from the version-matched skills
