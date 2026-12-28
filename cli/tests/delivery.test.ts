@@ -53,14 +53,24 @@ test('verify runs the commands one at a time, logs each result and reuses a gree
 });
 
 test('verify --reuse on a dirty tree reruns, even with a green log of that commit', async () => {
-  const at = flow();
-  const { log } = await verifyLog(at);
-  const green = read(log);
-  writeFileSync(join(at.repo, 'stray'), '');
-  const dirty = await at.call([VERIFY, '--reuse']);
-  assert.match(dirty.stderr, /does not count/);
-  assert.match(dirty.stdout, /-dirty\.log\nverify ok: true\n$/);
-  assert.equal(read(log), green);
+  // The unwritable npm cache makes verify print a notice between its log line and the results.
+  await each([0o755, 0o555], async (mode) => {
+    const at = flow();
+    const home = join(dirname(at.repo), 'home');
+    mkdirSync(join(home, '.npm'), { recursive: true });
+    chmodSync(join(home, '.npm'), mode);
+    const extra = { HOME: home, TMPDIR: dirname(at.repo), npm_config_cache: '' };
+    const log = /log (\S+)/.exec((await at.call([VERIFY], extra)).stdout)?.[1] ?? '';
+    const green = read(log);
+    writeFileSync(join(at.repo, 'stray'), '');
+    const dirty = await at.call([VERIFY, '--reuse'], extra);
+    chmodSync(join(home, '.npm'), 0o755);
+    assert.match(dirty.stderr, /does not count/);
+    assert.match(dirty.stdout, /, log \S+-dirty\.log\n/);
+    assert.match(dirty.stdout, /^verify ok: true$/m);
+    assert.equal(dirty.stdout.includes('not writable'), mode === 0o555);
+    assert.equal(read(log), green);
+  });
 });
 
 test('parallel verify runs the commands at once, keeps each output whole and fails on one failure', async () => {

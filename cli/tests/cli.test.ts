@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { env } from '../config/env.ts';
 import { each, exec, scratch, team, test } from './fixture.ts';
 
 const MATERIAL = '--material';
@@ -132,13 +133,30 @@ test('a feature before the action is taken, also for --help', async () => {
   assert.match((await run(['gate', 'no-such-feature', 'open', '--help'])).stdout, /team gate open/);
 });
 
-test('the shim without installed dependencies says how to install them', async () => {
+/** A copy of the shim and the bundle only: no cli/, no node_modules. */
+function bareCopy() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'team-ts-bare-')));
   mkdirSync(join(root, 'bin'));
-  copyFileSync(team, join(root, 'bin/team'));
-  const { status, stderr } = await run(['--help'], scratch(), join(root, 'bin/team'));
+  for (const file of ['team', 'team.mjs']) {
+    copyFileSync(join(dirname(team), file), join(root, 'bin', file));
+  }
+  return { root, bin: join(root, 'bin/team') };
+}
+
+test('the shim and the bundle run without node_modules', async () => {
+  const { status, stdout, stderr } = await run(['gate', '--help'], scratch(), bareCopy().bin);
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /team gate open/);
+});
+
+test('the shim refuses a Node older than 24', async () => {
+  const at = scratch();
+  const { root, bin } = bareCopy();
+  writeFileSync(join(root, 'node'), '#!/bin/sh\necho v22.11.0\n', { mode: 0o755 });
+  const vars = { ...at.vars, PATH: `${root}:${env.PATH ?? ''}` };
+  const { status, stderr } = await run(['--help'], { ...at, vars }, bin);
   assert.equal(status, 1);
-  assert.equal(stderr, `team: dependencies missing; run: pnpm --dir ${root}/cli install\n`);
+  assert.equal(stderr, 'team: Node 24 or newer required, found v22.11.0\n');
 });
 
 test('a NAME that does not match the rule, or a one-letter unknown flag, touches neither Orca nor run.json', async () => {

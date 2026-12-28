@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,14 @@ function focusedTests(path, source) {
   return findings;
 }
 
+/** A tracked symlink would let a relative import leave the package. */
+function trackedLinks(root) {
+  return execFileSync('git', ['ls-files', '-s', '-z'], { cwd: root, encoding: 'utf8' })
+    .split('\0')
+    .filter((line) => line.startsWith('120000 '))
+    .map((line) => `${line.slice(line.indexOf('\t') + 1)}: tracked symlink`);
+}
+
 export function inspect(root) {
   return files(root).flatMap((path) => {
     const local = relative(root, path).replaceAll('\\', '/');
@@ -77,7 +86,8 @@ export function inspect(root) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const findings = inspect(fileURLToPath(new URL('..', import.meta.url)));
-  process.stdout.write(findings.length ? findings.join('\n') + '\n' : 'No bypass markers, focused tests or alternate ESLint configs.\n');
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const findings = [...trackedLinks(root), ...inspect(root)];
+  process.stdout.write(findings.length ? findings.join('\n') + '\n' : 'No bypass markers, focused tests, alternate ESLint configs or tracked symlinks.\n');
   process.exitCode = findings.length ? 1 : 0;
 }

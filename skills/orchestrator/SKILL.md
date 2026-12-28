@@ -46,7 +46,6 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 ## Defaults (change them when the job needs it)
 
 - One Builder, one Reviewer; research is a subagent call, not a role. Add a Support Engineer for read-only investigation, parallel Builders in child worktrees only for independent tickets.
-- Two failed fix rounds: ask the PO.
 - A fix round answers the review's findings; new ideas become later tickets.
 - You read reports, config and `.team/` artifacts; workers read code and full logs.
 - Need Orca beyond `team` (browser, DEV terminal, relocating coordination): load `orca-cli`.

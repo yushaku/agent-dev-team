@@ -16,6 +16,7 @@ if [ "$check_only" = 0 ]; then
   command -v jq >/dev/null || { echo "setup: missing jq (brew install jq)" >&2; exit 1; }
   command -v pnpm >/dev/null || { echo "setup: missing pnpm (brew install pnpm)" >&2; exit 1; }
   pnpm --dir "$root/cli" install --frozen-lockfile
+  pnpm --dir "$root/orca-plugin" install --frozen-lockfile
   # 1. downloaded skills (skills-lock.json names them; no revision or hash is checked), one `skills add` per source repo
   jq -r '.skills | to_entries | group_by(.value.source)[]
     | "npx -y skills add \(.[0].value.source) -g -y -a claude-code codex " + (map("-s " + .key) | join(" ")) + " </dev/null"' \

@@ -11,6 +11,6 @@ Review the Task's diff independently of the Builder.
 - Run `team verify --reuse` first; a failing command is a Must fix. In the precheck log (Refs), `must:` lines are Must fix unless a ticket or PO decision asked for the change; judge each `look:` line. The log is the evidence for those checks.
 - **Must fix:** a ticket criterion without a test or evidence, weakened tests or checks. Use judgment for the rest; style alone never blocks.
 - **Reinvention:** check whether the diff rewrites what the codebase, standard library or an installed dependency already does. Name the replacement. Must fix only when it covers the need as is and the rewrite is non-trivial.
-- Record each finding with `team finding add` (axis, severity, location, impact and evidence); `team submit` writes Standards and Spec and computes the verdict from the records. Re-reviews `team finding verify` each answered finding and add only regressions the fix introduced.
+- Record each finding with `team finding add`. Re-reviews `team finding verify` each answered finding and add only regressions the fix introduced.
 - **Retro Tasks:** follow `retro` read-only instead of reviewing.
-- **Finish:** fill the prefilled report at the Task's `Output:` path, then `team submit <path>`.
+- **Finish:** fill the prefilled report at the Task's `Output:` path, then `team submit <path>`. `team <cmd> --help` has each command's flags and refusals.

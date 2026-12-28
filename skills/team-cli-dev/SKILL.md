@@ -21,4 +21,6 @@ Read the module your ticket names and its `README.md`; learn other commands from
 | `agents/` | agent and model probes and checks |
 | `tests/` | `node:test` files, run by `pnpm --dir cli test` |
 
+`bin/team` runs `bin/team.mjs`, the committed esbuild bundle of `cli/`: after a source change run `pnpm --dir cli bundle` (`pnpm test` does) and commit the bundle with it.
+
 Rules: `commands/` imports modules, modules never import `commands/`. A module imports another only if it is `state/`, `orca/` or `config/`. Every rule has a test with a refused case. `bin/tests/*.test.sh` stay green; change one only where the ticket changes behavior.

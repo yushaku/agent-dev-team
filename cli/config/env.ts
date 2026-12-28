@@ -13,4 +13,4 @@ export const skillsDir = () => env.AGENT_SKILLS_DIR || join(userHome(), '.agents
 export const terminalHandle = () => env.ORCA_TERMINAL_HANDLE || '';
 export const paneKey = () => env.ORCA_PANE_KEY || '';
 /** The path `team` was called by (set by bin/team): Task specs name it. */
-export const teamBin = () => env.TEAM_SELF || join(import.meta.dirname, '../../bin/team');
+export const teamBin = () => env.TEAM_SELF || 'team';

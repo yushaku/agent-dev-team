@@ -1,7 +1,7 @@
 {
   "name": "team-cli",
   "private": true,
-  "description": "The `team` CLI. Runs from source with Node 24; the one runtime dependency is @stricli/core.",
+  "description": "The `team` CLI. bin/team runs the bundle bin/team.mjs with Node 24; no node_modules at run time.",
   "type": "module",
   "scripts": {
     "lint": "eslint . --max-warnings 0 && node scripts/check-loosening.mjs",
@@ -9,13 +9,16 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -p .",
-    "test": "node --test tests/*.test.ts",
+    "bundle": "esbuild main.ts --bundle --platform=node --format=esm --target=node24 --outfile=../bin/team.mjs",
+    "bundle:check": "pnpm run bundle && git ls-files --error-unmatch ../bin/team.mjs >/dev/null && git diff --exit-code --stat -- ../bin/team.mjs",
+    "test": "pnpm run bundle && node --test tests/*.test.ts",
     "check:unused": "knip",
     "check:duplicates": "jscpd --config .jscpd.json ."
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.2",
+    "esbuild": "0.28.2",
     "eslint": "10.16.0",
     "eslint-import-resolver-typescript": "4.4.5",
     "eslint-plugin-boundaries": "7.4.5",

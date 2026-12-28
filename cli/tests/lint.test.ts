@@ -1,9 +1,10 @@
 // The lint gate refuses imports that cross a module boundary or leave cli/.
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { ESLint } from 'eslint';
 
 const RUN = 'state/run.ts';
@@ -72,4 +73,40 @@ void test('ESLint accepts a declared package when node_modules is a symlink', as
   const [result] = await new ESLint({ cwd: copy }).lintFiles(['main.ts']);
   assert.ok(result);
   assert.deepEqual(result.messages, []);
+});
+
+void test('the lint scan refuses a symlink that git tracks', (context) => {
+  const copy = packageCopy(context);
+  mkdirSync(join(copy, 'scripts'));
+  copyFileSync(join(import.meta.dirname, '../scripts/check-loosening.mjs'), join(copy, 'scripts/check-loosening.mjs'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: copy });
+  const scan = () => spawnSync('node', ['scripts/check-loosening.mjs'], { cwd: copy, encoding: 'utf8' });
+  git('init', '-q');
+  git('add', 'scripts');
+  assert.equal(scan().status, 0, scan().stdout);
+  symlinkSync('../outside.ts', join(copy, 'linked.ts'));
+  git('add', 'linked.ts');
+  const refused = scan();
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, 'linked.ts: tracked symlink\n');
+});
+
+void test('bundle:check refuses a bundle that git does not track', (context) => {
+  const root = mkdtempSync(join(tmpdir(), 'team-bundle-'));
+  context.after(() => {
+    rmSync(root, { recursive: true });
+  });
+  mkdirSync(join(root, 'bin'));
+  mkdirSync(join(root, 'cli'));
+  // Stands for `pnpm run bundle`: rebuilds the same bytes.
+  writeFileSync(join(root, 'cli/pnpm'), '#!/bin/sh\necho built >../bin/team.mjs\n', { mode: 0o755 });
+  const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { scripts: Record<string, string> };
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+  const check = () => spawnSync('sh', ['-c', `PATH="$PWD:$PATH"; ${manifest.scripts['bundle:check'] ?? 'false'}`], { cwd: join(root, 'cli') });
+  writeFileSync(join(root, 'bin/team.mjs'), 'built\n');
+  git('init', '-q');
+  git('add', 'bin');
+  assert.equal(check().status, 0);
+  git('rm', '-q', '--cached', 'bin/team.mjs');
+  assert.notEqual(check().status, 0);
 });

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# team: entry of the TypeScript CLI (cli/main.ts). See `team --help`.
+# team: runs bin/team.mjs, the bundle of cli/ (`pnpm --dir cli bundle`). See `team --help`.
 src=$0
 while [ -L "$src" ]; do
   dir=$(cd "$(dirname "$src")" && pwd -P); src=$(readlink "$src")
   case $src in /*) ;; *) src=$dir/$src;; esac
 done
 root=$(cd "$(dirname "$src")/.." && pwd -P)
-[ -f "$root/cli/node_modules/@stricli/core/package.json" ] || {
-  echo "team: dependencies missing; run: pnpm --dir $root/cli install" >&2; exit 1
-}
+v=$(node --version 2>/dev/null); major=${v#v}; major=${major%%.*}
+[ "${major:-0}" -ge 24 ] || { echo "team: Node 24 or newer required, found ${v:-no node on PATH}" >&2; exit 1; }
 # The path `team` was called by: Task specs name it, so workers run the same link.
-TEAM_SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" exec node "$root/cli/main.ts" "$@"
+TEAM_SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" exec node "$root/bin/team.mjs" "$@"
