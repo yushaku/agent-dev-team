@@ -46,7 +46,7 @@ git clone https://github.com/yushaku/agent-dev-team.git ~/.agents/teams
 
 Cloned elsewhere: `export AGENT_TEAM_HOME=/path/to/clone` in your shell profile.
 
-3. Install the pinned skills, link the team's own skills (`init-team`, `orchestrator`, `team-*`, ...) for Claude Code (`~/.claude/skills`) and Codex (`~/.agents/skills`), put the `team` CLI on PATH (`~/.local/bin/team`) and check. Rerun it after a pull or after adding a skill.
+3. Install the skills listed in `skills-lock.json`, link the team's own skills (`init-team`, `orchestrator`, `team-*`, ...) for Claude Code (`~/.claude/skills`) and Codex (`~/.agents/skills`), put the `team` CLI on PATH (`~/.local/bin/team`) and check. Rerun it after a pull or after adding a skill.
 
 ```sh
 ~/.agents/teams/bin/setup            # --opencode also links the OpenCode slash commands; --check only checks
@@ -56,7 +56,7 @@ It ends with `setup: ok`, or one `missing:` line per skill or CLI not in place. 
 
 The skills call the CLI as `team ...`, and the dashboard links an Orchestrator session to its Run only from a literal `team` call. Workers need no PATH entry: each Task spec names the CLI by absolute path, the link itself, so keep the link where it is once Tasks run.
 
-Every downloaded skill a worker skill or `skills/init-team/references/config-schema.md` names is pinned in `skills-lock.json` and never edited in place. Add one by running `npx skills add <repo> -s <name> -a claude-code -y` in a scratch git dir and copying its `skills-lock.json` entry here. OpenCode hides user-invoked skills from its skill list, so `/qc`, `/senior-backend` and `/senior-frontend` come from `opencode/commands/` (TUI only; `opencode run` passes them as plain text).
+Every downloaded skill a worker skill or `skills/init-team/references/config-schema.md` names is listed in `skills-lock.json` and never edited in place; `bin/setup` installs each from its source as it is today and checks only that it is there. Add one by running `npx skills add <repo> -s <name> -a claude-code -y` in a scratch git dir and copying its `skills-lock.json` entry here. OpenCode hides user-invoked skills from its skill list, so `/qc`, `/senior-backend` and `/senior-frontend` come from `opencode/commands/` (TUI only; `opencode run` passes them as plain text).
 
 ## Quickstart
 
@@ -74,7 +74,7 @@ Every downloaded skill a worker skill or `skills/init-team/references/config-sch
 - **Planning** (the Orchestrator with the PO, not workers): `grill-with-docs`, `to-spec`, `to-tickets`; see `skills/orchestrator/SKILL.md`.
 - **Commands** (`/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`): sessions the PO starts and chats with directly; the Orchestrator never dispatches them.
 - **Senior commands** (`/senior-backend <job>`, `/senior-frontend <job>`; pi: `/skill:senior-backend`, Codex: `$senior-backend`): user-invoked only (`disable-model-invocation`, Codex `agents/openai.yaml`). The session builds the job itself with a fixed skill set, test-first, without Orchestrator or Reviewer. `team solo` gives it a Run, a Task and a Dispatch to its own terminal, so the dashboard tracks it as role `senior-backend`/`senior-frontend`; `team submit` completes the Task.
-- **QC command** (`/qc [scope]`, user-invoked only): tests a change across function, UI/UX, API, database, performance, security and reliability, loading each area's pinned skills only when that area applies, and reports reproduced findings. `team solo --role qc` tracks it as an Orca Task (role `qc`, dashboard group verify) on the current branch; `team submit` completes it.
+- **QC command** (`/qc [scope]`, user-invoked only): tests a change across function, UI/UX, API, database, performance, security and reliability, loading each area's listed skills only when that area applies, and reports reproduced findings. `team solo --role qc` tracks it as an Orca Task (role `qc`, dashboard group verify) on the current branch; `team submit` completes it.
 
 Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, `support-engineer`.
 
@@ -91,7 +91,7 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 - `skills/init-team/references/config-schema.md`: project config schema and defaults; platform and model presets live beside it
 - `docs-policy.md`: glossary, ADR and doc ownership rules
 - `skills/`: skills the team wrote
-- `skills-lock.json`: pinned downloaded skills
+- `skills-lock.json`: the downloaded skills `bin/setup` installs
 - `bin/team`: the CLI for the mechanical steps: `/init-team` model discovery (`team agents`), and the Orchestrator's Run, worktree, Task spec, Task, Dispatch, review rounds, status and close; tests in `bin/tests/team.test.sh`
 - `templates/`: file templates for projects
 - `diagrams/`: architecture diagrams

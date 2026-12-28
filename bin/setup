@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# setup: install pinned skills, link the team's own skills, put `team` on PATH, then check.
+# setup: install the skills of skills-lock.json, link the team's own skills, put `team` on PATH, then check.
 # Rerun after pulling, after adding a skill to skills/ or skills-lock.json, or on a new machine.
 # Usage: bin/setup [--check] [--opencode] [--bin-dir DIR]
 set -euo pipefail
@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do case $1 in
 
 if [ "$check_only" = 0 ]; then
   command -v jq >/dev/null || { echo "setup: missing jq (brew install jq)" >&2; exit 1; }
-  # 1. pinned downloaded skills, one `skills add` per source repo
+  # 1. downloaded skills (skills-lock.json names them; no revision or hash is checked), one `skills add` per source repo
   jq -r '.skills | to_entries | group_by(.value.source)[]
     | "npx -y skills add \(.[0].value.source) -g -y -a claude-code codex " + (map("-s " + .key) | join(" ")) + " </dev/null"' \
     "$root/skills-lock.json" | sh

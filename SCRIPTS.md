@@ -4,7 +4,7 @@ Find the script for the moment you are in. Paths are relative to the team root (
 
 Team-wide scripts only. A script that serves one project lives in that project's repo and its own `SCRIPTS.md`.
 
-Before doing a mechanical step by hand, look here. A step you repeat by hand that is not here is a script candidate for the retro (`skills/orchestrator/SKILL.md`, "Retro"). Every new script gets a row here; `bin/check-scripts-map` fails until it has one.
+Before doing a mechanical step by hand, look here. A step you repeat by hand that is not here is a script candidate for the retro (`skills/orchestrator/SKILL.md`, "Retro"). Every new script gets a row here; `bin/check-scripts-map` fails until its whole name is in this file.
 
 ## Machine setup
 
@@ -59,5 +59,5 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 
 | When | Run |
 |---|---|
-| Changed `bin/team` | `bash bin/tests/team.test.sh & bash bin/tests/review.test.sh & wait` (independent, run them together) |
+| Changed `bin/team` | `bash bin/tests/team.test.sh & p=$!; bash bin/tests/review.test.sh; r=$?; wait $p && [ $r = 0 ]` (both at once; fails if either fails) |
 | Added or renamed a script or `team` command | `bin/check-scripts-map` |
