@@ -155,16 +155,6 @@ load_state() {
   set -e
   local f; f=$(state_file "$1")
   [ -f "$f" ] || die "no $f; run: team init $1 --objective ..."
-  # A run.json from before Dispatches were numbered gets its order from routing.jsonl, one line per Dispatch.
-  if jq -e 'any(.tasks[]?.dispatches[]?; .n == null)' "$f" >/dev/null 2>&1; then
-    local log; log=$(jq -r '.routingLog // empty' "$f")
-    if [ -f "$log" ]; then
-      jq --slurpfile r "$log" '($r | map(.dispatch)) as $o
-        | (.tasks[].dispatches[]? | select(.n == null)) |= (.id as $d | ($o | index($d)) as $i
-            | if $i then . + {n: ($i + 1)} else . end)' "$f"
-      return
-    fi
-  fi
   cat "$f"
 }
 
@@ -536,8 +526,7 @@ check_review_session() { # state role terminal: a Reviewer never runs in a Build
 }
 
 # Tasks in Dispatch order (.n), not creation order: tickets are often all created up front and dispatched
-# one by one between review rounds. A Dispatch with no .n (and none in routing.jsonl) sorts first, in
-# creation order.
+# one by one between review rounds.
 BY_DISPATCH='[.tasks | to_entries | to_entries[] | {i:.key, key:.value.key, value:.value.value}]
   | sort_by([(.value.dispatches[-1].n // 0), .i])'
 last_of_role() { # state role -> task id of the role's latest dispatched Task

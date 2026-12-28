@@ -107,13 +107,11 @@ check "submit accepts a re-review that marks each" '"$team" submit "$RR" --check
 passed=$(git rev-parse --short HEAD)
 
 # second ticket: the Task was created first but is dispatched last
-# a run.json written before Dispatches were numbered
-jq 'del(.tasks[].dispatches[]?.n)' "$F/run.json" >"$tmp/run.json" && cp "$tmp/run.json" "$F/run.json"
 "$team" dispatch f "$t2" --catalog w >/dev/null 2>"$tmp/err"
 echo b >two.txt; git add .; git commit -qm "ticket 2"; built "$F/reports/02-builder.md"
 "$team" review f --catalog t >/dev/null 2>"$tmp/err"
 R2="$F/specs/06-reviewer.md"
-check "review takes the last dispatched build, not the last created Task (old run.json)" 'grep -q "^Ticket: $F/issues/02-t.md" "$R2"'
+check "review takes the last dispatched build, not the last created Task" 'grep -q "^Ticket: $F/issues/02-t.md" "$R2"'
 check "review of the next ticket starts at the last passed revision" 'grep -q "Review $passed\.\.\." "$R2" && ! grep -q "Also in this range" "$R2"'
 
 s3=$("$team" spec f builder --catalog w --goal g --scope s --selection x)
@@ -212,7 +210,7 @@ echo '`bin/setup` `bin/check-scripts-map` `bin/team`' >"$tmp/map/SCRIPTS.md"
 out=$("$tmp/map/bin/check-scripts-map" 2>&1); rc=$?
 check "check-scripts-map does not take bin/setup as the entry of bin/set" '[ $rc = 1 ] && grep -qx "not in SCRIPTS.md: bin/set" <<<"$out"'
 
-# a second Run: review bound to its dispatched commit, old run.json, precheck reuse, verify command list
+# a second Run: review bound to its dispatched commit, precheck reuse, verify command list
 repo="$tmp/repo2"; mkdir -p "$repo/.team"; cd "$repo"
 git init -q -b main; git config user.email t@example.com; git config user.name T
 echo base >a.txt; echo .team >.git/info/exclude; git add .; git commit -qm init
@@ -248,7 +246,7 @@ review_report "$P" "pass" "- S1 resolved. one.txt:1"
 check "submit records the review target, not a later HEAD" 'grep -q "^Revision: $reviewed " "$P" && grep -q "this review.s target" "$tmp/err"'
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
 check "accept refuses commits made after the review target was named" '[ $rc -ne 0 ] && grep -q "changed since the reviewed ${reviewed:0:9}: moved.txt" "$tmp/err"'
-# a review dispatched before the upgrade: no Review-Target in its spec
+# no Review-Target in the spec
 cp "$S5" "$tmp/spec.keep"; cp "$P" "$tmp/report.keep"; sed -i.bak '/^Review-Target: /d' "$S5"; rm "$S5.bak"
 "$team" submit "$P" --check >/dev/null 2>"$tmp/err"
 check "submit does not stamp HEAD on a review with no target" 'grep -q "^Revision: unknown" "$P"'
@@ -256,13 +254,11 @@ check "submit does not stamp HEAD on a review with no target" 'grep -q "^Revisio
 check "accept refuses a review with no target" '[ $rc -ne 0 ] && grep -q "cannot tell which commit" "$tmp/err" && ! grep -q "Gate 2" "$F/handoff.md"'
 cp "$tmp/spec.keep" "$S5"; cp "$tmp/report.keep" "$P"
 
-# upgrade with ticket 02 already dispatched: order comes from routing.jsonl
+# ticket 02 is dispatched and reviewed
 git reset -q --hard "$reviewed"
 "$team" dispatch g "$t2" --catalog w >/dev/null 2>"$tmp/err"
 echo b >two.txt; git add .; git commit -qm two; built "$F/reports/02-builder.md"
-jq 'del(.tasks[].dispatches[]?.n)' "$F/run.json" >"$tmp/run.json" && cp "$tmp/run.json" "$F/run.json"
 "$team" review g --catalog t >/dev/null 2>"$tmp/err"
-check "an old run.json resumes after the last dispatched ticket" 'grep -q "^Ticket: $F/issues/02-t.md" "$F/specs/06-reviewer.md"'
 
 # a green log counts only for the commands it ran
 "$team" verify g >/dev/null 2>&1

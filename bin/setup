@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup: install the skills of skills-lock.json, link the team's own skills, put `team` on PATH, then check.
-# Rerun after pulling (it drops links to removed skills and commands), after adding a skill, or on a new machine.
+# Rerun after pulling, after adding a skill to skills/ or skills-lock.json, or on a new machine.
 # Usage: bin/setup [--check] [--opencode] [--bin-dir DIR]
 set -euo pipefail
 
@@ -35,14 +35,6 @@ if [ "$check_only" = 0 ]; then
 fi
 
 missing=0
-# links setup once made to a skill or command a pull has since removed: dangling, and directly in this
-# checkout's skills/ or opencode/commands/. Nothing else is touched.
-for l in "$HOME/.agents/skills"/* "$HOME/.claude/skills"/* "$HOME/.config/opencode/commands"/*; do
-  [ -L "$l" ] && [ ! -e "$l" ] || continue
-  t=$(readlink "$l")
-  case ${t%/*} in "$root/skills"|"$root/opencode/commands") ;; *) continue;; esac
-  if [ "$check_only" = 0 ]; then rm "$l"; echo "removed: $l"; else echo "stale: $l"; missing=1; fi
-done
 for n in $(jq -r '.skills | keys[]' "$root/skills-lock.json") $(ls "$root/skills"); do
   test -e "$HOME/.agents/skills/$n/SKILL.md" || { echo "missing: $n"; missing=1; }
 done
