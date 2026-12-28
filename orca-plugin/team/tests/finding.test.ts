@@ -15,6 +15,7 @@ const REVIEW = 'task_r';
 const RE_REVIEW = 'task_rr';
 const RETRO = 'task_o';
 const P1 = 'P1';
+const EVIDENCE = '--evidence';
 
 /** A Run with a Builder Task and a Reviewer Task. */
 function reviewed() {
@@ -94,11 +95,11 @@ void test('answer then verify moves a finding open -> answered -> open -> answer
   const sha = at.git('rev-parse', 'HEAD');
   at.ok([FINDING, 'answer', P1, '--commit', sha.slice(0, 8)]);
   assert.deepEqual([at.record(P1).status, at.record(P1).answer], ['answered', { commit: sha }]);
-  at.ok([FINDING, 'verify', P1, 'open', '--evidence', 'still fails']);
+  at.ok([FINDING, 'verify', P1, 'open', EVIDENCE, 'still fails']);
   assert.equal(at.record(P1).status, 'open');
   at.ok([FINDING, 'answer', P1, '--reject', 'by design']);
   assert.deepEqual(at.record(P1).answer, { rejected: 'by design' });
-  at.ok([FINDING, 'verify', P1, 'resolved', '--evidence', 'agreed']);
+  at.ok([FINDING, 'verify', P1, 'resolved', EVIDENCE, 'agreed']);
   assert.deepEqual([at.record(P1).status, at.record(P1).evidence], ['resolved', 'agreed']);
 });
 
@@ -113,12 +114,12 @@ void test('answer and verify refuse an unknown ID, a commit off the branch, a wr
   at.refused(['answer', P1], /--commit <sha> or --reject/);
   at.refused(['answer', P1, '--commit', 'HEAD', '--reject', 'x'], /--commit <sha> or --reject/);
   at.refused(['answer', P1, '--reject', ' '], /empty --reject/);
-  at.refused(['verify', P1, 'resolved', '--evidence', 'x'], /P1 is open, not answered/);
+  at.refused(['verify', P1, 'resolved', EVIDENCE, 'x'], /P1 is open, not answered/);
   at.ok([FINDING, 'answer', P1, '--reject', 'x']);
   at.refused(['answer', P1, '--reject', 'y'], /P1 is answered, not open/);
-  at.refused(['verify', P1, 'done', '--evidence', 'x'], /resolved\|open required/);
+  at.refused(['verify', P1, 'done', EVIDENCE, 'x'], /resolved\|open required/);
   at.refused(['verify', P1, 'resolved'], /--evidence .*required/);
-  at.refused(['verify', P1, 'resolved', '--evidence', ' '], /--evidence .*required/);
+  at.refused(['verify', P1, 'resolved', EVIDENCE, ' '], /--evidence .*required/);
 });
 
 void test('a tag named like the branch does not put a commit on it, and init still records the branch', () => {
