@@ -10,11 +10,11 @@ A process for a team of coding agents working a software project inside the Orca
 
 Copy each block into a terminal.
 
-1. Tools: Orca, GitHub CLI, jq, Node.
+1. Tools: Orca, GitHub CLI, jq, Node, pnpm.
 
 ```sh
 brew install --cask orca
-brew install gh jq node
+brew install gh jq node pnpm
 gh auth login
 ```
 
@@ -63,13 +63,14 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 ## Layout
 
 - `bin/setup`: install, link and check skills and the `team` CLI
+- `cli/`: the `team` CLI, a standalone pnpm package (see `cli/README.md`)
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
 - `skills/orchestrator/SKILL.md`: the Orchestrator skill; Orca commands come from the version-matched skills
 - `skills/init-team/references/config-schema.md`: project config schema and defaults; platform and model presets live beside it
 - `skills/`: skills the team wrote
 - `skills-lock.json`: the downloaded skills `bin/setup` installs
-- `bin/team`: the CLI for the mechanical steps: `/init-team` model discovery (`team agents`), and the Orchestrator's Run, worktree, Task spec, Task, Dispatch, review rounds, status and close; tests in `bin/tests/team.test.sh`
+- `bin/team` (TypeScript in `cli/`): the CLI for the mechanical steps: `/init-team` model discovery (`team agents`), and the Orchestrator's Run, worktree, Task spec, Task, Dispatch, review rounds, status and close; tests in `bin/tests/team.test.sh`
 - `templates/`: file templates for projects
 - `diagrams/`: architecture diagrams
 - `docs/`:  docs site (GitHub Pages); diagrams are `?embed=1` iframes sized from `style="--w; --h"` (the diagram's viewBox); update both when a re-render changes the viewBox

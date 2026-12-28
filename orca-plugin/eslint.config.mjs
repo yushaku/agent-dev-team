@@ -11,7 +11,6 @@ import unicorn from 'eslint-plugin-unicorn';
 
 const testFiles = ['**/*.test.*', 'tests/**', 'ledger/tests/**', 'scripts/*.check.mjs'];
 const toolingFiles = ['scripts/**', '*.config.mjs'];
-
 export default defineConfig(
   {
     ignores: ['.orca/**', 'node_modules/**', 'dashboard-web/vendor/**', 'ledger/tests/fixtures/**', 'ledger/tests/golden/**'],
@@ -60,7 +59,10 @@ export default defineConfig(
         {
           default: 'disallow',
           policies: [
-            { from: { file: { categories: 'test' } }, allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger'] } } } },
+            {
+              from: { file: { categories: 'test' } },
+              allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger'] } } },
+            },
             { from: { file: { categories: 'panel' } }, allow: { to: { file: { categories: 'panel' } } } },
             { from: { file: { categories: 'worker' } }, allow: { to: { file: { categories: ['worker', 'ledger'] } } } },
             { from: { file: { categories: 'ledger' } }, allow: { to: { file: { categories: 'ledger' } } } },
