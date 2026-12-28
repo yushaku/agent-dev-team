@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# check-scripts-map: fail when a script, or `team` command is missing from SCRIPTS.md.
+# Run after adding or renaming any script. Usage: bin/check-scripts-map
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+map="$root/SCRIPTS.md"
+[ -f "$map" ] || { echo "check-scripts-map: $map missing" >&2; exit 1; }
+missing=0
+# the whole entry: bin/setup does not stand in for bin/set
+need() {
+  local e; e=$(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1")
+  grep -qE -- "(^|[^A-Za-z0-9_.-])$e(\$|[^A-Za-z0-9_.-]|\.(\$|[^A-Za-z0-9]))" "$map" || { echo "not in SCRIPTS.md: $1"; missing=1; }
+}
+
+# executables in bin/ and bin/tests/
+for f in "$root"/bin/* "$root"/bin/tests/*; do
+  [ -f "$f" ] && [ -x "$f" -o "${f##*.}" = sh ] && need "bin/${f#"$root/bin/"}"
+done
+# scripts dirs (tests of the scripts themselves excluded)
+for f in "$root"/skills/*/scripts/*; do
+  [ -f "$f" ] || continue
+  b=$(basename "$f"); case $b in test_*|*.test.*|*.check.*) continue;; esac
+  need "$b"
+done
+# `team` subcommands, from `team help`
+for c in $("$root/bin/team" help | sed -nE 's/^  ([a-z][a-z-]+) .*/\1/p; s/^  ([a-z][a-z-]+)$/\1/p' | sort -u); do
+  need "team $c"
+done
+
+[ "$missing" = 0 ] && echo "check-scripts-map: ok" || exit 1
