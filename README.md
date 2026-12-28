@@ -63,6 +63,7 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 ## Layout
 
 - `bin/setup`: install, link and check skills and the `team` CLI
+- `bin/e2e-live [dir]`: scaffold a scratch repo with cheap models and print the Orchestrator steps for a live e2e Run of `team`; test in `bin/tests/e2e-live.test.sh`
 - `cli/`: the `team` CLI, a standalone pnpm package (see `cli/README.md`)
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list

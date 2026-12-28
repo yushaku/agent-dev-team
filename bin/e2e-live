@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Live e2e Run of the `team` CLI with cheap workers: creates or resets a scratch repo and prints the
+# Orchestrator steps. It dispatches nothing. Usage: bin/e2e-live [dir]
+set -euo pipefail
+
+die() { echo "e2e-live: $*" >&2; exit 1; }
+team="$(cd "$(dirname "$0")" && pwd -P)/team"
+orca=${TEAM_ORCA_BIN:-orca}
+dir=${1:-$HOME/orca/projects/team-cli-e2e}
+marker=.git/e2e-live
+# Work on the physical dir: find does not descend into a symlink.
+[ ! -d "$dir" ] || dir=$(cd "$dir" && pwd -P)
+
+if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ -n "$(ls -A "$dir")" ]; }; then
+  [ -f "$dir/$marker" ] || die "$dir was not created by e2e-live; not resetting it"
+  linked=$(git -C "$dir" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2)
+  [ -z "$linked" ] || die "close or remove the linked worktrees first (orca worktree rm): $linked"
+  find "$dir" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+  rm -rf "$dir/.git"
+fi
+mkdir -p "$dir"
+dir=$(cd "$dir" && pwd -P)
+cd "$dir"
+git init -q -b main
+: >"$marker"
+
+mkdir -p src test .team/strings/issues
+cat >package.json <<'X'
+{
+  "name": "team-cli-e2e",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --test" }
+}
+X
+cat >src/strings.js <<'X'
+/** Upper-case the first letter of a string. */
+export function capitalize(s) {
+  if (typeof s !== 'string') throw new TypeError('capitalize expects a string');
+  return s.length ? s[0].toUpperCase() + s.slice(1) : s;
+}
+X
+cat >test/strings.test.js <<'X'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { capitalize } from '../src/strings.js';
+
+test('capitalize', () => {
+  assert.equal(capitalize('abc'), 'Abc');
+  assert.throws(() => capitalize(1), TypeError);
+});
+X
+cat >AGENTS.md <<'X'
+# team-cli-e2e
+
+Scratch project for an end-to-end test of the `team` CLI. Plain ES modules, no dependencies.
+
+- Test: `npm test` (node --test). Every exported function has tests in `test/`.
+- Commits: Conventional Commits.
+X
+printf '.team/\nnode_modules/\n' >.gitignore
+
+cat >.team/config.yaml <<'X'
+# Scratch repo of bin/e2e-live. Cheap models only.
+tracker:
+  type: none
+  access: manual
+  write: false
+languages:
+  client: en
+  po: vi
+branches:
+  base: main
+  client_visible: main
+  naming: "{type}/{topic}"
+delivery:
+  mode: branch
+  push: false
+commands:
+  verify: ["npm test"]
+  install: "true"
+  serial: false
+worktree_links: []
+gortex: off
+flow:
+  max_concurrent_agents: 2
+docs:
+  html: off
+models:
+  catalog:
+    oc-deepseek: {agent: opencode, model: opencode/deepseek-v4.1-flash-free, effort: null}
+    oc-pickle:   {agent: opencode, model: opencode/big-pickle, effort: null}
+    oc-mimo:     {agent: opencode, model: opencode/mimo-v2.6-flash-free, effort: null}
+    haiku:       {agent: claude, model: haiku, effort: null}
+  tiers:
+    fast: [oc-deepseek, oc-mimo]
+    work: [oc-pickle, haiku]
+    top:  [haiku]
+  roles:
+    reviewer: {tier: top}
+X
+cat >.team/strings/spec.md <<'X'
+# Spec: strings
+
+Add `slugify` and `truncate` to `src/strings.js`, each with tests. Tickets: `issues/01-slugify.md`, `issues/02-truncate.md`.
+X
+cat >.team/strings/issues/01-slugify.md <<'X'
+# 01 slugify
+
+## Acceptance criteria
+1. `slugify(s)` in `src/strings.js` lower-cases, strips diacritics, joins words with `-` and trims `-`.
+2. A non-string throws TypeError. Tests in `test/strings.test.js`; `npm test` passes.
+
+## Scope
+src/, test/.
+X
+cat >.team/strings/issues/02-truncate.md <<'X'
+# 02 truncate
+
+## Acceptance criteria
+1. `truncate(s, max)` in `src/strings.js` returns at most `max` characters, ending with `…` when shortened.
+2. A non-string throws TypeError; a `max` that is not an integer >= 1 throws RangeError. `npm test` passes.
+
+## Scope
+src/, test/.
+X
+git add -A
+git commit -qm 'chore: scaffold e2e project'
+
+repos=$("$orca" repo list --json)
+if ! jq -e --arg p "$dir" 'any(.result.repos[]; .path == $p)' <<<"$repos" >/dev/null; then
+  "$orca" repo add --path "$dir" >/dev/null
+fi
+"$team" agents --check
+
+t=$(printf %q "$team")
+# The steps name the CLI under test by path, so a change is smoke-tested from its own checkout.
+cat <<X
+
+Scratch repo ready: $dir
+Run these as the Orchestrator, one at a time; wait for each worker's worker_done before the next step.
+
+cd $(printf %q "$dir")
+$t init strings --objective "Add slugify and truncate to src/strings.js"
+$t gate strings open gate1 --material .team/strings/spec.md
+# PO step: ask the PO and record the answer actually given; stop here until then
+$t gate strings resolve gate1 --answer "<the PO answer>"
+$t start strings builder --catalog oc-deepseek --ticket .team/strings/issues/01-slugify.md --selection "cheap e2e build"
+$t review strings --catalog haiku
+# review asks for changes:
+$t fix strings
+$t rereview strings
+# review passes, one ticket left:
+$t start strings builder --catalog oc-deepseek --ticket .team/strings/issues/02-truncate.md --selection "cheap e2e build"
+# optional, while that Builder is still running: retry on another entry of its tier
+$t retry strings builder --reason "e2e retry check" --catalog oc-mimo
+$t review strings --catalog haiku
+# review passes (else fix and rereview again):
+$t accept strings
+# PO step: ask the PO and record the answer actually given; stop here until then
+$t gate strings resolve gate2 --answer "<the PO answer>"
+# PO step: only when the PO asks for the merge
+$t close strings --merge --remove-worktree --delete-branch
+# solo qc on main; fill its report, then submit with its verdict: ship, fix first, needs human or blocked
+$t solo qc-main --role qc --goal "QC slugify and truncate on main"
+$t submit .team/qc-main/reports/01-qc.md --verdict ship
+X
