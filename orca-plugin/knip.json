@@ -14,9 +14,11 @@
     "ledger/tests/*-child.ts",
     "scripts/*.mjs",
     "ledger/api.ts",
-    "ledger/ingest.ts"
+    "ledger/ingest.ts",
+    "team/main.ts",
+    "team/tests/*-child.ts"
   ],
-  "project": ["src/**", "ledger/**", "dashboard-web/js/**", "tests/**", "scripts/**", "*.config.mjs"],
+  "project": ["src/**", "ledger/**", "team/**", "dashboard-web/js/**", "tests/**", "scripts/**", "*.config.mjs"],
   "ignore": ["ledger/tests/fixtures/**", "ledger/tests/golden/**", ".orca/**", "dashboard-web/vendor/**"],
   "ignoreBinaries": ["orca"],
   "ignoreUnresolved": ["orca", "orca/worker", "orca/testing", "orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing"],

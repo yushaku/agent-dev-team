@@ -9,8 +9,10 @@ import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescrip
 import boundaries from 'eslint-plugin-boundaries';
 import unicorn from 'eslint-plugin-unicorn';
 
-const testFiles = ['**/*.test.*', 'tests/**', 'ledger/tests/**', 'scripts/*.check.mjs'];
+const testFiles = ['**/*.test.*', 'tests/**', 'ledger/tests/**', 'team/tests/**', 'scripts/*.check.mjs'];
 const toolingFiles = ['scripts/**', '*.config.mjs'];
+const teamCommand = 'team-command';
+const teamModule = 'team-module';
 
 export default defineConfig(
   {
@@ -31,6 +33,9 @@ export default defineConfig(
         { category: 'panel', pattern: 'dashboard-web/**' },
         { category: 'worker', pattern: 'src/**' },
         { category: 'ledger', pattern: 'ledger/**' },
+        { category: 'team-entry', pattern: 'team/main.ts' },
+        { category: teamCommand, pattern: 'team/commands/**' },
+        { category: teamModule, pattern: ['team/state/**', 'team/orca/**', 'team/config/**'] },
         { category: 'tooling', pattern: toolingFiles },
       ],
     },
@@ -60,7 +65,17 @@ export default defineConfig(
         {
           default: 'disallow',
           policies: [
-            { from: { file: { categories: 'test' } }, allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger'] } } } },
+            {
+              from: { file: { categories: 'test' } },
+              allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger', teamCommand, teamModule] } } },
+            },
+            { from: { file: { categories: 'team-entry' } }, allow: { to: { file: { categories: [teamCommand, teamModule] } } } },
+            {
+              from: { file: { categories: teamCommand } },
+              allow: { to: { file: { categories: [teamCommand, teamModule, 'ledger'] } } },
+            },
+            // Modules never import commands. A new module (records, report, ...) is its own category that may import only these.
+            { from: { file: { categories: teamModule } }, allow: { to: { file: { categories: [teamModule, 'ledger'] } } } },
             { from: { file: { categories: 'panel' } }, allow: { to: { file: { categories: 'panel' } } } },
             { from: { file: { categories: 'worker' } }, allow: { to: { file: { categories: ['worker', 'ledger'] } } } },
             { from: { file: { categories: 'ledger' } }, allow: { to: { file: { categories: 'ledger' } } } },
@@ -93,7 +108,7 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.browser, orca: 'readonly' } },
   },
   {
-    files: ['ledger/config.ts'],
+    files: ['ledger/config.ts', 'team/config/env.ts'],
     rules: { 'no-restricted-properties': 'off' },
   },
   {

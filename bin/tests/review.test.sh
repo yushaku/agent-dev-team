@@ -173,7 +173,7 @@ check "precheck names an empty range" 'grep -q "^must: no changes in the range" 
 check "precheck refuses a bad base" '! "$team" precheck f --base nope 2>/dev/null'
 
 # status wordings, one row each: finding line | status the parser must read
-eval "$(sed -n '/^findings() {/,/^}/p' "$team")"
+eval "$(sed -n '/^findings() {/,/^}/p' "${team%/*}/team-legacy")"
 while IFS='|' read -r line want; do
   printf '## Spec\n%s\n' "$line" >"$tmp/words.md"
   got=$(findings "$tmp/words.md" | cut -f1,2 | tr '\t\n' '  ')

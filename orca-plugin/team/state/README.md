@@ -1,0 +1,7 @@
+# state
+
+Purpose: run.json, the record store of a feature, and finding the feature.
+
+Exports: `store.ts` `updateState(dir, change)` (the only way to write run.json: exclusive `node:sqlite` lock, atomic rename), `readState`, `featureDir`, `hasState`, `inferFeature`; `lock.ts` `withLock`; `gates.ts` `gateRecords(state)` (checked gate records); `repo.ts` `mainCheckout`.
+
+Used by: `gate`. `bin/team-legacy` still writes run.json without the lock until the last command is ported.

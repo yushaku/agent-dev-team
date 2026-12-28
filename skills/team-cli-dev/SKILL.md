@@ -1,0 +1,21 @@
+---
+name: team-cli-dev
+description: "Use when changing the `team` CLI (orca-plugin/team, bin/team, bin/team-legacy)."
+---
+
+# team CLI development
+
+Read the module your ticket names and its `README.md`; learn other commands from `team <cmd> --help`, not their code.
+
+| Path (under `orca-plugin/team/`) | Holds |
+|---|---|
+| `main.ts` | argv routing |
+| `commands/` | one file per command: declaration and handler; `legacy.ts` for unported ones |
+| `state/` | run.json store and lock, feature lookup |
+| `orca/` | Orca CLI calls |
+| `config/` | environment, `.team/config.yaml` reader, `Refusal` |
+| `tests/` | `node:test` files, run by `orca plugin test orca-plugin` |
+
+Unported commands live in `bin/team-legacy`; search it for `cmd_<name>`.
+
+Rules: `commands/` imports modules, modules never import `commands/`. Every rule has a test with a refused case. `bin/tests/*.test.sh` stay green; change one only where the ticket changes behavior.

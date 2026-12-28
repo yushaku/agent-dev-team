@@ -11,7 +11,7 @@
     "typecheck": "orca plugin types . > /dev/null && tsc -p .",
     "check:loosening": "node scripts/check-loosening.mjs",
     "check:unused": "knip",
-    "check:duplicates": "jscpd --config .jscpd.json src ledger dashboard-web/js tests scripts",
+    "check:duplicates": "jscpd --config .jscpd.json src ledger team dashboard-web/js tests scripts",
     "test:quality": "node --test scripts/*.check.mjs",
     "check": "pnpm check:loosening && pnpm lint && pnpm typecheck && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm test:quality"
   },

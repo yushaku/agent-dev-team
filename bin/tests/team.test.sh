@@ -131,7 +131,7 @@ rm -f "$tmp/wt/csv/local settings"
 cp "$tmp/config.bak" "$repo/.team/config.yaml"; rm -f "$repo/.team/config.yaml.bak"
 
 # npm cache: a writable default is kept, an unwritable one is replaced, an explicit one is respected
-fn=$(sed -n '/^npm_cache_env()/,/^}/p' "$team")
+fn=$(sed -n '/^npm_cache_env()/,/^}/p' "$here/../team-legacy")
 mkdir -p "$tmp/ok/.npm" "$tmp/ro/.npm"; chmod 555 "$tmp/ro/.npm"
 got=$(unset npm_config_cache; HOME="$tmp/ok"; eval "$fn"; npm_cache_env)
 check "npm cache: a writable default is kept" '[ -z "$got" ]'
