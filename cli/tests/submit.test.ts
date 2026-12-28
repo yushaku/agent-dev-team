@@ -3,9 +3,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { scratchRun, taskRecord, team } from './fixture.ts';
+import { each, scratchRun, taskRecord, team, test } from './fixture.ts';
 
 const SUBMIT = 'submit';
 const CHECK = '--check';
@@ -45,123 +44,133 @@ function run() {
   };
   const review = (result = 'main...HEAD') => report('reviewer', REVIEW, `## Result\n${result}\n## Evidence\nx\n## Standards\nfilled\n## Spec\nfilled\n`);
   const build = (result = 'Added it.') => report('builder', BUILD, `## Result\n${result}\n## Evidence\nx\n## Leftovers\nOPTIONAL: risks.\n`);
-  const add = (severity: string, axis = 'spec') =>
-    at.ok(['finding', 'add', '--task', REVIEW, '--axis', axis, SEVERITY, severity, LOCATION, 'a.ts:1', 'two\nlines']);
+  const add = async (severity: string, axis = 'spec') =>
+    await at.ok(['finding', 'add', '--task', REVIEW, '--axis', axis, SEVERITY, severity, LOCATION, 'a.ts:1', 'two\nlines']);
   const stored = (id: string) => (at.state().tasks as Record<string, { verdict?: string; reason?: string }>)[id] ?? {};
   const body = (path: string) => readFileSync(path, 'utf8');
   /** Refused, and neither run.json nor the report changed. */
-  const refused = (args: string[], path: string, message: RegExp) => {
+  const refused = async (args: string[], path: string, message: RegExp) => {
     const before = body(path);
-    at.refused([SUBMIT, path, FROM, SESSION, ...args], message);
+    await at.refused([SUBMIT, path, FROM, SESSION, ...args], message);
     assert.equal(body(path), before);
   };
-  const submit = (path: string, ...args: string[]) => at.ok([SUBMIT, path, FROM, SESSION, ...args]);
+  const submit = async (path: string, ...args: string[]) => await at.ok([SUBMIT, path, FROM, SESSION, ...args]);
   return { ...at, report, review, build, add, stored, body, refused, submit };
 }
 
-void test('a Reviewer report gets its findings from the records and a computed verdict', () => {
+test('a Reviewer report gets its findings from the records and a computed verdict', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  await at.ok(['verify', 'x']);
   const path = at.review();
-  at.submit(path);
+  await at.submit(path);
   assert.equal(at.stored(REVIEW).verdict, 'pass');
   assert.match(at.body(path), /## Result\npass\.\nmain\.\.\.HEAD\n/);
   assert.match(at.body(path), /## Standards\nNo findings\.\n## Spec\nNo findings\.\n/);
 });
 
-void test('an open or unverified Must fix is changes requested; a hand edit changes no stored verdict', () => {
+test('an open or unverified Must fix is changes requested; a hand edit changes no stored verdict', async () => {
   const at = run();
-  at.add('should', 'standards');
-  at.add('must');
+  await at.add('should', 'standards');
+  await at.add('must');
   const path = at.review();
-  at.submit(path);
+  await at.submit(path);
   assert.equal(at.stored(REVIEW).verdict, CHANGES);
   assert.match(at.body(path), /## Standards\n- S1 Should fix\. a\.ts:1: two lines\n## Spec\n- P1 Must fix\. a\.ts:1: two lines\n/);
   writeFileSync(path, at.body(path).replace(/- P1 .*/, 'No findings.'));
   assert.equal(at.stored(REVIEW).verdict, CHANGES);
-  at.ok(['finding', 'answer', 'P1', '--reject', 'no']);
-  at.submit(path);
+  await at.ok(['finding', 'answer', 'P1', '--reject', 'no']);
+  await at.submit(path);
   assert.equal(at.stored(REVIEW).verdict, CHANGES);
   assert.match(at.body(path), /- P1 Must fix\. a\.ts:1: two lines \(rejected: no; not verified\)/);
 });
 
-void test('a typed pass and a flag of another role are refused; blocked and inconclusive are flags', () => {
+test('a typed pass and a flag of another role are refused; blocked and inconclusive are flags', async () => {
   const at = run();
-  at.refused([], at.review('pass. main...HEAD'), /## Result starts with a verdict word/);
-  at.refused([VERDICT, 'pass'], at.review(), /--verdict is not a reviewer flag/);
-  at.refused(['--blocked', 'a', '--inconclusive', 'b'], at.review(), /one of/);
-  at.refused(['--blocked', '  '], at.review(), /--blocked needs a reason/);
-  at.refused([], at.review(), /pass needs a green verify at HEAD/);
+  await at.refused([], at.review('pass. main...HEAD'), /## Result starts with a verdict word/);
+  await at.refused([VERDICT, 'pass'], at.review(), /--verdict is not a reviewer flag/);
+  await at.refused(['--blocked', 'a', '--inconclusive', 'b'], at.review(), /one of/);
+  await at.refused(['--blocked', '  '], at.review(), /--blocked needs a reason/);
+  await at.refused([], at.review(), /pass needs a green verify at HEAD/);
   const path = at.review();
-  at.submit(path, '--inconclusive', 'no diff');
+  await at.submit(path, '--inconclusive', 'no diff');
   assert.deepEqual([at.stored(REVIEW).verdict, at.stored(REVIEW).reason], ['inconclusive', 'no diff']);
   assert.match(at.body(path), /## Result\ninconclusive\. no diff\nmain/);
 });
 
-void test('--check stores nothing and leaves the draft; a finding after a real submit is refused', () => {
+test('--check stores nothing and leaves the draft; a finding after a real submit is refused', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  await at.ok(['verify', 'x']);
   const path = at.review();
   const draft = at.body(path);
-  assert.match(at.ok([SUBMIT, path, CHECK]), /report ok: reviewer, pass/);
+  assert.match(await at.ok([SUBMIT, path, CHECK]), /report ok: reviewer, pass/);
   assert.equal(at.body(path), draft);
   assert.equal(at.stored(REVIEW).verdict, undefined);
-  at.add('should');
-  at.submit(path);
-  const late = at.call(['finding', 'add', '--task', REVIEW, '--axis', 'spec', SEVERITY, 'must', LOCATION, 'a:1', 't']);
+  await at.add('should');
+  await at.submit(path);
+  const late = await at.call(['finding', 'add', '--task', REVIEW, '--axis', 'spec', SEVERITY, 'must', LOCATION, 'a:1', 't']);
   assert.match(late.stderr, /task_r is already submitted/);
-  assert.equal(at.ok(['finding', 'list']).split('\n').length, 1);
+  assert.equal((await at.ok(['finding', 'list'])).split('\n').length, 1);
 });
 
-void test('a Builder is implemented only on a clean tree, a green verify and no open Must fix', () => {
+test('a Builder is implemented only on a clean tree, a green verify and no open Must fix', async () => {
   const at = run();
   const path = at.build();
-  at.refused([], path, /needs a green verify at HEAD/);
-  at.ok(['verify', 'x']);
+  await at.refused([], path, /needs a green verify at HEAD/);
+  await at.ok(['verify', 'x']);
   writeFileSync(join(at.repo, 'stray'), '');
-  at.refused([], path, /uncommitted changes in .*: stray/);
-  at.refused([PARTIAL, ''], path, /--partial needs a reason/);
-  at.submit(path, PARTIAL, 'one left');
+  await at.refused([], path, /uncommitted changes in .*: stray/);
+  await at.refused([PARTIAL, ''], path, /--partial needs a reason/);
+  await at.submit(path, PARTIAL, 'one left');
   assert.equal(at.stored(BUILD).verdict, 'partial');
 });
 
-void test('a Builder with an unanswered Must fix is refused until it is answered', () => {
+test('a green verify counts only for the commands.verify it ran', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  const path = at.build();
+  await at.ok(['verify', 'x']);
+  await at.ok([SUBMIT, path, CHECK]);
+  const config = join(at.repo, '.team/config.yaml');
+  writeFileSync(config, at.body(config).replace('verify: ["true"]', 'verify: ["true", "test -d ."]'));
+  await at.refused([], path, /needs a green verify at HEAD/);
+});
+
+test('a Builder with an unanswered Must fix is refused until it is answered', async () => {
+  const at = run();
+  await at.ok(['verify', 'x']);
   const review = withFacts(at, REVIEW, 'reviewer', 'review');
-  at.add('must');
+  await at.add('must');
   assert.ok(review);
   withFacts(at, BUILD, 'builder', 'fix', [], answering(REVIEW));
   const path = at.build();
-  at.refused([], path, /Must fix findings not answered: P1/);
-  at.ok(['finding', 'answer', 'P1', '--reject', 'no']);
-  at.submit(path);
+  await at.refused([], path, /Must fix findings not answered: P1/);
+  await at.ok(['finding', 'answer', 'P1', '--reject', 'no']);
+  await at.submit(path);
   assert.equal(at.stored(BUILD).verdict, 'implemented');
   assert.match(at.body(path), /## Result\nimplemented\.\nAdded it\.\n## Evidence\nx\n$/);
-  at.submit(path);
+  await at.submit(path);
   assert.match(at.body(path), /## Result\nimplemented\.\nAdded it\.\n/);
 });
 
-void test('QC and Support Engineer pass the verdict word, from their own list', () => {
+test('QC and Support Engineer pass the verdict word, from their own list', async () => {
   const at = run();
   const qc = at.report('qc', QC, '## Result\nlogin\n## Evidence\nx\n## Findings\nQ1\n');
-  at.refused([], qc, /--verdict required \(ship, fix first, needs human, blocked\)/);
-  at.refused([VERDICT, 'confirmed'], qc, /--verdict confirmed is not one of/);
-  at.refused([PARTIAL, 'x'], qc, /--partial is not a qc flag/);
-  at.submit(qc, VERDICT, 'fix first');
+  await at.refused([], qc, /--verdict required \(ship, fix first, needs human, blocked\)/);
+  await at.refused([VERDICT, 'confirmed'], qc, /--verdict confirmed is not one of/);
+  await at.refused([PARTIAL, 'x'], qc, /--partial is not a qc flag/);
+  await at.submit(qc, VERDICT, 'fix first');
   assert.equal(at.stored(QC).verdict, 'fix first');
   const support = at.report(SUPPORT_ROLE, SUPPORT, '## Result\ny\n## Evidence\nx\n');
-  at.refused([VERDICT, 'ship'], support, /--verdict ship is not one of confirmed/);
-  at.submit(support, VERDICT, 'not reproduced');
+  await at.refused([VERDICT, 'ship'], support, /--verdict ship is not one of confirmed/);
+  await at.submit(support, VERDICT, 'not reproduced');
   assert.equal(at.stored(SUPPORT).verdict, 'not reproduced');
 });
 
-void test('submit refuses FILL lines, an empty Evidence and a report that is not the Task of its role', () => {
+test('submit refuses FILL lines, an empty Evidence and a report that is not the Task of its role', async () => {
   const at = run();
-  at.refused([], at.build('FILL: x'), /unfilled FILL lines: 10/);
-  at.refused([], at.report('builder', BUILD, '## Result\nx\n## Evidence\n'), /## Evidence is empty/);
-  at.refused([], at.report('builder', REVIEW, '## Result\nx\n## Evidence\ny\n'), /task_r is not a builder Task/);
-  at.refused(['--summary', 'FILL: x'], at.build(), /--summary starts with FILL:/);
+  await at.refused([], at.build('FILL: x'), /unfilled FILL lines: 10/);
+  await at.refused([], at.report('builder', BUILD, '## Result\nx\n## Evidence\n'), /## Evidence is empty/);
+  await at.refused([], at.report('builder', REVIEW, '## Result\nx\n## Evidence\ny\n'), /task_r is not a builder Task/);
+  await at.refused(['--summary', 'FILL: x'], at.build(), /--summary starts with FILL:/);
 });
 
 /** The work and stored link of a round Task that answers review `id`. */
@@ -175,77 +184,77 @@ const withFacts = (at: ReturnType<typeof run>, id: string, role: string, kind: s
   return record.output;
 };
 
-void test('a Ref to another ticket review changes no first review and no Builder proof', () => {
+test('a Ref to another ticket review changes no first review and no Builder proof', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  await at.ok(['verify', 'x']);
   const first = withFacts(at, REVIEW, 'reviewer', 'review');
-  at.add('must');
+  await at.add('must');
   const b = { ticket: TICKET_B };
   withFacts(at, 'task_r2', 'reviewer', 'review', [first], b);
   const other = at.report('reviewer', 'task_r2', PLAIN);
-  at.submit(other);
+  await at.submit(other);
   assert.equal(at.stored('task_r2').verdict, 'pass');
   assert.match(at.body(other), /## Spec\nNo findings\.\n/);
   withFacts(at, BUILD, 'builder', 'fix', [other, first], answering('task_r2', TICKET_B));
-  at.submit(at.build());
+  await at.submit(at.build());
   assert.equal(at.stored(BUILD).verdict, 'implemented');
 });
 
-void test('a fix and a re-review answer the reviews their stored links lead back to; a first review does not', () => {
+test('a fix and a re-review answer the reviews their stored links lead back to; a first review does not', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  await at.ok(['verify', 'x']);
   withFacts(at, REVIEW, 'reviewer', 'review');
-  at.add('must');
+  await at.add('must');
   withFacts(at, BUILD, 'builder', 'fix', [], answering(REVIEW));
-  at.refused([], at.build(), /Must fix findings not answered: P1/);
-  const reviewed = (id: string, kind: string, prior?: string) => {
+  await at.refused([], at.build(), /Must fix findings not answered: P1/);
+  const reviewed = async (id: string, kind: string, prior?: string) => {
     withFacts(at, id, 'reviewer', kind, [], prior ? answering(prior) : { ticket: TICKET_A });
-    at.submit(at.report('reviewer', id, PLAIN));
+    await at.submit(at.report('reviewer', id, PLAIN));
     return at.stored(id).verdict;
   };
   // P1 comes along through the first re-review into the second.
-  assert.equal(reviewed('task_rr', 're-review', REVIEW), CHANGES);
-  assert.equal(reviewed('task_rr2', 're-review', 'task_rr'), CHANGES);
-  assert.equal(reviewed('task_r3', 'review'), 'pass');
+  assert.equal(await reviewed('task_rr', 're-review', REVIEW), CHANGES);
+  assert.equal(await reviewed('task_rr2', 're-review', 'task_rr'), CHANGES);
+  assert.equal(await reviewed('task_r3', 'review'), 'pass');
 });
 
-void test('a fix owes only the review it links: the same ticket or a Ref alone is no link', () => {
+test('a fix owes only the review it links: the same ticket or a Ref alone is no link', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  await at.ok(['verify', 'x']);
   const review = withFacts(at, REVIEW, 'reviewer', 'review');
-  at.add('must');
+  await at.add('must');
   withFacts(at, BUILD, 'builder', 'fix', [review]);
-  at.submit(at.build());
+  await at.submit(at.build());
   withFacts(at, BUILD, 'builder', 'fix', [], answering(REVIEW));
-  at.refused([], at.build(), /Must fix findings not answered: P1/);
+  await at.refused([], at.build(), /Must fix findings not answered: P1/);
 });
 
-void test('a reason is stored as given, line breaks included, and shown on one line', () => {
+test('a reason is stored as given, line breaks included, and shown on one line', async () => {
   const at = run();
-  for (const reason of ['first\nsecond', 'first\r\nsecond']) {
+  await each(['first\nsecond', 'first\r\nsecond'], async (reason) => {
     const path = at.build();
-    at.submit(path, `--partial=${reason}`);
+    await at.submit(path, `--partial=${reason}`);
     assert.equal(at.stored(BUILD).reason, reason);
-    at.submit(path, `--partial=${reason}`);
+    await at.submit(path, `--partial=${reason}`);
     assert.match(at.body(path), /## Result\npartial\. first second\nAdded it\.\n/);
-  }
+  });
 });
 
-void test('a redispatched Task stays submitted: a late finding is refused', () => {
+test('a redispatched Task stays submitted: a late finding is refused', async () => {
   const at = run();
-  at.ok(['verify', 'x']);
+  await at.ok(['verify', 'x']);
   withFacts(at, REVIEW, 'reviewer', 'review');
   const state = at.state() as { tasks: Record<string, object> };
   const routing = { tier: 'top', catalog: 't', agent: 'codex', model: 'm', effort: 'high' };
   state.tasks[REVIEW] = { ...state.tasks[REVIEW], routing };
   writeFileSync(join(at.feature, 'run.json'), JSON.stringify(state));
-  at.submit(at.review());
-  at.ok(['dispatch', REVIEW]);
-  const late = at.call(['finding', 'add', '--task', REVIEW, '--axis', 'spec', SEVERITY, 'must', LOCATION, 'a:1', 't']);
+  await at.submit(at.review());
+  await at.ok(['dispatch', REVIEW]);
+  const late = await at.call(['finding', 'add', '--task', REVIEW, '--axis', 'spec', SEVERITY, 'must', LOCATION, 'a:1', 't']);
   assert.match(late.stderr, /task_r is already submitted/);
 });
 
-void test('a gate opened while a real submit runs keeps both writes', async () => {
+test('a gate opened while a real submit runs keeps both writes', async () => {
   const at = run();
   const path = at.build();
   const gate = spawn(team, ['gate', 'open', 'gate1', '--task', BUILD, '--material', 'a'], { cwd: at.repo, env: { ...at.vars, FAKE_SLEEP: '1' } });
@@ -258,36 +267,36 @@ void test('a gate opened while a real submit runs keeps both writes', async () =
     }
   };
   await orcaCalled();
-  at.submit(path, PARTIAL, 'x');
+  await at.submit(path, PARTIAL, 'x');
   assert.deepEqual(await exit, [0, null]);
   assert.equal(at.stored(BUILD).verdict, 'partial');
   assert.equal((at.state().gates as unknown[]).length, 1);
 });
 
-void test('evidence quoting the skeleton marker and a verdict line is kept', () => {
+test('evidence quoting the skeleton marker and a verdict line is kept', async () => {
   const at = run();
   const quoted = '<!-- team skeleton: replace every FILL line -->\nimplemented.\n## Result quoted';
   const path = at.report('builder', BUILD, `## Result\nAdded it.\n## Evidence\n${quoted.replace('## ', '> ## ')}\n`);
-  at.submit(path, PARTIAL, 'x');
-  at.submit(path, PARTIAL, 'x');
+  await at.submit(path, PARTIAL, 'x');
+  await at.submit(path, PARTIAL, 'x');
   assert.ok(at.body(path).includes(`## Evidence\n${quoted.replace('## ', '> ## ')}\n`));
 });
 
-void test('dispatch hints name only the findings of the review answered, and the command a QC report finishes with', () => {
+test('dispatch hints name only the findings of the review answered, and the command a QC report finishes with', async () => {
   const at = run();
   const first = withFacts(at, REVIEW, 'reviewer', 'review');
-  at.add('must');
-  const hinted = (id: string, role: string, refs: string[], work: object = { ticket: TICKET_A }) => {
+  await at.add('must');
+  const hinted = async (id: string, role: string, refs: string[], work: object = { ticket: TICKET_A }) => {
     const output = withFacts(at, id, role, 'fix', refs, work);
     const state = at.state() as { tasks: Record<string, object> };
     const routing = { tier: 'work', catalog: 'w', agent: 'codex', model: 'm', effort: 'low' };
     state.tasks[id] = { ...state.tasks[id], routing };
     writeFileSync(join(at.feature, 'run.json'), JSON.stringify(state));
-    at.ok(['dispatch', id]);
+    await at.ok(['dispatch', id]);
     return at.body(output);
   };
-  assert.match(hinted(BUILD, 'builder', [], answering(REVIEW)), /OPTIONAL: P1 must fix/);
-  assert.doesNotMatch(hinted('task_b2', 'builder', [first], { ticket: TICKET_B }), /P1/);
-  assert.match(hinted(QC, 'qc', []), /submit \S+ --verdict "<word>" -->/);
-  assert.match(hinted(SUPPORT, SUPPORT_ROLE, []), /submit \S+ --verdict "<word>" -->/);
+  assert.match(await hinted(BUILD, 'builder', [], answering(REVIEW)), /OPTIONAL: P1 must fix/);
+  assert.doesNotMatch(await hinted('task_b2', 'builder', [first], { ticket: TICKET_B }), /P1/);
+  assert.match(await hinted(QC, 'qc', []), /submit \S+ --verdict "<word>" -->/);
+  assert.match(await hinted(SUPPORT, SUPPORT_ROLE, []), /submit \S+ --verdict "<word>" -->/);
 });

@@ -1,0 +1,251 @@
+// verify, accept, close and pr-preflight against a real git repo.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { lock } from '../state/lock.ts';
+import { BUILD_ARGS, each, flow, team, test } from './fixture.ts';
+
+type At = ReturnType<typeof flow>;
+const CONFIG = '.team/config.yaml';
+const VERIFY = 'verify';
+const ACCEPT = 'accept';
+const CLOSE = 'close';
+const MERGE = '--merge';
+const REMOVE = '--remove-worktree';
+const UNREVIEWED = '--unreviewed';
+const PASS = 'pass';
+const MATERIAL = '--material';
+const SELECTION = '--selection';
+const RELEASE = 'release note only';
+
+const read = (path: string) => readFileSync(path, 'utf8');
+/** Replaces the commands section of the config, keeping the models. */
+const commands = (at: At, verify: string[], more: string[] = []) => {
+  const models = read(join(at.repo, CONFIG)).replace(/^commands:\n(?: {2}.*\n)+/, '');
+  const list = verify.map((command) => `    - ${JSON.stringify(command)}`);
+  writeFileSync(join(at.repo, CONFIG), ['commands:', ...more, '  verify:', ...list, ''].join('\n') + models);
+};
+/** `team verify`, with the log it names. */
+const verifyLog = async (at: At) => {
+  const r = await at.call([VERIFY]);
+  return { ...r, log: /log ([^\s)]+)/.exec(r.stdout)?.[1] ?? '' };
+};
+
+test('verify runs the commands one at a time, logs each result and reuses a green log of the same list', async () => {
+  const at = flow();
+  commands(at, ['echo one', 'false']);
+  const failed = await at.call([VERIFY]);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /verify ok: echo one\nverify FAILED: false/);
+  commands(at, ['echo one']);
+  const { log } = await verifyLog(at);
+  assert.match(read(log), /^\$ echo one\none\n# ok: echo one\n# commands: \d+\n# result: ok\n$/);
+  assert.match(await at.ok([VERIFY, '--reuse']), /reused .*\nverify ok \(reused\): echo one/);
+  commands(at, ['echo one', 'false']);
+  assert.match((await at.call([VERIFY, '--reuse'])).stdout, /verify FAILED: false/);
+  writeFileSync(join(at.repo, 'stray'), '');
+  const dirty = await at.call([VERIFY]);
+  assert.match(dirty.stderr, /does not count/);
+  assert.match(dirty.stdout, /-dirty\.log/);
+});
+
+test('verify --reuse on a dirty tree reruns, even with a green log of that commit', async () => {
+  const at = flow();
+  const { log } = await verifyLog(at);
+  const green = read(log);
+  writeFileSync(join(at.repo, 'stray'), '');
+  const dirty = await at.call([VERIFY, '--reuse']);
+  assert.match(dirty.stderr, /does not count/);
+  assert.match(dirty.stdout, /-dirty\.log\nverify ok: true\n$/);
+  assert.equal(read(log), green);
+});
+
+test('parallel verify runs the commands at once, keeps each output whole and fails on one failure', async () => {
+  const at = flow();
+  const ran = join(dirname(at.repo), 'b.ran');
+  // a passes only when b runs while it waits.
+  const a = `echo a-start; i=0; while [ ! -f ${ran} ]; do i=$((i+1)); [ $i -lt 200 ] || exit 1; sleep 0.1; done; echo a-end`;
+  const b = `echo b-start; : >${ran}; echo b-end`;
+  commands(at, [a, b], ['  parallel: true']);
+  const green = await verifyLog(at);
+  assert.equal(green.status, 0, green.stdout);
+  assert.match(read(green.log), /\na-start\na-end\n# ok: [\s\S]*\nb-start\nb-end\n# ok: /);
+  commands(at, [b, 'false'], ['  parallel: true']);
+  const failed = await verifyLog(at);
+  assert.equal(failed.status, 1);
+  assert.match(read(failed.log), /# FAILED: false\n# commands: \d+\n# result: failed\n$/);
+});
+
+test('serial verify waits for the verify that holds the lock', async () => {
+  const at = flow();
+  commands(at, ['true'], ['  serial: true']);
+  const held = lock(join(at.repo, '.team/verify.lock.db'), 0);
+  const child = spawn(team, [VERIFY], { cwd: at.repo, env: at.vars });
+  const exit = once(child, 'exit');
+  const [waiting] = (await once(child.stderr, 'data')) as [Buffer];
+  assert.match(String(waiting), /waiting for another verify/);
+  assert.equal(child.exitCode, null);
+  held.close();
+  assert.deepEqual(await exit, [0, null]);
+});
+
+test('verify gives npm a writable cache only when the default one is not writable', async () => {
+  const at = flow();
+  commands(at, ['echo cache=$npm_config_cache']);
+  const home = join(dirname(at.repo), 'home');
+  mkdirSync(join(home, '.npm'), { recursive: true });
+  const cache = async (extra: Record<string, string>) => {
+    const r = await at.call([VERIFY], { HOME: home, TMPDIR: dirname(at.repo), npm_config_cache: '', ...extra });
+    return /^cache=(.*)$/m.exec(read(/log (\S+)/.exec(r.stdout)?.[1] ?? ''))?.[1];
+  };
+  assert.equal(await cache({}), '');
+  assert.equal(await cache({ npm_config_cache: '/x/y' }), '/x/y');
+  chmodSync(join(home, '.npm'), 0o555);
+  assert.equal(await cache({}), join(dirname(at.repo), 'team-npm-cache'));
+  writeFileSync(join(home, '.npmrc'), `cache=${join(home, 'configured')}\n`);
+  assert.equal(await cache({}), '');
+  chmodSync(join(home, '.npm'), 0o755);
+});
+
+test('accept opens Gate 2 only for a pass review of what is checked out, with a green verify', async () => {
+  const at = flow();
+  const handoff = join(at.feature, 'handoff.md');
+  writeFileSync(handoff, '- Stage: review.\n');
+  await at.built();
+  await at.refused([ACCEPT], /no dispatched review Task/);
+  const review = await at.reviewed('changes requested');
+  await at.refused([ACCEPT], /not pass/);
+  at.submitted(PASS, review);
+  at.commit('late');
+  await at.refused([ACCEPT], /changed since the reviewed \w+: late/);
+  writeFileSync(join(at.repo, 'dirt'), '');
+  await at.refused([ACCEPT, UNREVIEWED, 'x'], /uncommitted changes/);
+  at.git('clean', '-qf');
+  commands(at, ['false']);
+  const red = await at.call([ACCEPT, UNREVIEWED, 'x']);
+  assert.match(red.stderr, /verify failed/);
+  commands(at, ['true']);
+  await at.ok([VERIFY]);
+  const down = await at.call([ACCEPT, UNREVIEWED, 'x'], { FAKE_FAIL: 'orchestration gate-create' });
+  assert.equal(down.status, 1);
+  assert.equal(at.state().gates, undefined);
+  assert.equal(read(handoff), '- Stage: review.\n');
+  const material = join(at.feature, 'reports/delivery.md');
+  assert.match(await at.ok([ACCEPT, MATERIAL, material, UNREVIEWED, RELEASE]), /^verify ok \(reused\): true$/m);
+  const [gate] = at.state().gates as [{ name: string; status: string; material: string }];
+  assert.deepEqual([gate.name, gate.status, gate.material], ['gate2', 'open', material]);
+  assert.match(at.tasks().find(([id]) => id === review)?.[1].processed?.next ?? '', /^Gate 2 \(PO\); unreviewed since \w+: release note only$/);
+  assert.equal(read(handoff), '- Stage: Gate 2 pending (board in-review).\n');
+  assert.match(read(at.vars.MARKER), /worktree set .*in-review/);
+  await at.refused([ACCEPT, MATERIAL, 'other.md', UNREVIEWED, 'x'], /gate2 is open with material/);
+  await at.refused(['gate', 'open', 'gate2', MATERIAL, 'm'], /already open/);
+  await at.ok(['gate', 'resolve', 'gate2', '--answer', 'yes, ship']);
+  assert.match(read(at.vars.MARKER), /gate-resolve --id gate_1 --resolution yes, ship/);
+});
+
+test('accept refuses a review with no target unless told why', async () => {
+  const at = flow();
+  await at.built();
+  const review = await at.reviewed(PASS);
+  const state = at.state() as { tasks: Record<string, object> };
+  state.tasks[review] = { ...state.tasks[review], target: null };
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify(state));
+  await at.refused([ACCEPT], /cannot tell which commit/);
+  assert.match(await at.ok([ACCEPT, UNREVIEWED, 'read by hand']), /gate gate2 opened/);
+});
+
+/** Feature `y` in a worktree of its own, with one commit. */
+async function worktree(at: ReturnType<typeof flow>, file: string) {
+  writeFileSync(join(at.repo, '.git/info/exclude'), '.team\nclaude\n');
+  await at.ok(['init', 'y', '--objective', 'o']);
+  const path = join(at.vars.FAKE_WT, 'y');
+  const git = (...args: string[]) => at.gitAt(at.repo, ...args);
+  writeFileSync(join(path, file), 'feature\n');
+  at.gitAt(path, 'add', '.');
+  at.gitAt(path, 'commit', '-qm', `add ${file}`);
+  const closed = () => (JSON.parse(read(join(at.repo, '.team/y/run.json'))) as { closed?: { merged: boolean; worktreeRemoved: boolean } }).closed;
+  return { path, git, closed };
+}
+
+test('close --merge makes a merge commit, verifies on base, releases and removes the worktree', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  const y = await worktree(at, 'a.txt');
+  commands(at, ['test -f a.txt']);
+  await at.ok(['start', 'y', 'builder', '--catalog', 'w', '--goal', 'g', '--scope', 's', SELECTION, 'x']);
+  writeFileSync(join(y.path, 'dirty'), '');
+  const dirty = await at.call([CLOSE, 'y', REMOVE]);
+  assert.match(dirty.stderr, /uncommitted changes/);
+  assert.doesNotMatch(read(at.vars.MARKER), /worker-release/);
+  at.gitAt(y.path, 'clean', '-qf');
+  assert.match((await at.call([CLOSE, 'y', REMOVE], {}, y.path)).stderr, /run from outside/);
+  assert.match((await at.call([CLOSE, 'y', '--delete-branch'])).stderr, /--delete-branch needs --remove-worktree/);
+  const out = await at.ok([CLOSE, 'y', MERGE, REMOVE, '--delete-branch']);
+  assert.match(out, /verify ok: test -f a\.txt[\s\S]*release ctx_\d+[\s\S]*board: completed/);
+  assert.equal(y.git('log', '-1', '--format=%P').split(' ').length, 2);
+  assert.match(read(at.vars.MARKER), /worktree rm --worktree path:\S+\/wt\/y --delete-branch/);
+  assert.deepEqual([y.closed()?.merged, y.closed()?.worktreeRemoved], [true, true]);
+});
+
+test('close --merge closes nothing on a conflict or a failed verify', async () => {
+  await each(['conflict', VERIFY], async (failure) => {
+    const at = flow();
+    at.git('switch', '-q', 'main');
+    const y = await worktree(at, 'a.txt');
+    if (failure === 'conflict') {
+      writeFileSync(join(at.repo, 'a.txt'), 'main\n');
+      y.git('add', 'a.txt');
+      y.git('commit', '-qm', 'main a');
+    } else {
+      commands(at, ['false']);
+    }
+    const before = y.git('rev-parse', 'HEAD');
+    const r = await at.call([CLOSE, 'y', MERGE]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, failure === 'conflict' ? /conflict merging .*merge aborted/ : /ORIG_HEAD/);
+    assert.equal(y.git('rev-parse', 'HEAD') === before, failure === 'conflict');
+    assert.equal(y.git('status', '--porcelain', '--untracked-files=no'), '');
+    assert.equal(y.closed(), undefined);
+    assert.ok(existsSync(y.path));
+  });
+});
+
+test('close releases every Dispatch of every Task, also a replaced one', async () => {
+  const at = flow();
+  const first = await at.built();
+  await at.ok(['dispatch', 'x', first]);
+  await at.ok(BUILD_ARGS);
+  await at.ok([CLOSE, 'x']);
+  const released = [...read(at.vars.MARKER).matchAll(/worker-release --dispatch (\S+)/g)].map(([, id]) => id);
+  const { tasks } = at.state() as { tasks: Record<string, { dispatches: { id: string }[] }> };
+  assert.equal(released.length, 3);
+  assert.deepEqual(
+    released,
+    Object.values(tasks).flatMap((task) => task.dispatches.map((d) => d.id)),
+  );
+});
+
+test('pr-preflight asks about another author and measures live wip lines, until the commit is pushed', async () => {
+  const at = flow();
+  const origin = join(dirname(at.repo), 'origin.git');
+  at.git('init', '-q', '--bare', origin);
+  at.git('remote', 'add', 'origin', origin);
+  at.git('push', '-q', 'origin', 'main');
+  writeFileSync(join(at.repo, 'w.txt'), 'x\n');
+  at.git('add', 'w.txt');
+  at.git('-c', 'user.email=other@x', '-c', 'user.name=Other', 'commit', '-qm', 'WIP: try');
+  writeFileSync(join(at.repo, 'd.txt'), 'y\n');
+  at.git('add', 'd.txt');
+  at.git('commit', '-qm', 'wip: dead');
+  at.git('rm', '-q', 'd.txt');
+  at.git('commit', '-qm', 'drop d');
+  const out = await at.ok(['pr-preflight', 'main']);
+  assert.match(out, /^ask PO: \w+ by other@x \(WIP: try\)/m);
+  assert.match(out, /\(WIP: try\): 1 live line\(s\); squash/);
+  assert.match(out, /\(wip: dead\): no live lines; safe to drop/);
+  assert.match(out, /^preflight: 2 item\(s\) for the PO$/m);
+  at.git('push', '-q', 'origin', 'HEAD:refs/heads/feat/x');
+  assert.doesNotMatch(await at.ok(['pr-preflight', 'main']), /^ask PO/m);
+});

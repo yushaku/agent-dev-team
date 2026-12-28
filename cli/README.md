@@ -6,4 +6,4 @@ A standalone package: it imports nothing from `orca-plugin/` (lint refuses an im
 
 The one runtime dependency is `@stricli/core` (routing, flags, help): `pnpm --dir cli install` in the checkout `team` runs from (`bin/setup` does it), or `bin/team` refuses.
 
-Modules: `commands/`, `state/`, `orca/`, `config/`, `workspace/`, `agents/`, `records/`, `report/`, `checks/`; each has a README. `commands/` imports modules; a module never imports `commands/` (lint: `boundaries`). `tests/` holds the `node:test` files; `bin/tests/*.test.sh` are the black-box suites.
+Modules: `commands/`, `state/`, `orca/`, `config/`, `workspace/`, `agents/`, `records/`, `report/`, `checks/`; each has a README. `commands/` imports modules; a module never imports `commands/` (lint: `boundaries`). `tests/` holds the `node:test` files, which run side by side in a file (`test` from `tests/fixture.ts`, one scratch dir each); `bin/tests/*.test.sh` are end-to-end smoke tests through `bin/team`.
