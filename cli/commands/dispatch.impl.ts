@@ -1,5 +1,5 @@
-import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { relative } from 'node:path';
 import { object, parse, text } from '../config/json.ts';
 import { type Routing, routingFor } from '../config/catalog.ts';
 import { Refusal } from '../config/refusal.ts';
@@ -9,14 +9,14 @@ import { writeSkeleton } from '../report/skeleton.ts';
 import { scoped } from '../report/verdict.ts';
 import { headOf } from '../state/repo.ts';
 import { checkReviewTerminal, checkReviewTier } from '../state/rules.ts';
-import { covers, type Facts, factsOf, type Links, priorReviews, reuseFrom, runInfo, type Task, tasksOf } from '../state/run.ts';
+import { covers, type Facts, factsOf, isReview, type Links, priorReviews, reuseFrom, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState, type State, updateState } from '../state/store.ts';
 import { claudeWriteCheck } from '../workspace/sandbox.ts';
 import type { Context } from './context.ts';
 import type { DispatchFlags } from './dispatch.spec.ts';
 import { open } from './feature.ts';
 import { mark, say } from './output.ts';
-import { isFile } from './spec.impl.ts';
+import { specPath } from './spec.impl.ts';
 
 /** A failure after the worker started: dispatching again would start a second one. */
 export class Launched extends Refusal {}
@@ -50,9 +50,9 @@ export function checkFlags({ terminal, reuse, catalog }: DispatchFlags) {
   }
 }
 
-function findTask(tasks: [string, Task][], ref: string) {
-  if (isFile(ref)) {
-    const spec = realpathSync(resolve(ref));
+function findTask(tasks: [string, Task][], dir: string, ref: string) {
+  const spec = specPath(dir, ref);
+  if (spec) {
     const found = tasks.findLast(([, t]) => t.spec === spec);
     if (!found) {
       throw new Refusal(`dispatch: no Task for ${spec}; run team task first`);
@@ -79,22 +79,25 @@ function workerArgs(run: string, id: string, routing: Routing, selector: string,
 /**
  * A started round records the reports it processes on their Tasks, from its stored links; here, so a dispatch
  * that recovers a refused worker-start records them too. A Builder Dispatch that replaced the one covered stays unprocessed.
+ * A new build records the passed reviews before it, which no round command follows.
  */
-function processed(state: State, { kind, round, links }: Facts, dir: string, workspace: string): State {
+function processed(state: State, { role, kind, round, links }: Facts, dir: string, workspace: string): State {
   const [sources, next] =
     new Map<string, [(string | undefined)[], string]>([
       ['review', [links?.builds ?? [], 'review']],
       ['fix', [[links?.review], `fix r${String(round)}`]],
       ['re-review', [[links?.fix], `re-review r${String(round)}`]],
     ]).get(kind) ?? [];
-  if (!sources) {
+  const build = kind === 'build' && role === 'builder';
+  if (!sources && !build) {
     return state;
   }
   const revision = headOf(workspace);
+  const passed = (id: string, task: Task) => isReview([id, task]) && task.verdict === 'pass' && !task.processed;
   const settled = (id: string, task: Task) => {
     const report = text(task.output);
-    const checked = sources.includes(id) && (task.role !== 'builder' || covers(links ?? {}, task));
-    return checked && task.verdict && report ? { ...task, processed: { report: relative(dir, report), revision, next } } : task;
+    const checked = sources ? sources.includes(id) && (task.role !== 'builder' || covers(links ?? {}, task)) : passed(id, task);
+    return checked && task.verdict && report ? { ...task, processed: { report: relative(dir, report), revision, next: next ?? 'next build' } } : task;
   };
   return { ...state, tasks: Object.fromEntries(tasksOf(state).map(([id, task]) => [id, settled(id, task)])) };
 }
@@ -118,7 +121,7 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
-  const [id, record] = findTask(tasks, ref);
+  const [id, record] = findTask(tasks, dir, ref);
   const facts = factsOf(record, `tasks.${id}`);
   const terminal = flags.reuse ? reuseTerminal(tasks, flags.reuse, facts?.links) : (flags.terminal ?? '');
   if (!facts?.routing) {

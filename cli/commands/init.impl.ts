@@ -50,11 +50,10 @@ function coordinator() {
   return `${agent ?? '?'} ${kind ?? '?'}, terminal ${terminal ?? 'none'}, orca_session_id:${session ?? 'unknown'} (team whoami)`;
 }
 
-type Handoff = { next: string; skills: string };
-const planned: Handoff = { next: 'grill-with-docs, to-spec, to-tickets', skills: 'orchestrator, orchestration; orca-cli only when a step needs it' };
+const planned = 'orchestrator, orchestration; orca-cli only when a step needs it';
 
-/** The state of the feature's Run, created unless it exists. `handoff` words the first handoff.md. */
-export function ensureRun(flags: InitFlags, feature: string, { next, skills } = planned): State {
+/** The state of the feature's Run, created unless it exists. `skills` goes into the first handoff.md. */
+export function ensureRun(flags: InitFlags, feature: string, skills = planned): State {
   if (!feature || feature.startsWith('-')) {
     throw new Refusal(`init: ${initMissing.feature}`);
   }
@@ -105,9 +104,7 @@ export function ensureRun(flags: InitFlags, feature: string, { next, skills } = 
       `- Repo: ${main}. Workspace: ${path}, branch ${branch} (base ${base}).`,
       `- Coordinator: ${coordinator()}.`,
       `- Run: ${run}. Routing log: routing.jsonl. State: run.json (bin/team).`,
-      '- Stage: planning.',
-      `- Tasks: see \`team status ${feature}\`.`,
-      `- Next: ${next}.`,
+      `- Tasks, stage and next command: run \`team status ${feature}\`.`,
       `- Skills: ${skills}.`,
       '',
     ];

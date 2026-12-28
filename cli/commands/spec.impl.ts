@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { type Routing, routingFor } from '../config/catalog.ts';
 import type { Project } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
@@ -18,6 +18,12 @@ const kinds = ['build', 'review', 'fix', 're-review', 'delivery', 'close', 'merg
 const causes = ['defect', 'requirements', 'scope', 'standards'];
 
 export const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
+
+/** The spec `ref` names: a bare file name in the feature's specs/, else a path (absolute or relative to cwd); '' when neither. */
+export function specPath(dir: string, ref: string) {
+  const found = [...(ref && basename(ref) === ref ? [join(dir, 'specs', ref)] : []), ref].find((path) => isFile(path));
+  return found ? realpathSync(resolve(found)) : '';
+}
 
 function features() {
   const dir = teamDir();

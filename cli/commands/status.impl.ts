@@ -8,6 +8,7 @@ import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { open } from './feature.ts';
 import { say } from './output.ts';
+import { stageOf } from './status.stage.ts';
 import type { StatusFlags } from './status.spec.ts';
 
 const roundKinds = ['build', 'fix', 'review', 're-review'];
@@ -56,11 +57,14 @@ export function runStatus(this: Context, { json }: StatusFlags) {
   const all = listed.filter((entry) => !planning.has(text(object(entry).id))).map((entry) => rowOf(entry, tasks));
   const rows = all.map(({ row }) => row);
   const warnings = all.filter(({ unprocessed }) => unprocessed).map(({ row }) => `not processed: ${relative(dir, row.report)} (${settle(row.verdict)})`);
+  const { stage, next } = stageOf(feature, state);
   if (json) {
-    say(JSON.stringify({ feature, run, tasks: rows, warnings }, null, 2));
+    say(JSON.stringify({ feature, run, stage, next, tasks: rows, warnings }, null, 2));
     return;
   }
   say(`${feature}  Run ${run}  ${path} (${branch})`);
+  say(`stage: ${stage}`);
+  say(`next: ${next}`);
   for (const line of table(rows.map((r) => [r.task, r.status, r.dispatch, r.title, basename(r.report) || '-', r.verdict]))) {
     say(line);
   }

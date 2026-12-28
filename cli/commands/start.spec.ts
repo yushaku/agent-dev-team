@@ -12,7 +12,7 @@ export const start = buildCommand<StartFlags, [string], Context>({
   loader: async () => (await import('./start.impl.ts')).runStart,
   parameters: {
     flags: flags({ ...specFlags, ...taskFlags, terminal: terminalFlag }),
-    positional: positional('spec|role', 'a role writes the spec first; a spec file is used as it is'),
+    positional: positional('spec|role', 'a role writes the spec first; a spec (a path or a file name in specs/) is used as it is'),
   },
   docs: {
     brief: 'spec + task + dispatch',

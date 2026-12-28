@@ -23,7 +23,7 @@ export type SpecFlags = {
 
 export const specFlags = {
   catalog: optional('ALIAS', 'models.catalog entry; its tier comes from models.tiers'),
-  tier: optional('TIER', 'fast|work|top; must contain the catalog entry (needed when several do)'),
+  tier: optional('TIER', "fast|work|top; must contain the catalog entry (needed when several do and the role's tier is not one)"),
   selection: optional('TEXT', 'why this tier and entry (Selection:)'),
   ticket: optional('PATH', 'ticket file; replaces --goal and --scope'),
   goal: optional('TEXT', 'observable result, for Tasks without a ticket'),
@@ -45,7 +45,7 @@ export const specRefusals = [
   'an unknown role (builder, reviewer, support-engineer)',
   'a bad --kind or --cause, a fix or re-review without a positive --round, a --name that is not a file name part',
   '--ticket with --goal or --scope, a --ticket that is not a file, a --target that is no commit',
-  'a --catalog alias not in models.catalog, disabled, without agent, in no tier or in several without --tier, or not in --tier',
+  'a --catalog alias not in models.catalog, disabled, without agent, in no tier or in several without --tier and none is models.roles.<role>.tier, or not in --tier',
   '--reuse of a role with no dispatched Task, or with another --tier',
   "a Reviewer catalog whose tier is not above every Builder's (top is enough when a Builder is top)",
 ];

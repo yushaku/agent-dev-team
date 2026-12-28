@@ -24,7 +24,7 @@ export const dispatch = buildCommand<DispatchFlags, [string], Context>({
       reuse: optional('ROLE', "the terminal of that role's last worker"),
       catalog: optional('ALIAS', "retry on another entry of the Task's tier (stop the failed Dispatch first)"),
     }),
-    positional: positional('task-id|spec', 'Task id, or the path of its spec'),
+    positional: positional('task-id|spec', 'Task id, or its spec: a path or a file name in specs/'),
   },
   docs: {
     brief: 'start the worker',

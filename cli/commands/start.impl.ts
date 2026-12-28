@@ -1,5 +1,4 @@
-import { realpathSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { rmSync } from 'node:fs';
 import { object } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { checkReviewTerminal } from '../state/rules.ts';
@@ -9,7 +8,7 @@ import type { Context } from './context.ts';
 import { checkFlags, dispatchTask, Launched, reuseTerminal } from './dispatch.impl.ts';
 import { open } from './feature.ts';
 import { note } from './output.ts';
-import { isFile, refuseFill, writeSpec } from './spec.impl.ts';
+import { isFile, refuseFill, specPath, writeSpec } from './spec.impl.ts';
 import type { StartFlags } from './start.spec.ts';
 import { createTask } from './task.impl.ts';
 
@@ -25,7 +24,7 @@ function checkSession(dir: string, target: string, { terminal, reuse }: StartFla
   const state = readState(dir);
   const tasks = tasksOf(state);
   const specs = specsOf(state);
-  const path = isFile(target) ? realpathSync(resolve(target)) : '';
+  const path = specPath(dir, target);
   const facts = path && Object.hasOwn(specs, path) ? factsOf(specs[path], `specs.${path}`) : undefined;
   const role = path ? (facts?.role ?? '') : target;
   checkReviewTerminal(tasks, role, reuse ? reuseTerminal(tasks, reuse, given ?? (facts && linksOf(tasks, facts))) : (terminal ?? ''));
@@ -36,12 +35,13 @@ export function runStart(this: Context, flags: StartFlags, target: string, links
   refuseFill('start', flags);
   checkSession(dir, target, flags, links);
   const { title, deps, terminal, ...spec } = flags;
+  const found = specPath(dir, target);
   const made = !isFile(target) && ['builder', 'reviewer', 'support-engineer'].includes(target);
   const [extra] = Object.keys(spec).filter((k) => k !== 'reuse' && spec[k as keyof typeof spec] !== undefined);
   if (!made && extra) {
     throw new Refusal(`start: spec flags (--${extra}) need a role, not an existing spec`);
   }
-  const file = made ? writeSpec(this.feature, target, spec, links) : target;
+  const file = made ? writeSpec(this.feature, target, spec, links) : found || target;
   let id: string;
   try {
     id = createTask(this.feature, file, { title, deps });

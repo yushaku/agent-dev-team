@@ -6,7 +6,7 @@ import { flags, help, optional, positional, stateRefusals } from './help.ts';
 export type TaskFlags = { readonly title?: string; readonly deps?: string };
 
 export const taskFlags = {
-  title: optional('TEXT', 'Task title (default: the ticket name or Goal, with the kind for a follow-up)'),
+  title: optional('TEXT', "Task title (default: the ticket name or the Goal's first clause, with the kind for a follow-up)"),
   deps: optional('ID,ID', 'Tasks this one waits for'),
 };
 
@@ -19,7 +19,7 @@ export const taskRefusals = [
 
 export const task = buildCommand<TaskFlags, [string], Context>({
   loader: async () => (await import('./task.impl.ts')).runTask,
-  parameters: { flags: flags(taskFlags), positional: positional('spec', 'path printed by team spec') },
+  parameters: { flags: flags(taskFlags), positional: positional('spec', 'path printed by team spec, or its file name in specs/') },
   docs: {
     brief: 'create the Orca Task',
     fullDescription: help(
