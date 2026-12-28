@@ -338,7 +338,7 @@ check "accept takes the delivery document as the Gate 2 material" 'jq -e ".gates
 rows=$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")
 "$team" accept rv --material "$V/reports/delivery-revised.md" >/dev/null 2>"$tmp/err"
 check "accept with other material than the open gate2 is refused before writing the handoff" '[ $? -ne 0 ] && grep -q "gate2 is open with material" "$tmp/err" && [ "$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")" = "$rows" ]'
-check "team help lists accept --material" '"$team" help | grep -q -- "accept \[feature\].*--material PATH"'
+check "team accept --help lists --material" '"$team" accept --help | grep -q -- "accept \[feature\].*--material PATH"'
 "$team" gate rv open gate2 --material "$V/handoff.md" >/dev/null 2>"$tmp/err"
 check "a second open gate2 is refused, so one resolve closes it" '[ $? -ne 0 ] && grep -q "already open" "$tmp/err" && [ "$(jq "[.gates[] | select(.name==\"gate2\")] | length" "$V/run.json")" = 1 ]'
 "$team" gate rv open gate1 --material "$V/handoff.md" --question "Spec ok?" >/dev/null 2>"$tmp/err"

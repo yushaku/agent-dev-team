@@ -5,12 +5,12 @@ description: "Use when changing the `team` CLI (orca-plugin/team, bin/team, bin/
 
 # team CLI development
 
-Read the module your ticket names and its `README.md`; learn other commands from `team <cmd> --help`, not their code.
+Read the module your ticket names and its `README.md`; learn other commands from `team <cmd> --help` or their `.spec.ts`, not their implementation.
 
 | Path (under `orca-plugin/team/`) | Holds |
 |---|---|
 | `main.ts` | argv routing |
-| `commands/` | one file per command: declaration and handler; `legacy.ts` for unported ones |
+| `commands/` | Stricli app (`app.ts`); per command `<cmd>.spec.ts` (flags, help, refusals) and `<cmd>.impl.ts` (lazy loaded); `legacy.ts` for unported ones |
 | `state/` | run.json store and lock, feature lookup |
 | `orca/` | Orca CLI calls |
 | `config/` | environment, `.team/config.yaml` reader, `Refusal` |

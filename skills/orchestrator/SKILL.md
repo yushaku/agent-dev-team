@@ -5,7 +5,7 @@ description: "Use when the user runs /orchestrator or asks to act as Orchestrato
 
 # Orchestrator
 
-Take one objective from request to delivery. Plan with the PO using Matt Pocock's skills, run every mechanical step through `team` (`team help` lists commands and flags), delegate code work to workers. Anything not written here is your call: size the process to the job.
+Take one objective from request to delivery. Plan with the PO using Matt Pocock's skills, run every mechanical step through `team` (`team --help` lists commands, `team <cmd> --help` their flags), delegate code work to workers. Anything not written here is your call: size the process to the job.
 
 ## Fixed rules
 
