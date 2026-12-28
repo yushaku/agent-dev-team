@@ -1,28 +1,10 @@
-# Software Dev Agent Team
+# Yu Agent Team
 
-A process for a team of coding agents working a software project inside the Orca app. A human Product Owner approves at fixed gates (spec and tickets, prototypes of new screens, delivery); an Orchestrator, which can be any coding agent, plans with the PO using Matt Pocock's skills (`grill-with-docs`, `to-spec`, `to-tickets`), maps each ticket to an Orca Task, defaults to one Builder and one Reviewer in its own session on a higher model tier, adds specialists for specific gaps and ends at a draft PR or a committed branch. Per-project specifics live in a project config, `.team/config.yaml`.
+A process for a team of coding agents working a software project inside the Orca app. 
 
-Vietnamese docs for the Product Owner: https://yushaku.github.io/agent-dev-team/
-
-## How it works
-
-Who hands work to whom: the PO talks to the Orchestrator and to discussion sessions; the Orchestrator dispatches every worker.
-
-![Who hands work to whom](diagrams/team-overview.svg)
-
-An example for a new capability (grill, spec, tickets, build, review), with the PO's gates:
-
-![Main dev flow](diagrams/dev-flow.svg)
-
-The Builder builds each ticket test-first (`tdd`), with related docs and delivery evidence. One Reviewer runs `code-review` on the result. The Orchestrator hands off the reviewed branch or opens the draft PR, and adds specialists only for uncovered needs.
-
-Only three things are fixed: the `team` CLI holds all state, Matt Pocock's skills drive planning, building and review, and the PO owns scope, gates, merge and deploy. Everything else is left to the agents' judgment, so each role skill is one short file.
-
-## Requirements
-
-- macOS with Homebrew
-- Claude Code or Codex, installed and signed in
-- Everything else is installed below
+- A human Product Owner approves at fixed gates (spec and tickets, prototypes of new screens, delivery);
+- An Orchestrator, which can be any coding agent, plans with the PO using `Matt Pocock's skills`, manage builder, reviewer and researcher to finish features. 
+- Per-project specifics live in a project config `.team/config.yaml`.
 
 ## Install
 
@@ -82,7 +64,6 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 
 - `bin/setup`: install, link and check skills and the `team` CLI
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
-- `opencode/commands/`: OpenCode slash commands that load the user-invoked skills
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
 - `skills/orchestrator/SKILL.md`: the Orchestrator skill; Orca commands come from the version-matched skills
 - `skills/init-team/references/config-schema.md`: project config schema and defaults; platform and model presets live beside it
@@ -91,7 +72,7 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 - `bin/team`: the CLI for the mechanical steps: `/init-team` model discovery (`team agents`), and the Orchestrator's Run, worktree, Task spec, Task, Dispatch, review rounds, status and close; tests in `bin/tests/team.test.sh`
 - `templates/`: file templates for projects
 - `diagrams/`: architecture diagrams
-- `docs/`: Vietnamese docs site (GitHub Pages); diagrams are `?embed=1` iframes sized from `style="--w; --h"` (the diagram's viewBox); update both when a re-render changes the viewBox
+- `docs/`:  docs site (GitHub Pages); diagrams are `?embed=1` iframes sized from `style="--w; --h"` (the diagram's viewBox); update both when a re-render changes the viewBox
 - `orca-plugin/`: the Orca plugin `local.team-dashboard`: the history ledger and the dashboard panel (Overview, Tasks, Agents tools, CLI tools); it opens no port (see `orca-plugin/README.md`)
 
 ## Metrics
@@ -104,6 +85,6 @@ The dashboard computes token and fix-round metrics per Orca Run and per session.
 
 ## Dashboard
 
-The local dashboard shows Run metrics and token usage. For the process itself, see the [Vietnamese docs site](https://yushaku.github.io/agent-dev-team/).
+The local dashboard shows Run metrics and token usage. 
 
 The Orca plugin `local.team-dashboard` shows it in Orca's sidebar panel while Orca runs (`orca plugin open local.team-dashboard --panel tasks`); the Orchestrator's close report is `node orca-plugin/ledger/run-report.ts <run-id>`. Layout, how to run and how to verify (tests, `orca plugin check`, type check): `orca-plugin/README.md`, the only place those commands are written down.
