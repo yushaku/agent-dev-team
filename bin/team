@@ -1033,8 +1033,7 @@ findings() {
     /^## / { on = ($0 == "## Standards" || $0 == "## Spec"); next }
     !on { next }
     {
-      l = $0; if (l ~ /^[ \t]*\|/) gsub(/\|/, " ", l)   # a table row reads like a finding line
-      sub(/^[ \t]*(([-*+]|[0-9]+[.)]|###+)[ \t]+)?(\*\*)?/, "", l); n = 0
+      l = $0; sub(/^[ \t]*(([-*+]|[0-9]+[.)]|###+)[ \t]+)?(\*\*)?/, "", l); n = 0
       while (match(l, /^(STD|SPEC|ST|SP|S|P)-?[0-9]+/)) {
         ids[++n] = substr(l, 1, RLENGTH); l = substr(l, RLENGTH + 1)
         if (l !~ /^(,| and|, and) *(STD|SPEC|ST|SP|S|P)-?[0-9]/) break
@@ -1164,6 +1163,11 @@ cmd_submit() {
   # Findings: what the next round reads by ID must be there and agree with the verdict.
   local prior="" sp; sp="$(dirname "$(dirname "$path")")/specs/$(basename "$path")"
   [ ! -f "$sp" ] || prior=$(prior_review "$sp")
+  if [ "$role" = reviewer ]; then # findings() reads lines; a table would hide a finding from it
+    local rows; rows=$({ section "$path" Standards; section "$path" Spec; } | grep -E '^[[:space:]]*\|' \
+      | grep -oE '(^|[^A-Za-z0-9_-])(STD|SPEC|ST|SP|S|P)-?[0-9]+' | sed -E 's/^[^A-Z]//' | paste -sd, - || true)
+    [ -z "$rows" ] || errs+=("findings in a table: $rows (write one line per finding: \"- ${rows%%,*} Must fix. ...\")")
+  fi
   if [ "$role" = reviewer ] && [[ "$ok" == pass || "$ok" == "changes requested" ]]; then
     local fnd miss must; fnd=$(findings "$path")
     miss=$(awk -F'\t' '$2 == "open" && $3 == "-" { print $1 }' <<<"$fnd" | paste -sd, -)

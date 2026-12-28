@@ -205,19 +205,6 @@ done <<'X'
 1. P1 resolved. a:1|settled
 X
 
-# findings in a table
-while IFS=';' read -r line want; do
-  printf '## Spec\n| ID | Severity | Status |\n|----|----|----|\n%s\n' "$line" >"$tmp/words.md"
-  got=$(findings "$tmp/words.md" | tr '\t\n' '  ')
-  check "table row: $line" '[ "$got" = "$want " ]'
-done <<'X'
-| P1 | Must fix | Work remains. |;P1 open Must fix
-| P1 | Must fix | resolved a:1 |;P1 settled Must fix
-| P1 | Must fix | not resolved |;P1 open Must fix
-| **P1** | **Must fix** | x |;P1 open Must fix
-| S2 | Should fix | x |;S2 open Should fix
-X
-
 # check-scripts-map wants whole entries
 mkdir -p "$tmp/map/bin"; cp "$(dirname "$team")/check-scripts-map" "$tmp/map/bin/"
 printf '#!/bin/sh\n' >"$tmp/map/bin/team"; : >"$tmp/map/bin/set"; chmod +x "$tmp/map/bin/"*
@@ -297,5 +284,21 @@ check "spec --target HEAD stores the full commit" 'grep -qx "Review-Target: $at"
 before=$(ls "$F/specs" | wc -l)
 target_spec nope >/dev/null; rc=$?
 check "spec refuses a --target that is no commit" '[ $rc -ne 0 ] && grep -q "target nope is not a commit" "$tmp/err" && [ "$(ls "$F/specs" | wc -l)" = "$before" ]'
+
+# a finding in a table is refused, not guessed at
+T="$F/reports/98-reviewer.md"
+for row in '| P1 | Must fix | Work remains. | Open |' '| P1 | Must fix | Closed tickets vanish. | Open |' \
+  '| P1 | Must fix | Restore the list. | Resolved |' '| Must fix | **S2** | x |'; do
+  report "$T" pass "No findings." "| ID | Severity | Description | Status |
+|---|---|---|---|
+$row"
+  "$team" submit "$T" --check >/dev/null 2>"$tmp/err"; rc=$?
+  check "submit refuses a table finding: $row" '[ $rc -ne 0 ] && grep -q "one line per finding" "$tmp/err"'
+done
+report "$T" pass "| File | Lines |
+|---|---|
+| a.sh | 3 |" "No findings."
+"$team" submit "$T" --check >/dev/null 2>"$tmp/err"
+check "submit takes a table with no finding ID" '! grep -q "one line per finding" "$tmp/err"'
 
 echo "1..$n"; [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
