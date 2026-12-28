@@ -157,7 +157,7 @@ test('accept opens Gate 2 only for a pass review of what is checked out, with a 
   await at.refused([ACCEPT, MATERIAL, 'other.md', UNREVIEWED, 'x'], /gate2 is open with material/);
   await at.refused(['gate', 'open', 'gate2', MATERIAL, 'm'], /already open/);
   await at.ok(['gate', 'resolve', 'gate2', '--answer', 'yes, ship']);
-  assert.match(read(at.vars.MARKER), /gate-resolve --id gate_1 --resolution yes, ship/);
+  assert.match(read(at.vars.MARKER), /gate-resolve --id gate_2 --resolution yes, ship/);
 });
 
 test('accept refuses a review with no target unless told why', async () => {
@@ -530,6 +530,11 @@ test('close --stop-workers stops each running Dispatch, lists it, then closes', 
   );
   assert.match(called, /task-update --id task_1 --status failed --result cancelled[\s\S]*worker-release/);
   assert.ok(y.closed());
+  const state = JSON.parse(read(join(at.repo, RUN_Y))) as { tasks: { [id: string]: { cancelled?: string } } };
+  assert.deepEqual(
+    Object.values(state.tasks).map((task) => task.cancelled),
+    ['ctx_1', 'ctx_2', undefined],
+  );
 });
 
 test('close --stop-workers stops nothing when close is refused, and closes nothing when a stop fails', async () => {

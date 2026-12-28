@@ -170,6 +170,20 @@ test('status warns about a failed round without a verdict, not about a Task that
   assert.doesNotMatch(stdout, /^warn: .*02-builder/m);
 });
 
+test('status expects no report from a Dispatch close stopped, but does from a later one', async () => {
+  const at = flow();
+  await at.ok(builder);
+  const { id, dispatches } = at.last();
+  const warned = async (cancelled: string) => {
+    const state = at.state();
+    const tasks = state.tasks as { [key: string]: object };
+    writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...state, tasks: { ...tasks, [id]: { ...tasks[id], cancelled } } }));
+    return (await at.call(['status'], tasksListed([id, 'failed']))).stdout.includes('not processed');
+  };
+  assert.equal(await warned((dispatches[0] as { id: string }).id), false);
+  assert.equal(await warned('ctx_earlier'), true);
+});
+
 test('read follows the cursor to the tail and shows only messages with text', async () => {
   const at = scratchRun();
   await at.ok(builder);

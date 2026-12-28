@@ -145,16 +145,19 @@ function refuseInFlight(running: Running[], stop: boolean) {
   }
 }
 
-/** A stopped Dispatch run.json never got is added to it, so that a later close still releases it. */
+/**
+ * Marks the Task cancelled on this Dispatch, so status expects no report from it. One run.json never got is added,
+ * so that a later close still releases it.
+ */
 function record(dir: string, id: string, dispatch: string) {
   updateState(dir, (latest) => {
     const all = tasksOf(latest);
     const dispatches = all.find(([key]) => key === id)?.[1].dispatches ?? [];
     if (dispatches.some((d) => d.id === dispatch)) {
-      return latest;
+      return withTask(latest, id, { cancelled: dispatch });
     }
     const n = Math.max(0, ...all.flatMap(([, t]) => t.dispatches.map((d) => d.n ?? 0))) + 1;
-    return withTask(latest, id, { dispatches: [...dispatches, { id: dispatch, n }] });
+    return withTask(latest, id, { cancelled: dispatch, dispatches: [...dispatches, { id: dispatch, n }] });
   });
 }
 

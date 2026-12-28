@@ -56,7 +56,8 @@ const gateOrca = fakeOrca([
   BOUND,
   'echo "$*" >>"$MARKER"',
   'sleep "${FAKE_SLEEP:-0}"',
-  'n=$(grep -c . "$MARKER")',
+  'n=$(grep -c gate-create "$MARKER")',
+  'if [ "$1 $2" = "orchestration task-list" ]; then echo \'{"ok":true,"result":{"tasks":[{"id":"task_1","status":"completed"}]}}\'; exit 0; fi',
   String.raw`printf '{"ok":true,"result":{"gate":{"id":"gate_%s"}}}' "$n"`,
 ]);
 
@@ -92,8 +93,10 @@ const runOrca = fakeOrca([
   // A commit landing while the Task is being created.
   '  "orchestration task-create") [ -z "$FAKE_COMMIT_IN" ] || (cd "$FAKE_COMMIT_IN" && git commit -qm during --allow-empty)',
   '    while [ $# -gt 0 ]; do [ "$1" = --spec-file ] && cp "$2" "$MARKER.spec"; shift; done',
+  '    echo "{\\"id\\":\\"task_$n\\",\\"status\\":\\"ready\\"}" >>"$MARKER.tasks"',
   String.raw`    printf '{"ok":true,"result":{"taskId":"task_%s"}}' "$n";;`,
-  '  "orchestration gate-create") sleep "${FAKE_SLEEP:-0}"; echo \'{"ok":true,"result":{"gate":{"id":"gate_1"}}}\';;',
+  '  "orchestration gate-create") sleep "${FAKE_SLEEP:-0}"',
+  String.raw`    printf '{"ok":true,"result":{"gate":{"id":"gate_%s"}}}' "$(grep -c gate-create "$MARKER")";;`,
   '  "orchestration worker-start") term=term_$n; while [ $# -gt 0 ]; do [ "$1" = --terminal ] && term=$2; shift; done',
   String.raw`    printf '{"ok":true,"result":{"dispatchId":"ctx_%s","terminal":"%s"}}' "$n" "$term";;`,
   String.raw`  "agent installed") if [ -n "$FAKE_AGENTS" ]; then printf '{"ok":true,"result":{"agents":%s}}' "$FAKE_AGENTS"; else echo '{"ok":true,"result":{"agents":[{"id":"ghost","name":"Ghost"}]}}'; fi;;`,
@@ -103,7 +106,9 @@ const runOrca = fakeOrca([
   '  "worktree create") while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done',
   '    git -C "$FAKE_REPO" worktree add -q -b "feat/$name" "$FAKE_WT/$name" main',
   String.raw`    printf '{"ok":true,"result":{"worktree":{"path":"%s"}}}' "$FAKE_WT/$name";;`,
-  '  "orchestration task-list") printf \'{"ok":true,"result":{"tasks":%s}}\' "${FAKE_TASKS:-[]}";;',
+  // Unless a test lists its own: every Task created here, ready.
+  '  "orchestration task-list") created=$(paste -sd, "$MARKER.tasks" 2>/dev/null)',
+  '    printf \'{"ok":true,"result":{"tasks":%s}}\' "${FAKE_TASKS:-[$created]}";;',
   String.raw`  "orchestration dispatch") printf '{"ok":true,"result":{"dispatch":{"id":"ctx_self%s"}}}' "$n";;`,
   String.raw`  "orchestration worker-stop") echo '{"ok":true,"result":{"state":"stopped"}}';;`,
   '  "orchestration worker-read") case "$*" in',

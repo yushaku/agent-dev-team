@@ -228,3 +228,74 @@ test('a refused planning Task or a malformed planning list opens no gate', async
   writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...at.state(), planning: 'x' }));
   await at.refused(open, /run\.json: planning/);
 });
+
+/** A run with a completed worker Task `task_1`, and the calls Orca got about it. */
+function gated() {
+  const at = scratchRun();
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...at.state(), tasks: { task_1: {} } }));
+  const listed = (status: string) => ({ FAKE_TASKS: JSON.stringify([{ id: 'task_1', status }]) });
+  const restored = () => readFileSync(at.vars.MARKER, 'utf8').match(/task-update --id task_1 --status \w+/g) ?? [];
+  const open = async (name: string, status: string) => {
+    const r = await at.call([GATE, 'open', name, MATERIAL, 'spec.md'], listed(status));
+    assert.equal(r.status, 0, r.stderr);
+  };
+  return { ...at, listed, restored, open };
+}
+
+test('resolve sets the gated Task back to the status it had when the gate opened', async () => {
+  const at = gated();
+  await at.open('gate2', 'completed');
+  await at.ok([GATE, 'resolve', 'gate2', '--answer', 'approved']);
+  assert.deepEqual(at.restored(), ['task-update --id task_1 --status completed']);
+});
+
+test('a Task stays blocked until its last gate is resolved, then gets back the status from before the first', async () => {
+  await each(
+    [
+      ['gate1', 'gate2'],
+      ['gate2', 'gate1'],
+    ],
+    async ([first = '', last = '']) => {
+      const at = gated();
+      await at.open('gate1', 'completed');
+      await at.open('gate2', 'blocked');
+      await at.ok([GATE, 'resolve', first, '--answer', 'approved']);
+      await at.ok([GATE, 'resolve', last, '--answer', 'approved']);
+      assert.deepEqual(at.restored(), ['task-update --id task_1 --status blocked', 'task-update --id task_1 --status completed']);
+    },
+  );
+});
+
+test('a gate on a Task whose status Orca does not list is refused before gate-create', async () => {
+  const at = gated();
+  const open = [GATE, 'open', 'gate2', MATERIAL, 'spec.md'];
+  await each([{ FAKE_EMPTY: 'orchestration task-list' }, at.listed('')], async (env) => {
+    const r = await at.call(open, env);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /orca lists no status for task_1/);
+  });
+  assert.equal(at.state().gates, undefined);
+  assert.doesNotMatch(readFileSync(at.vars.MARKER, 'utf8'), /gate-create/);
+});
+
+test('a failed restore says so, and a rerun finishes it without sending the decision again', async () => {
+  const at = gated();
+  const resolve = [GATE, 'resolve', 'gate2', '--answer', 'approved'];
+  await at.open('gate2', 'completed');
+  const failed = await at.call(resolve, { FAKE_FAIL: 'orchestration task-update' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /gate2 is resolved, but task_1 is not back to completed; run team gate resolve gate2 again/);
+  await at.refused([GATE, 'resolve', 'gate2', '--answer', 'rejected'], /already resolved with "approved"/);
+  await at.ok(resolve);
+  assert.equal(readFileSync(at.vars.MARKER, 'utf8').match(/gate-resolve/g)?.length, 1);
+  assert.equal(at.restored().length, 2);
+  await at.refused(resolve, /no open gate gate2/);
+});
+
+test('a task-list that fails opens no gate', async () => {
+  const at = gated();
+  const failed = await at.call([GATE, 'open', 'gate2', MATERIAL, 'spec.md'], { FAKE_FAIL: 'orchestration task-list' });
+  assert.equal(failed.status, 1);
+  assert.equal(at.state().gates, undefined);
+  assert.doesNotMatch(readFileSync(at.vars.MARKER, 'utf8'), /gate-create/);
+});

@@ -261,7 +261,10 @@ test('a redispatched Task takes findings and a report of its new Dispatch only',
 test('a gate opened while a real submit runs keeps both writes', async () => {
   const at = run();
   const path = at.build();
-  const gate = spawn(team, ['gate', 'open', 'gate1', '--task', BUILD, '--material', 'a'], { cwd: at.repo, env: { ...at.vars, FAKE_SLEEP: '1' } });
+  const gate = spawn(team, ['gate', 'open', 'gate1', '--task', BUILD, '--material', 'a'], {
+    cwd: at.repo,
+    env: { ...at.vars, FAKE_SLEEP: '1', FAKE_TASKS: JSON.stringify([{ id: BUILD, status: 'completed' }]) },
+  });
   const exit = once(gate, 'exit');
   const deadline = Date.now() + 20_000;
   const orcaCalled = async (): Promise<void> => {
