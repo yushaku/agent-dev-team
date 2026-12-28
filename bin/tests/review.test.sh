@@ -290,4 +290,12 @@ check "submit refuses a green log of another command list" '[ $rc -ne 0 ] && gre
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
 check "accept reruns verify for another command list" '[ $rc -ne 0 ] && grep -q "verify failed" "$tmp/err"'
 
+# an explicit --target is pinned to a commit when the spec is written
+target_spec() { "$team" spec g reviewer --catalog t --goal g --scope s --selection x --target "$1" 2>"$tmp/err"; }
+at=$(git rev-parse HEAD); sp=$(target_spec HEAD)
+check "spec --target HEAD stores the full commit" 'grep -qx "Review-Target: $at" "$sp"'; rm -f "$sp"
+before=$(ls "$F/specs" | wc -l)
+target_spec nope >/dev/null; rc=$?
+check "spec refuses a --target that is no commit" '[ $rc -ne 0 ] && grep -q "target nope is not a commit" "$tmp/err" && [ "$(ls "$F/specs" | wc -l)" = "$before" ]'
+
 echo "1..$n"; [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

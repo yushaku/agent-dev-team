@@ -647,6 +647,11 @@ cmd_spec() {
   local st fdir; st=$(load_state "$feature"); fdir=$(feature_dir "$feature")
 
   # Everything that can refuse runs before the file is written, so a refusal leaves no spec behind.
+  if [ -n "$target" ]; then # a name like HEAD would move under the review: keep the commit
+    local asked=$target
+    target=$(git -C "$(jq -r .workspace.path <<<"$st")" rev-parse -q --verify "$asked^{commit}") \
+      || die "spec: --target $asked is not a commit"
+  fi
   local routing
   if [ -n "$catalog" ]; then
     routing=$(routing_for "$role" "$catalog" "$tier")
