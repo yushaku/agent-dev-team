@@ -103,7 +103,7 @@ No `missing:` lines means every skill and the CLI are in place.
 
 1. Open the project repo in Orca and start Claude Code or Codex in a terminal there.
 2. Run `/init-team`: it reads the repo, asks a few questions one at a time and writes `.team/config.yaml` (local, never committed).
-3. Run `/project-health`: it checks `commands.verify` against the checklist and proposes the missing checks.
+3. Run `/project-health`: it designs one automated verify gate (a script that fits the project) for `commands.verify` and CI, and proposes what is missing.
 4. Run `/orchestrator <job>`, for example `/orchestrator add CSV export to the reports page`.
 
 ## Workers and commands
