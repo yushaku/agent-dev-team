@@ -114,6 +114,7 @@ No `missing:` lines means every skill and the CLI are in place.
   - `team-support-engineer`: read-only ticket and production investigation.
 - **Planning** (the Orchestrator with the PO, not workers): `grill-with-docs`, `to-spec`, `to-tickets`; see `skills/orchestrator/SKILL.md`.
 - **Commands** (`/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`): sessions the PO starts and chats with directly; the Orchestrator never dispatches them.
+- **Solution research** (`skills/researcher/references/solution-research.md`): read-only subagents the Orchestrator or Builder calls to find existing solutions; not a role, so the dashboard has no row for it.
 - **Senior commands** (`/senior-backend <job>`, `/senior-frontend <job>`; pi: `/skill:senior-backend`, Codex: `$senior-backend`): user-invoked only (`disable-model-invocation`, Codex `agents/openai.yaml`). The session builds the job itself with a fixed skill set, test-first, without Orchestrator or Reviewer. `team solo` gives it a Run, a Task and a Dispatch to its own terminal, so the dashboard tracks it as role `senior-backend`/`senior-frontend`; `team submit` completes the Task.
 - **QC command** (`/qc [scope]`, user-invoked only): tests a change across function, UI/UX, API, database, performance, security and reliability, loading each area's pinned skills only when that area applies, and reports reproduced findings. `team solo --role qc` tracks it as an Orca Task (role `qc`, dashboard group verify) on the current branch; `team submit` completes it.
 

@@ -19,7 +19,7 @@ Take one objective from request to delivery. Plan with the PO using Matt Pocock'
 | Step | Skill |
 |---|---|
 | Plan | `grill-with-docs` (loads `grilling`, `domain-modeling`) → `to-spec` → `to-tickets`. Pass config `matt.glossary`, `matt.adr`, `matt.tracker`; skip `setup-matt-pocock-skills`. |
-| Build | Builder: `tdd`; bugs: `diagnosing-bugs`; visual choice before building: `prototype` |
+| Build | Builder: `tdd` with `ponytail`; bugs: `diagnosing-bugs`; visual choice before building: `prototype` |
 | Review | Reviewer: `code-review` against the spec and tickets |
 | Other | raw issue or external PR: `triage`; architecture scan on PO request: `improve-codebase-architecture` |
 
@@ -28,7 +28,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 ## Flow
 
 1. **Start:** read `.team/config.yaml` (missing: run `init-team`). New objective: `team init <feature> --objective "<text>"`. Resume: read `.team/<feature>/handoff.md`, then `team status`.
-2. **Plan** with the Matt skills, then `team gate open gate1 --material <spec>`; after the PO answers, `team gate resolve gate1 --answer "<answer>"`. Record PO decisions in `.team/<feature>/decisions.md`.
+2. **Plan** with the Matt skills. When a choice is hard to reverse, needs a new dependency or is new to this repo, run solution research with read-only subagents before asking the PO about it: `$AGENT_TEAM_HOME/skills/researcher/references/solution-research.md` (default home `~/.agents/teams`). Put the chosen approach, the rejected options and their sources in the spec's implementation decisions, so Gate 1 covers them. Then `team gate open gate1 --material <spec>`; after the PO answers, `team gate resolve gate1 --answer "<answer>"`. Record PO decisions in `.team/<feature>/decisions.md`.
 3. **Dispatch:** `team start builder --catalog <alias> --ticket <path>` per ready ticket (`--deps` for blockers). Load `orchestration` before the first dispatch. End the turn; the worker's `team submit` wakes you.
 4. **Each wake:** read the report, then run the next command:
 
@@ -45,7 +45,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 
 ## Defaults (change them when the job needs it)
 
-- One Builder, one Reviewer. Add a Support Engineer for read-only investigation, parallel Builders in child worktrees only for independent tickets.
+- One Builder, one Reviewer; research is a subagent call, not a role. Add a Support Engineer for read-only investigation, parallel Builders in child worktrees only for independent tickets.
 - Models: catalog and tiers from config (`team agents --check`).
 - Two failed fix rounds: ask the PO (`team fix` refuses round 3 until `--round 3`).
 - You read reports, config and `.team/` artifacts; workers read code and full logs.

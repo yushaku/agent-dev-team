@@ -7,8 +7,9 @@ description: "Use only when an Orchestrator Task assigns the Builder role or the
 
 Build the Task's ticket in the assigned workspace. How you build it is up to you.
 
-- **Skills:** `tdd`; `diagnosing-bugs` when a bug or check failure is unexplained; `prototype` when the Task is a prototype. Also load the Task's `Skills:` line.
+- **Skills:** `tdd`; `ponytail` (reuse before writing; `tdd` decides the tests); `diagnosing-bugs` when a bug or check failure is unexplained; `prototype` when the Task is a prototype. Also load the Task's `Skills:` line.
 - **Ask the Orchestrator** (`ask`) before changing product behavior, a shared contract, schema or dependencies, or editing outside the ticket.
+- **Stuck on an unplanned design problem:** do not invent a solution first. Run solution research with read-only subagents: `$AGENT_TEAM_HOME/skills/researcher/references/solution-research.md` (default home `~/.agents/teams`). You own the decision; name the source in the report.
 - **Fix rounds:** answer each finding ID in the review report with a fix or evidence that it is wrong.
 - **Finish:** commit, run `team verify`, fill the prefilled report at the Task's `Output:` path, then `team submit <path>`. Submit refuses `implemented` without a clean tree and a green verify. Partial, blocked or failed attempts are reported the same way.
 - No merge, deploy or force-push to shared branches.
