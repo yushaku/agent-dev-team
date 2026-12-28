@@ -31,7 +31,9 @@ function rowOf(entry: unknown, tasks: Map<string, Task>) {
   };
   // A Task that never had a worker has no report to wait for.
   const ran = finished && task !== undefined && task.dispatches.length > 0;
-  return { row, unprocessed: ran && facts !== undefined && roundKinds.includes(facts.kind) && !task.processed };
+  // `close --stop-workers` stopped this Dispatch before it wrote a report; a later Dispatch owes one again.
+  const stopped = !stored && task !== undefined && task.cancelled === task.dispatches.at(-1)?.id;
+  return { row, unprocessed: ran && facts !== undefined && roundKinds.includes(facts.kind) && !task.processed && !stopped };
 }
 
 const settle = (verdict: string) =>

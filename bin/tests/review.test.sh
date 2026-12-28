@@ -17,6 +17,7 @@ case "$1 $2" in
   "orchestration task-create") echo "{\"ok\":true,\"result\":{\"taskId\":\"task_$c\"}}";;
   "orchestration worker-start") echo "{\"ok\":true,\"result\":{\"dispatchId\":\"ctx_$c\",\"terminal\":\"term_$c\"}}";;
   "orchestration gate-create") echo "{\"ok\":true,\"result\":{\"gate\":{\"id\":\"gate_$c\"}}}";;
+  "orchestration task-list") t=$(grep -n '^orchestration task-create' "$FAKE_LOG" | sed 's/^\([0-9]*\):.*/{"id":"task_\1","status":"completed"}/' | paste -sd, -); echo "{\"ok\":true,\"result\":{\"tasks\":[$t]}}";;
   *) echo '{"ok":true,"result":{}}';;
 esac
 X

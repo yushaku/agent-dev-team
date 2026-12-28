@@ -1,5 +1,5 @@
 // PO gates as Orca decision gates (the dashboard measures gate wait), recorded in run.json.
-import { object, text } from '../config/json.ts';
+import { array, object, text, unknown } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
 import { bindRun } from '../orca/run.ts';
@@ -63,6 +63,23 @@ function planningTask(dir: string, name: string) {
   return id;
 }
 
+/**
+ * The status Orca has for `task` now, to set it back after the gate. While an earlier gate on it is still open or not
+ * restored, Orca shows that gate's effect: its stored status stands.
+ */
+function statusBefore(run: string, gates: Gate[], task: string) {
+  const held = text(gates.findLast((g) => g.task === task && g.restore && !g.completed)?.restore);
+  if (held) {
+    return held;
+  }
+  const listed = array(unknown)(object(orcaCall(['orchestration', 'task-list', '--run', run])).tasks) ?? [];
+  const status = text(object(listed.find((entry) => text(object(entry).id) === task)).status);
+  if (!status) {
+    throw new Refusal(`gate open: orca lists no status for ${task}, so it could not be restored; nothing was opened`);
+  }
+  return status;
+}
+
 /** The named Task, else the latest worker Task; '' when there is none yet. Refuses one that is no Task record. */
 function gateTask(state: State, named: string | undefined) {
   if (typeof state.tasks !== 'object' || state.tasks === null || Array.isArray(state.tasks)) {
@@ -118,32 +135,62 @@ function createGate(dir: string, flags: OpenFlags, name: string, material: strin
     const task = planning || gateTask(state, flags.task);
     const gates = gateRecords(state);
     checkNotOpen(gates, name);
+    // A planning Task has no worker: resolve completes it.
+    const restore = planning ? '' : statusBefore(text(state.run), gates, task);
     const question = `[${name}] ${flags.question || `PO decision for ${name}`} (material: ${material})`;
     const args = ['orchestration', 'gate-create', '--task', task, '--question', question];
     const id = gateId(orcaCall(flags.options ? [...args, '--options', flags.options] : args));
     done = `gate ${name} opened: ${id} on ${task} (material ${material})`;
-    return { ...state, gates: [...gates, { name, id, task, material, opened: now(), status: 'open' }] };
+    return { ...state, gates: [...gates, { name, id, task, material, opened: now(), status: 'open', ...(restore ? { restore } : {}) }] };
   });
   say(done);
 }
 
-/** The open gate `key` to resolve, or the resolved one whose planning Task is still to be completed. */
+/**
+ * The status to set the gate's Task to once Orca has resolved it; '' when there is none to set. Another open gate on
+ * the Task keeps it blocked; the last one restores what it was before the first.
+ */
+function restoreOf(gate: Gate, gates: Gate[], carriers: string[]) {
+  if (carriers.includes(gate.task)) {
+    return 'completed';
+  }
+  const before = text(gate.restore);
+  const held = gates.some((g) => g.id !== gate.id && g.task === gate.task && g.status === 'open');
+  return before && held ? 'blocked' : before;
+}
+
+/** The open gate `key` to resolve, or the resolved one whose Task status is still to be restored. */
 function gateToResolve(state: State, key: string, answer: string) {
   const gates = gateRecords(state);
   const carriers = planningTasks(state);
   const matches = gates.filter((g) => g.name === key || g.id === key);
   const pending = matches.findLast((g) => g.status === 'open');
-  // Resolved, but its planning Task not completed (task-update failed): finish that, the decision is not sent again.
-  const gate = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
+  // Resolved, but its Task not restored (task-update failed): finish that, the decision is not sent again.
+  const gate = pending ?? matches.findLast((g) => restoreOf(g, gates, carriers) && !g.completed);
   if (!gate) {
     throw new Refusal(`gate resolve: no open gate ${key} in run.json (team gate list)`);
   }
   if (!pending && gate.answer !== answer) {
     throw new Refusal(
-      `gate resolve: ${key} is already resolved with ${JSON.stringify(gate.answer)}; that answer stands. Pass it again to finish completing ${gate.task}`,
+      `gate resolve: ${key} is already resolved with ${JSON.stringify(gate.answer)}; that answer stands. Pass it again to finish restoring ${gate.task}`,
     );
   }
-  return { gates, carriers, gate, pending };
+  return { gates, gate, pending, restore: restoreOf(gate, gates, carriers) };
+}
+
+/** Orca puts the Task back to ready on resolve: set it back, and record that it was. */
+function restoreTask(dir: string, gate: Gate, status: string) {
+  try {
+    orcaCall(['orchestration', 'task-update', '--id', gate.task, '--status', status]);
+  } catch (error) {
+    if (!(error instanceof Refusal)) {
+      throw error;
+    }
+    throw new Refusal(
+      `${error.message}\nteam: gate resolve: ${gate.name} is resolved, but ${gate.task} is not back to ${status}; run team gate resolve ${gate.name} again with the same --answer to finish`,
+    );
+  }
+  updateState(dir, (state) => ({ ...state, gates: gateRecords(state).map((g) => (g.id === gate.id ? { ...g, completed: now() } : g)) }));
 }
 
 export function resolveGate(this: Context, { answer }: ResolveFlags, key: string) {
@@ -158,24 +205,20 @@ export function resolveGate(this: Context, { answer }: ResolveFlags, key: string
   const before = readState(dir);
   gateToResolve(before, key, answer);
   bindRun(text(before.run));
-  let id = '';
-  let planning = '';
+  let found: ReturnType<typeof gateToResolve> | undefined;
   updateState(dir, (state) => {
-    const { gates, carriers, gate, pending } = gateToResolve(state, key, answer);
-    id = gate.id;
-    planning = carriers.includes(gate.task) ? gate.task : '';
+    found = gateToResolve(state, key, answer);
+    const { gates, gate, pending } = found;
     if (!pending) {
       return state;
     }
-    orcaCall(['orchestration', 'gate-resolve', '--id', id, '--resolution', answer]);
-    return { ...state, gates: gates.map((g) => (g.id === id ? { ...g, status: 'resolved', resolved: now(), answer } : g)) };
+    orcaCall(['orchestration', 'gate-resolve', '--id', gate.id, '--resolution', answer]);
+    return { ...state, gates: gates.map((g) => (g.id === gate.id ? { ...g, status: 'resolved', resolved: now(), answer } : g)) };
   });
-  if (planning) {
-    // Orca puts the Task back to ready on resolve; no worker will ever take it.
-    orcaCall(['orchestration', 'task-update', '--id', planning, '--status', 'completed']);
-    updateState(dir, (state) => ({ ...state, gates: gateRecords(state).map((g) => (g.id === id ? { ...g, completed: now() } : g)) }));
+  if (found?.restore) {
+    restoreTask(dir, found.gate, found.restore);
   }
-  say(`gate ${key} resolved: ${id}`);
+  say(`gate ${key} resolved: ${found?.gate.id ?? ''}`);
 }
 
 export function listGates(this: Context) {

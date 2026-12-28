@@ -21,9 +21,9 @@ import type { StartFlags } from './start.spec.ts';
 
 type Entry = [string, Task];
 
-/** The feature with its last build or fix and its last review. */
-export function round(named: string | undefined) {
-  const { dir, project } = openRun(named);
+/** The feature with its last build or fix and its last review. A worker's command passes `open`: it never binds. */
+export function round(named: string | undefined, opener = openRun) {
+  const { dir, project } = opener(named);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);

@@ -950,6 +950,18 @@ function planningTask(dir, name) {
   });
   return id;
 }
+function statusBefore(run3, gates, task2) {
+  const held = text(gates.findLast((g) => g.task === task2 && g.restore && !g.completed)?.restore);
+  if (held) {
+    return held;
+  }
+  const listed2 = array(unknown)(object(orcaCall(["orchestration", "task-list", "--run", run3])).tasks) ?? [];
+  const status2 = text(object(listed2.find((entry) => text(object(entry).id) === task2)).status);
+  if (!status2) {
+    throw new Refusal(`gate open: orca lists no status for ${task2}, so it could not be restored; nothing was opened`);
+  }
+  return status2;
+}
 function gateTask(state, named2) {
   if (typeof state.tasks !== "object" || state.tasks === null || Array.isArray(state.tasks)) {
     throw new Refusal("run.json: tasks is not an object; fix the file, nothing was changed");
@@ -1000,29 +1012,52 @@ function createGate(dir, flags2, name, material) {
     const task2 = planning2 || gateTask(state, flags2.task);
     const gates = gateRecords(state);
     checkNotOpen(gates, name);
+    const restore = planning2 ? "" : statusBefore(text(state.run), gates, task2);
     const question = `[${name}] ${flags2.question || `PO decision for ${name}`} (material: ${material})`;
     const args = ["orchestration", "gate-create", "--task", task2, "--question", question];
     const id = gateId(orcaCall(flags2.options ? [...args, "--options", flags2.options] : args));
     done = `gate ${name} opened: ${id} on ${task2} (material ${material})`;
-    return { ...state, gates: [...gates, { name, id, task: task2, material, opened: now(), status: "open" }] };
+    return { ...state, gates: [...gates, { name, id, task: task2, material, opened: now(), status: "open", ...restore ? { restore } : {} }] };
   });
   say(done);
+}
+function restoreOf(gate2, gates, carriers) {
+  if (carriers.includes(gate2.task)) {
+    return "completed";
+  }
+  const before = text(gate2.restore);
+  const held = gates.some((g) => g.id !== gate2.id && g.task === gate2.task && g.status === "open");
+  return before && held ? "blocked" : before;
 }
 function gateToResolve(state, key2, answer2) {
   const gates = gateRecords(state);
   const carriers = planningTasks(state);
   const matches = gates.filter((g) => g.name === key2 || g.id === key2);
   const pending = matches.findLast((g) => g.status === "open");
-  const gate2 = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
+  const gate2 = pending ?? matches.findLast((g) => restoreOf(g, gates, carriers) && !g.completed);
   if (!gate2) {
     throw new Refusal(`gate resolve: no open gate ${key2} in run.json (team gate list)`);
   }
   if (!pending && gate2.answer !== answer2) {
     throw new Refusal(
-      `gate resolve: ${key2} is already resolved with ${JSON.stringify(gate2.answer)}; that answer stands. Pass it again to finish completing ${gate2.task}`
+      `gate resolve: ${key2} is already resolved with ${JSON.stringify(gate2.answer)}; that answer stands. Pass it again to finish restoring ${gate2.task}`
     );
   }
-  return { gates, carriers, gate: gate2, pending };
+  return { gates, gate: gate2, pending, restore: restoreOf(gate2, gates, carriers) };
+}
+function restoreTask(dir, gate2, status2) {
+  try {
+    orcaCall(["orchestration", "task-update", "--id", gate2.task, "--status", status2]);
+  } catch (error) {
+    if (!(error instanceof Refusal)) {
+      throw error;
+    }
+    throw new Refusal(
+      `${error.message}
+team: gate resolve: ${gate2.name} is resolved, but ${gate2.task} is not back to ${status2}; run team gate resolve ${gate2.name} again with the same --answer to finish`
+    );
+  }
+  updateState(dir, (state) => ({ ...state, gates: gateRecords(state).map((g) => g.id === gate2.id ? { ...g, completed: now() } : g) }));
 }
 function resolveGate({ answer: answer2 }, key2) {
   const dir = open(this.feature).dir;
@@ -1036,23 +1071,20 @@ function resolveGate({ answer: answer2 }, key2) {
   const before = readState(dir);
   gateToResolve(before, key2, answer2);
   bindRun(text(before.run));
-  let id = "";
-  let planning2 = "";
+  let found;
   updateState(dir, (state) => {
-    const { gates, carriers, gate: gate2, pending } = gateToResolve(state, key2, answer2);
-    id = gate2.id;
-    planning2 = carriers.includes(gate2.task) ? gate2.task : "";
+    found = gateToResolve(state, key2, answer2);
+    const { gates, gate: gate2, pending } = found;
     if (!pending) {
       return state;
     }
-    orcaCall(["orchestration", "gate-resolve", "--id", id, "--resolution", answer2]);
-    return { ...state, gates: gates.map((g) => g.id === id ? { ...g, status: "resolved", resolved: now(), answer: answer2 } : g) };
+    orcaCall(["orchestration", "gate-resolve", "--id", gate2.id, "--resolution", answer2]);
+    return { ...state, gates: gates.map((g) => g.id === gate2.id ? { ...g, status: "resolved", resolved: now(), answer: answer2 } : g) };
   });
-  if (planning2) {
-    orcaCall(["orchestration", "task-update", "--id", planning2, "--status", "completed"]);
-    updateState(dir, (state) => ({ ...state, gates: gateRecords(state).map((g) => g.id === id ? { ...g, completed: now() } : g) }));
+  if (found?.restore) {
+    restoreTask(dir, found.gate, found.restore);
   }
-  say(`gate ${key2} resolved: ${id}`);
+  say(`gate ${key2} resolved: ${found?.gate.id ?? ""}`);
 }
 function listGates() {
   for (const g of gateRecords(readState(open(this.feature).dir))) {
@@ -2226,8 +2258,8 @@ __export(rounds_impl_exports, {
 });
 import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
 import { basename as basename3 } from "node:path";
-function round(named2) {
-  const { dir, project: project2 } = openRun(named2);
+function round(named2, opener = openRun) {
+  const { dir, project: project2 } = opener(named2);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
@@ -3055,10 +3087,10 @@ function record(dir, id, dispatch2) {
     const all = tasksOf(latest);
     const dispatches = all.find(([key2]) => key2 === id)?.[1].dispatches ?? [];
     if (dispatches.some((d) => d.id === dispatch2)) {
-      return latest;
+      return withTask(latest, id, { cancelled: dispatch2 });
     }
     const n = Math.max(0, ...all.flatMap(([, t]) => t.dispatches.map((d) => d.n ?? 0))) + 1;
-    return withTask(latest, id, { dispatches: [...dispatches, { id: dispatch2, n }] });
+    return withTask(latest, id, { cancelled: dispatch2, dispatches: [...dispatches, { id: dispatch2, n }] });
   });
 }
 function stopWorkers(dir, running) {
@@ -3500,7 +3532,7 @@ async function runVerify2({ reuse: reuse2 = false }) {
   }
 }
 function runPrecheck(flags2) {
-  const { base, dir, info, order, tasks } = round(this.feature);
+  const { base, dir, info, order, tasks } = round(this.feature, open);
   const [id = "", builder] = lastOfRole(tasks, "builder") ?? [];
   const { must, text: text2 } = precheck({
     workspace: info.path,
@@ -3921,7 +3953,8 @@ function rowOf(entry, tasks) {
     verdict: stored || (finished ? "missing" : "-")
   };
   const ran = finished && task2 !== void 0 && task2.dispatches.length > 0;
-  return { row, unprocessed: ran && facts !== void 0 && roundKinds2.includes(facts.kind) && !task2.processed };
+  const stopped = !stored && task2 !== void 0 && task2.cancelled === task2.dispatches.at(-1)?.id;
+  return { row, unprocessed: ran && facts !== void 0 && roundKinds2.includes(facts.kind) && !task2.processed && !stopped };
 }
 function table2(rows3) {
   const widths = (rows3[0] ?? []).map((_, i) => Math.max(...rows3.map((r) => (r[i] ?? "").length)));
