@@ -19,6 +19,7 @@ case "$1 $2" in
   "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_1"}}';;
   "orchestration task-create") echo '{"ok":true,"result":{"taskId":"task_1"}}';;
   "orchestration worker-start") echo '{"ok":true,"result":{"dispatchId":"ctx_1","terminal":"term_1"}}';;
+  "orchestration task-list") echo '{"ok":true,"result":{"tasks":[]}}';;
   *) echo '{"ok":true,"result":{}}';;
 esac
 X

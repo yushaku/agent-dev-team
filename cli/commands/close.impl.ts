@@ -3,14 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { runVerify } from '../checks/verify.ts';
-import { object, text } from '../config/json.ts';
+import { array, object, text, unknown } from '../config/json.ts';
 import type { Project } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
 import { gateRecords } from '../state/gates.ts';
 import { deliveryLock } from '../state/lock.ts';
 import { branchOf, dirtyOf, gitIn, isAncestor } from '../state/repo.ts';
-import { runInfo, tasksOf } from '../state/run.ts';
+import { runInfo, type Task, tasksOf, withTask } from '../state/run.ts';
 import { openRuns, readState, real, updateState } from '../state/store.ts';
 import { hideLinks } from '../workspace/links.ts';
 import { tryBoard } from './board.impl.ts';
@@ -120,9 +120,57 @@ async function mergeInto({ main, path, branch, base }: Checkouts, project: Proje
   }
 }
 
+type Running = { id: string; role: string; dispatch: string };
+
+/** The Tasks of run.json a worker is on now, each with the Dispatch Orca has live: run.json may have missed it. */
+function inFlight(run: string, tasks: [string, Task][]): Running[] {
+  const listed = array(unknown)(object(orcaCall(['orchestration', 'task-list', '--run', run])).tasks);
+  if (!listed) {
+    throw new Refusal('close: orca orchestration task-list returned no tasks; cannot tell which workers are running');
+  }
+  // `dispatched` is Orca's status for a Task in progress.
+  const live = new Map(listed.map((t) => object(t)).flatMap((t) => (t.status === 'dispatched' ? [[text(t.id), text(t.dispatchId)]] : [])));
+  return tasks.flatMap(([id, { role }]) => (live.has(id) ? [{ id, role, dispatch: live.get(id) ?? '' }] : []));
+}
+
+const named = (tasks: Running[]) => tasks.map(({ id, role }) => `${id} (${role})`).join(', ');
+
+function refuseInFlight(running: Running[], stop: boolean) {
+  if (!stop && running.length > 0) {
+    throw new Refusal(`close: workers still running: ${named(running)}; wait for their worker_done, or team close --stop-workers`);
+  }
+  const unnamed = running.filter(({ dispatch }) => !dispatch);
+  if (unnamed.length > 0) {
+    throw new Refusal(`close: orca lists no dispatchId for ${named(unnamed)}; stop it by hand (orca orchestration worker-stop) first`);
+  }
+}
+
+/** A stopped Dispatch run.json never got is added to it, so that a later close still releases it. */
+function record(dir: string, id: string, dispatch: string) {
+  updateState(dir, (latest) => {
+    const all = tasksOf(latest);
+    const dispatches = all.find(([key]) => key === id)?.[1].dispatches ?? [];
+    if (dispatches.some((d) => d.id === dispatch)) {
+      return latest;
+    }
+    const n = Math.max(0, ...all.flatMap(([, t]) => t.dispatches.map((d) => d.n ?? 0))) + 1;
+    return withTask(latest, id, { dispatches: [...dispatches, { id: dispatch, n }] });
+  });
+}
+
+/** Stops each live Dispatch and cancels its Task, so a rerun of close does not find it running. */
+function stopWorkers(dir: string, running: Running[]) {
+  for (const { id, role, dispatch } of running) {
+    const stopped = object(orcaCall(['orchestration', 'worker-stop', '--dispatch', dispatch]));
+    record(dir, id, dispatch);
+    say(`stopped ${dispatch} (${id} ${role}): ${text(stopped.state) || 'ok'}`);
+    orcaCall(['orchestration', 'task-update', '--id', id, '--status', 'failed', '--result', 'cancelled']);
+  }
+}
+
 /** Everything close does, under the delivery lock: run.json is read and gate2 refused first, whatever the flags. */
 async function closeRun(feature: string, dir: string, project: Project, flags: CloseFlags) {
-  const { merge = false, 'remove-worktree': remove = false, 'delete-branch': deleteBranch = false } = flags;
+  const { merge = false, 'remove-worktree': remove = false, 'delete-branch': deleteBranch = false, 'stop-workers': stop = false } = flags;
   const state = readState(dir);
   const gate2 = gateRecords(state).find((g) => g.name === 'gate2' && g.status === 'open');
   if (gate2) {
@@ -133,7 +181,10 @@ async function closeRun(feature: string, dir: string, project: Project, flags: C
   }
   const info = runInfo(state);
   const checkouts = { ...info, base: text(object(state.workspace).base) || project.base };
-  const dispatches = new Set(tasksOf(state).flatMap(([, task]) => task.dispatches.map((d) => d.id)));
+  const running = inFlight(info.run, tasksOf(state));
+  refuseInFlight(running, stop);
+  const recorded = tasksOf(state).flatMap(([, task]) => task.dispatches.map((d) => d.id));
+  const dispatches = new Set([...recorded, ...running.map(({ dispatch }) => dispatch)]);
   // Everything that can refuse runs before the first change.
   if (remove) {
     checkRemovable(checkouts, project.worktreeLinks);
@@ -143,6 +194,13 @@ async function closeRun(feature: string, dir: string, project: Project, flags: C
     if (others.length > 0) {
       throw new Refusal(`close --merge: Run not closed: ${others.join(', ')}; finish it with team close <feature> first`);
     }
+  }
+  stopWorkers(dir, running);
+  // A worker may have written to the worktree until it was stopped.
+  if (remove && running.length > 0) {
+    checkRemovable(checkouts, project.worktreeLinks);
+  }
+  if (merge) {
     await mergeInto(checkouts, project, join(dir, 'logs', 'close-verify.log'));
   }
   for (const dispatch of dispatches) {

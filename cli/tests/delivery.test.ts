@@ -22,6 +22,7 @@ const MATERIAL = '--material';
 const SELECTION = '--selection';
 const RELEASE = 'release note only';
 const DELETE_BRANCH = '--delete-branch';
+const STOP = '--stop-workers';
 const RUN_Y = '.team/y/run.json';
 
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -478,4 +479,135 @@ test('close --delete-branch does not call a branch it cannot read deleted', asyn
   chmodSync(ref, 0o644);
   assert.match(r.stdout, /unknown whether branch feat\/y was deleted/);
   assert.doesNotMatch(r.stdout, /and its branch|was kept/);
+});
+
+/** Feature `y` with a Builder and a Reviewer at work and one finished Builder, as Orca lists them. */
+async function inFlight(at: ReturnType<typeof flow>) {
+  at.git('switch', '-q', 'main');
+  const y = await worktree(at, 'a.txt');
+  const file = join(at.repo, RUN_Y);
+  const tasks = Object.fromEntries(
+    ['builder', 'reviewer', 'builder'].map((role, i) => [
+      `task_${String(i + 1)}`,
+      { spec: 's', role, dispatches: [{ id: `ctx_old${String(i + 1)}` }, { id: `ctx_${String(i + 1)}` }] },
+    ]),
+  );
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(read(file)) as object), tasks }));
+  const statuses = ['dispatched', 'dispatched', 'completed'].map((status, i) => ({ id: `task_${String(i + 1)}`, status, dispatchId: `ctx_${String(i + 1)}` }));
+  return { ...y, env: { FAKE_TASKS: JSON.stringify(statuses) } };
+}
+
+const CHANGES = /worker-stop|worker-release|worktree (rm|set)|task-update/;
+
+test('close refuses while a worker Task is running, naming each, whatever the flags', async () => {
+  const at = flow();
+  const y = await inFlight(at);
+  const head = y.git('rev-parse', 'HEAD');
+  const setup = read(at.vars.MARKER).length;
+  await each([[], [MERGE], [REMOVE], [MERGE, REMOVE, DELETE_BRANCH]], async (flags) => {
+    const r = await at.call([CLOSE, 'y', ...flags], y.env);
+    assert.equal(r.status, 1, flags.join(' '));
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /still running: task_1 \(builder\), task_2 \(reviewer\);.*--stop-workers/);
+  });
+  assert.doesNotMatch(read(at.vars.MARKER).slice(setup), CHANGES);
+  assert.equal(y.git('rev-parse', 'HEAD'), head);
+  assert.equal(y.closed(), undefined);
+  assert.ok(existsSync(y.path));
+});
+
+test('close --stop-workers stops each running Dispatch, lists it, then closes', async () => {
+  const at = flow();
+  const y = await inFlight(at);
+  const r = await at.call([CLOSE, 'y', STOP], y.env);
+  assert.equal(r.status, 0, r.stderr);
+  const out = r.stdout;
+  assert.match(out, /^stopped ctx_1 \(task_1 builder\): stopped\nstopped ctx_2 \(task_2 reviewer\): stopped\nrelease /);
+  const called = read(at.vars.MARKER);
+  assert.deepEqual(
+    [...called.matchAll(/worker-stop --dispatch (\S+)/g)].map(([, id]) => id),
+    ['ctx_1', 'ctx_2'],
+  );
+  assert.match(called, /task-update --id task_1 --status failed --result cancelled[\s\S]*worker-release/);
+  assert.ok(y.closed());
+});
+
+test('close --stop-workers stops nothing when close is refused, and closes nothing when a stop fails', async () => {
+  const at = flow();
+  const y = await inFlight(at);
+  writeFileSync(join(y.path, 'dirty'), '');
+  const setup = read(at.vars.MARKER).length;
+  const dirty = await at.call([CLOSE, 'y', STOP, REMOVE], y.env);
+  assert.match(dirty.stderr, /uncommitted changes/);
+  assert.doesNotMatch(read(at.vars.MARKER).slice(setup), CHANGES);
+  const head = y.git('rev-parse', 'HEAD');
+  const failed = await at.call([CLOSE, 'y', STOP, MERGE], { ...y.env, FAKE_FAIL: 'orchestration worker-stop' });
+  assert.equal(failed.status, 1, failed.stdout);
+  assert.match(failed.stderr, /orca orchestration worker-stop failed/);
+  assert.doesNotMatch(read(at.vars.MARKER), /worker-release/);
+  assert.equal(y.git('rev-parse', 'HEAD'), head);
+  assert.equal(y.closed(), undefined);
+});
+
+test('close --stop-workers stops and releases the Dispatch Orca lists, also one run.json never recorded', async () => {
+  await each([[], [{ id: 'ctx_previous' }]], async (dispatches) => {
+    const at = flow();
+    const y = await inFlight(at);
+    const file = join(at.repo, RUN_Y);
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(read(file)) as object), tasks: { task_1: { spec: 's', role: 'builder', dispatches } } }));
+    const env = { FAKE_TASKS: JSON.stringify([{ id: 'task_1', status: 'dispatched', dispatchId: 'ctx_live' }]) };
+    const r = await at.call([CLOSE, 'y', STOP], env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^stopped ctx_live \(task_1 builder\)/);
+    const called = read(at.vars.MARKER);
+    assert.doesNotMatch(called, /worker-stop --dispatch ctx_previous/);
+    assert.match(called, /worker-release --dispatch ctx_live/);
+    assert.ok(y.closed());
+  });
+});
+
+test('close changes nothing when Orca does not say which Tasks or Dispatch are running', async () => {
+  const at = flow();
+  const y = await inFlight(at);
+  const setup = read(at.vars.MARKER).length;
+  const unnamed = JSON.stringify([
+    { id: 'task_1', status: 'dispatched', dispatchId: 'ctx_1' },
+    { id: 'task_2', status: 'dispatched' },
+  ]);
+  const cases: [string[], Record<string, string>, RegExp][] = [
+    [[], { FAKE_EMPTY: 'orchestration task-list' }, /task-list returned no tasks/],
+    [[STOP, MERGE], { FAKE_EMPTY: 'orchestration task-list' }, /task-list returned no tasks/],
+    [[STOP, MERGE], { FAKE_TASKS: unnamed }, /no dispatchId for task_2 \(reviewer\)/],
+  ];
+  await each(cases, async ([flags, env, message]) => {
+    const r = await at.call([CLOSE, 'y', ...flags], env);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, message);
+  });
+  assert.doesNotMatch(read(at.vars.MARKER).slice(setup), CHANGES);
+  assert.equal(y.closed(), undefined);
+});
+
+test('a close that fails after --stop-workers releases the stopped Dispatch on the next close', async () => {
+  await each(['verify', 'release'], async (failure) => {
+    const at = flow();
+    at.git('switch', '-q', 'main');
+    const y = await worktree(at, 'a.txt');
+    const file = join(at.repo, RUN_Y);
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(read(file)) as object), tasks: { task_1: { spec: 's', role: 'builder', dispatches: [] } } }));
+    commands(at, [failure === 'verify' ? 'false' : 'true']);
+    const listed = (status: string) => ({ FAKE_TASKS: JSON.stringify([{ id: 'task_1', status, dispatchId: 'ctx_live' }]) });
+    const first = await at.call([CLOSE, 'y', STOP, MERGE], {
+      ...listed('dispatched'),
+      ...(failure === 'release' ? { FAKE_FAIL: 'orchestration worker-release' } : {}),
+    });
+    assert.equal(first.status, 1, first.stdout);
+    assert.equal(y.closed(), undefined);
+    commands(at, ['true']);
+    const before = read(at.vars.MARKER).length;
+    const second = await at.call([CLOSE, 'y', MERGE], listed('failed'));
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(read(at.vars.MARKER).slice(before), /worker-release --dispatch ctx_live/);
+    assert.ok(y.closed());
+  });
 });
