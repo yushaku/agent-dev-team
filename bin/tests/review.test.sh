@@ -7,6 +7,11 @@ tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/review-test.XXXXXX")" && pwd -P) && [ -n 
 trap 'rm -rf "$tmp"' EXIT
 fails=0; n=0
 check() { n=$((n+1)); if eval "$2"; then echo "ok $n - $1"; else fails=$((fails+1)); echo "not ok $n - $1"; echo "  $2"; fi; }
+# stored <report> <verdict>: what team submit stores on the report's Task
+stored() { local j; j="$(dirname "$(dirname "$1")")/run.json"
+  jq --arg o "$1" --arg v "$2" '(.tasks[] | select(.output==$o)).verdict=$v' "$j" >"$tmp/stored" && cp "$tmp/stored" "$j"; }
+# processed <run.json> <report> <next>: the Task's record of its processed report
+processed() { jq -e --arg r "$2" --arg n "$3" 'any(.tasks[]; .processed.report==$r and (.processed.next|test($n)) and (.processed.revision|length)==40)' "$1" >/dev/null; }
 
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/orca" <<'X'
@@ -56,8 +61,8 @@ git switch -q -c feat/f
 F="$repo/.team/f"
 for i in 01 02; do printf '# %s\n\n- [ ] [Builder] behaviour %s\n' $i $i >"$F/issues/$i-t.md"; done
 report() { # file verdict standards spec
-  printf 'Role: reviewer\nWorkspace: %s (branch feat/f)\nRevision: %s (clean)\n\n## Result\n%s\n## Evidence\nx\n## Standards\n%s\n## Spec\n%s\n' "$repo" "$(git rev-parse HEAD)" "$2" "$3" "$4" >"$1"; }
-built() { printf 'Role: builder\nWorkspace: %s (branch feat/f)\nRevision: x\n\n## Result\nimplemented\n## Evidence\nx\n## Findings\n%s\n' "$repo" "${2:-none}" >"$1"; }
+  printf 'Role: reviewer\nWorkspace: %s (branch feat/f)\nRevision: %s (clean)\n\n## Result\n%s\n## Evidence\nx\n## Standards\n%s\n## Spec\n%s\n' "$repo" "$(git rev-parse HEAD)" "$2" "$3" "$4" >"$1"; stored "$1" "$2"; }
+built() { printf 'Role: builder\nWorkspace: %s (branch feat/f)\nRevision: x\n\n## Result\nimplemented\n## Evidence\nx\n## Findings\n%s\n' "$repo" "${2:-none}" >"$1"; stored "$1" implemented; }
 
 # Both tickets exist as Tasks before the first review, as in a planned Run.
 "$team" start f builder --catalog w --ticket "$F/issues/01-t.md" --selection x >/dev/null 2>&1
@@ -134,7 +139,7 @@ sed -i.bak "s|^    - \"true\"|    - \"echo run >>$tmp/verify.count\"|" .team/con
 "$team" verify f >/dev/null 2>&1
 out=$("$team" accept f --unreviewed "release note only" 2>&1)
 check "accept reuses the green verify log at the same clean HEAD" '[ "$(wc -l <"$tmp/verify.count" | tr -d " ")" = 1 ] && grep -q "^verify ok (reused): echo run" <<<"$out"'
-check "accept --unreviewed records the reason" 'grep -q "Gate 2 (PO); unreviewed since [0-9a-f]*: release note only$" "$F/handoff.md"'
+check "accept --unreviewed records the reason" 'processed "$F/run.json" reports/06-reviewer.md "^Gate 2 \\(PO\\); unreviewed since [0-9a-f]*: release note only$"'
 
 # verify commands: a waits (up to 5s) for b, so they pass only when run at the same time
 cp .team/config.yaml "$tmp/config.keep"
@@ -176,37 +181,6 @@ check "precheck ignores markers in docs" '! grep -q "notes.md" <<<"$out"'
 out=$("$team" precheck f --base HEAD)
 check "precheck names an empty range" 'grep -q "^must: no changes in the range" <<<"$out"'
 check "precheck refuses a bad base" '! "$team" precheck f --base nope 2>/dev/null'
-
-# status wordings, one row each: finding line | status the parser must read
-eval "$(sed -n '/^findings() {/,/^}/p' "${team%/*}/team-legacy")"
-while IFS='|' read -r line want; do
-  printf '## Spec\n%s\n' "$line" >"$tmp/words.md"
-  got=$(findings "$tmp/words.md" | cut -f1,2 | tr '\t\n' '  ')
-  check "status of: $line" '[ "$got" = "P1 $want " ]'
-done <<'X'
-- P1 Must fix: closed.|settled
-- P1 Must fix: resolved. a:1|settled
-- P1 Must fix: not closed. Work remains.|open
-- P1 Must fix: no longer open.|settled
-- P1 Must fix: isn't resolved.|open
-- P1 Must fix: not yet resolved|open
-- P1 Must fix. The closed gate leaks.|open
-- P1 (Must fix) resolved at a:1|settled
-- P1 isn't resolved|open
-- P1 isn’t closed|open
-- P1 has not been closed|open
-- P1 is not fully resolved|open
-- P1 is no longer open|settled
-- P1 is no longer resolved|open
-- P1 cannot be closed yet|open
-- P1 closed|settled
-1. P1 Must fix. Work remains.|open
-2) P1 Must fix. Work remains.|open
-3. **P1 Must fix.** Work remains.|open
-  1. P1 Must fix. Work remains.|open
-### P1 Must fix. Work remains.|open
-1. P1 resolved. a:1|settled
-X
 
 # a second Run: review bound to its dispatched commit, precheck reuse, verify command list
 repo="$tmp/repo2"; mkdir -p "$repo/.team"; cd "$repo"

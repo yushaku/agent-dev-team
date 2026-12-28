@@ -1,6 +1,6 @@
 # Retro
 
-Inputs: `node $AGENT_TEAM_HOME/orca-plugin/ledger/run-report.ts <run-id>`, `handoff.md` (`Processed`, `Retry` lines), `routing.jsonl`, `decisions.md` (`Gate 2 finding` lines), your hand-step notes, and the `retro.md` of earlier Runs in `.team/*/`.
+Inputs: `node $AGENT_TEAM_HOME/orca-plugin/ledger/run-report.ts <run-id>`, `run.json` (`processed` on each Task), `handoff.md` (`Retry` lines), `routing.jsonl`, `decisions.md` (`Gate 2 finding` lines), your hand-step notes, and the `retro.md` of earlier Runs in `.team/*/`.
 
 Write three short sections, each item with its evidence (file, line, count):
 

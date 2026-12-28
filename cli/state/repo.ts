@@ -32,5 +32,7 @@ export const toplevel = () => git('rev-parse', '--show-toplevel');
 /** The full sha of `rev` when it is a commit on `branch`, else ''. */
 export function commitIn(cwd: string, rev: string, branch: string) {
   const sha = commitOf(cwd, rev);
-  return sha && spawnSync('git', ['-C', cwd, 'merge-base', '--is-ancestor', sha, `refs/heads/${branch}`]).status === 0 ? sha : '';
+  return sha && isAncestor(cwd, sha, `refs/heads/${branch}`) ? sha : '';
 }
+
+export const isAncestor = (cwd: string, rev: string, of: string) => spawnSync('git', ['-C', cwd, 'merge-base', '--is-ancestor', rev, of]).status === 0;

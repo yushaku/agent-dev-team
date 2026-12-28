@@ -7,9 +7,6 @@ import { Refusal } from '../config/refusal.ts';
 const script = join(import.meta.dirname, '../../bin/team-legacy');
 
 export const legacy = [
-  { name: 'review', summary: 'review a build on a new Reviewer' },
-  { name: 'fix', summary: 'fix round on the same Builder' },
-  { name: 'rereview', summary: 'scoped re-review on the same Reviewer' },
   { name: 'precheck', summary: 'mechanical review checks' },
   { name: 'accept', summary: 'after a pass review, open Gate 2' },
   { name: 'status', summary: 'Tasks, Dispatches and reports' },
@@ -40,6 +37,21 @@ export function legacyOutput(argv: string[]) {
     throw new Refusal(`team-legacy ${argv[0] ?? ''} failed`);
   }
   return r.stdout;
+}
+
+/** `team precheck` of base...at: its lines go to stderr, the log it wrote is returned. Must lines do not stop a review. */
+export function legacyPrecheck(feature: string, base: string, at: string) {
+  const r = spawnSync(script, ['precheck', feature, '--base', base, '--at', at], {
+    encoding: 'utf8',
+    env: childEnv(),
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  process.stderr.write(r.stdout);
+  const log = /^precheck: .*, log (.+)$/m.exec(r.stdout)?.[1];
+  if (!log) {
+    throw new Refusal('team-legacy precheck failed');
+  }
+  return log;
 }
 
 /** Whether `log` is a green `team verify` of the commands.verify list of the config as it is now. */

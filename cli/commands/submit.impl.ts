@@ -1,5 +1,5 @@
 // The worker's end: check the report, compute or take the verdict, store it, then tell the Orchestrator.
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { object, parse, text } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
@@ -8,7 +8,7 @@ import { type Finding, readFindings } from '../records/finding.ts';
 import { axisLines, bodyOf, rewrite, sections, written } from '../report/markdown.ts';
 import { givenVerdict, isRole, reviewerVerdict, type Role, rolesNamed, scoped, typedVerdict, unanswered, type VerdictFlags } from '../report/verdict.ts';
 import { dirtyOf, headOf, shortOf } from '../state/repo.ts';
-import { factsOf, priorReviews, runInfo, type Task, tasksOf } from '../state/run.ts';
+import { factsOf, priorReviews, runInfo, tasksOf } from '../state/run.ts';
 import { hasState, readState, type State, updateState } from '../state/store.ts';
 import { legacyOutput, verifiedGreen } from './legacy.ts';
 import { note, say } from './output.ts';
@@ -130,19 +130,18 @@ function session(from: string | undefined) {
 const resultOf = (report: string) => bodyOf(sections(report).parts, 'Result').join(' ').replaceAll(/\s+/g, ' ').trim();
 
 /** `team solo` (qc): the worker is its own Orchestrator, so the Task is closed here. */
-function finishSolo(report: Report, record: Task, run: string, workspace: string, word: string, body: string) {
+function finishSolo(report: Report, run: string, workspace: string, word: string, body: string) {
   const { dir, path, task } = report;
   const status = word === 'blocked' ? 'in progress' : 'completed';
   if (status === 'completed') {
     orcaCall(['orchestration', 'task-update', '--id', task, '--run', run, '--status', status, '--result', `${body} Report: ${path}`]);
-    updateState(dir, (state) => {
-      const all = object(state.tasks);
-      return { ...state, tasks: { ...all, [task]: { ...object(all[task]), done: word } } };
-    });
   }
-  const dispatch = record.dispatches.at(-1)?.id ?? (text(object(record.self).dispatch) || '-');
-  const row = `- Processed: ${task} | ${dispatch} | ${relative(dir, path)} | ${word} | ${shortOf(workspace, 'HEAD', 7)} | PO\n`;
-  appendFileSync(join(dir, 'handoff.md'), row);
+  // Solo: the PO reads the report, there is no next round command to record it.
+  const processed = { report: relative(dir, path), revision: headOf(workspace), next: 'PO' };
+  updateState(dir, (state) => {
+    const all = object(state.tasks);
+    return { ...state, tasks: { ...all, [task]: { ...object(all[task]), processed, ...(status === 'completed' ? { done: word } : {}) } } };
+  });
   say(`Task ${task}: ${status} (qc). Report: ${path}`);
 }
 
@@ -174,12 +173,12 @@ export function submitReport(flags: SubmitFlags, named: string) {
   if (!done) {
     return;
   }
-  const { word, revision, next, record, info } = done;
+  const { word, revision, next, info } = done;
   say(`report ok: ${role}, ${word}, ${revision}`);
   const result = resultOf(next);
   const body = flags.summary || result.slice(0, 600);
   if (role === 'qc') {
-    finishSolo(report, record, info.run, info.path, word, body);
+    finishSolo(report, info.run, info.path, word, body);
     return;
   }
   const outcome = word === 'blocked' || word === 'failed' ? 'failed' : 'succeeded';

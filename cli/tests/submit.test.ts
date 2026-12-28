@@ -130,7 +130,8 @@ void test('a Builder with an unanswered Must fix is refused until it is answered
   at.ok(['verify', 'x']);
   const review = withFacts(at, REVIEW, 'reviewer', 'review');
   at.add('must');
-  withFacts(at, BUILD, 'builder', 'fix', [review]);
+  assert.ok(review);
+  withFacts(at, BUILD, 'builder', 'fix', [], answering(REVIEW));
   const path = at.build();
   at.refused([], path, /Must fix findings not answered: P1/);
   at.ok(['finding', 'answer', 'P1', '--reject', 'no']);
@@ -163,6 +164,9 @@ void test('submit refuses FILL lines, an empty Evidence and a report that is not
   at.refused(['--summary', 'FILL: x'], at.build(), /--summary starts with FILL:/);
 });
 
+/** The work and stored link of a round Task that answers review `id`. */
+const answering = (review: string, ticket = TICKET_A) => ({ ticket, links: { review } });
+
 /** Stores facts on a Task: its report path, the Refs and the work (ticket, else goal) it was written with. */
 const withFacts = (at: ReturnType<typeof run>, id: string, role: string, kind: string, refs: string[] = [], work: object = { ticket: TICKET_A }) => {
   const state = at.state();
@@ -182,38 +186,37 @@ void test('a Ref to another ticket review changes no first review and no Builder
   at.submit(other);
   assert.equal(at.stored('task_r2').verdict, 'pass');
   assert.match(at.body(other), /## Spec\nNo findings\.\n/);
-  withFacts(at, BUILD, 'builder', 'fix', [other, first], b);
+  withFacts(at, BUILD, 'builder', 'fix', [other, first], answering('task_r2', TICKET_B));
   at.submit(at.build());
   assert.equal(at.stored(BUILD).verdict, 'implemented');
 });
 
-void test('a fix and a re-review answer the earlier reviews of their ticket without a Ref; a first review does not', () => {
+void test('a fix and a re-review answer the reviews their stored links lead back to; a first review does not', () => {
   const at = run();
   at.ok(['verify', 'x']);
   withFacts(at, REVIEW, 'reviewer', 'review');
   at.add('must');
-  withFacts(at, BUILD, 'builder', 'fix');
+  withFacts(at, BUILD, 'builder', 'fix', [], answering(REVIEW));
   at.refused([], at.build(), /Must fix findings not answered: P1/);
-  const reviewed = (id: string, kind: string) => {
-    withFacts(at, id, 'reviewer', kind);
+  const reviewed = (id: string, kind: string, prior?: string) => {
+    withFacts(at, id, 'reviewer', kind, [], prior ? answering(prior) : { ticket: TICKET_A });
     at.submit(at.report('reviewer', id, PLAIN));
     return at.stored(id).verdict;
   };
   // P1 comes along through the first re-review into the second.
-  assert.equal(reviewed('task_rr', 're-review'), CHANGES);
-  assert.equal(reviewed('task_rr2', 're-review'), CHANGES);
+  assert.equal(reviewed('task_rr', 're-review', REVIEW), CHANGES);
+  assert.equal(reviewed('task_rr2', 're-review', 'task_rr'), CHANGES);
   assert.equal(reviewed('task_r3', 'review'), 'pass');
 });
 
-void test('goal work has no ticket: the same goal and scope is the same work', () => {
+void test('a fix owes only the review it links: the same ticket or a Ref alone is no link', () => {
   const at = run();
   at.ok(['verify', 'x']);
-  const work = { goal: 'g', scope: 's' };
-  withFacts(at, REVIEW, 'reviewer', 'review', [], work);
+  const review = withFacts(at, REVIEW, 'reviewer', 'review');
   at.add('must');
-  withFacts(at, BUILD, 'builder', 'fix', [], { goal: 'h', scope: 's' });
+  withFacts(at, BUILD, 'builder', 'fix', [review]);
   at.submit(at.build());
-  withFacts(at, BUILD, 'builder', 'fix', [], work);
+  withFacts(at, BUILD, 'builder', 'fix', [], answering(REVIEW));
   at.refused([], at.build(), /Must fix findings not answered: P1/);
 });
 
@@ -274,8 +277,8 @@ void test('dispatch hints name only the findings of the review answered, and the
   const at = run();
   const first = withFacts(at, REVIEW, 'reviewer', 'review');
   at.add('must');
-  const hinted = (id: string, role: string, refs: string[], ticket = TICKET_A) => {
-    const output = withFacts(at, id, role, 'fix', refs, { ticket });
+  const hinted = (id: string, role: string, refs: string[], work: object = { ticket: TICKET_A }) => {
+    const output = withFacts(at, id, role, 'fix', refs, work);
     const state = at.state() as { tasks: Record<string, object> };
     const routing = { tier: 'work', catalog: 'w', agent: 'codex', model: 'm', effort: 'low' };
     state.tasks[id] = { ...state.tasks[id], routing };
@@ -283,8 +286,8 @@ void test('dispatch hints name only the findings of the review answered, and the
     at.ok(['dispatch', id]);
     return at.body(output);
   };
-  assert.match(hinted(BUILD, 'builder', []), /OPTIONAL: P1 must fix/);
-  assert.doesNotMatch(hinted('task_b2', 'builder', [first], TICKET_B), /P1/);
+  assert.match(hinted(BUILD, 'builder', [], answering(REVIEW)), /OPTIONAL: P1 must fix/);
+  assert.doesNotMatch(hinted('task_b2', 'builder', [first], { ticket: TICKET_B }), /P1/);
   assert.match(hinted(QC, 'qc', []), /submit \S+ --verdict "<word>" -->/);
   assert.match(hinted(SUPPORT, SUPPORT_ROLE, []), /submit \S+ --verdict "<word>" -->/);
 });

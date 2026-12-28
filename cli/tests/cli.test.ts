@@ -69,9 +69,9 @@ void test('team gate --help shows flags, refusals and an example', () => {
 });
 
 void test('a legacy command --help prints its own block', () => {
-  const { status, stdout } = run(['review', '--help']);
+  const { status, stdout } = run(['accept', '--help']);
   assert.equal(status, 0);
-  assert.match(stdout, /review \[feature\] --catalog A/);
+  assert.match(stdout, /accept \[feature\] \[--material PATH\]/);
   assert.doesNotMatch(stdout, /fix \[feature\]/);
 });
 

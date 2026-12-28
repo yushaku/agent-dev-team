@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { object, parse, text } from '../config/json.ts';
 import { type Routing, routingFor } from '../config/catalog.ts';
 import { Refusal } from '../config/refusal.ts';
@@ -7,9 +7,10 @@ import { orcaCall } from '../orca/client.ts';
 import { readFindings } from '../records/finding.ts';
 import { writeSkeleton } from '../report/skeleton.ts';
 import { scoped } from '../report/verdict.ts';
+import { headOf } from '../state/repo.ts';
 import { checkReviewTerminal, checkReviewTier } from '../state/rules.ts';
-import { factsOf, lastOfRole, priorReviews, runInfo, type Task, tasksOf } from '../state/run.ts';
-import { readState, updateState } from '../state/store.ts';
+import { type Facts, factsOf, type Links, priorReviews, reuseFrom, runInfo, type Task, tasksOf } from '../state/run.ts';
+import { readState, type State, updateState } from '../state/store.ts';
 import { claudeWriteCheck } from '../workspace/sandbox.ts';
 import type { Context } from './context.ts';
 import type { DispatchFlags } from './dispatch.spec.ts';
@@ -32,8 +33,8 @@ function recorded(dispatch: string, task: string, what: string, write: () => voi
   }
 }
 
-export function reuseTerminal(tasks: [string, Task][], role: string) {
-  const terminal = lastOfRole(tasks, role)?.[1].dispatches.at(-1)?.terminal;
+export function reuseTerminal(tasks: [string, Task][], role: string, links?: Links) {
+  const terminal = reuseFrom(tasks, role, links)?.[1].dispatches.at(-1)?.terminal;
   if (!terminal) {
     throw new Refusal(`dispatch: --reuse ${role}: no ${role} worker terminal in run.json`);
   }
@@ -75,6 +76,27 @@ function workerArgs(run: string, id: string, routing: Routing, selector: string,
   return [...args, '--worktree', selector, '--agent', routing.agent, ...model];
 }
 
+/**
+ * A started round records the report it processes on that report's Task, from its stored link; here, so a
+ * dispatch that recovers a refused worker-start records it too.
+ */
+function processed(state: State, { kind, round, links }: Facts, dir: string, workspace: string): State {
+  const [source, next] =
+    new Map([
+      ['review', [links?.builds?.[0], 'review']],
+      ['fix', [links?.review, `fix r${String(round)}`]],
+      ['re-review', [links?.fix, `re-review r${String(round)}`]],
+    ]).get(kind) ?? [];
+  const all = object(state.tasks);
+  const record = source && Object.hasOwn(all, source) ? object(all[source]) : {};
+  const report = text(record.output);
+  if (!source || !record.verdict || !report) {
+    return state;
+  }
+  const entry = { report: relative(dir, report), revision: headOf(workspace), next };
+  return { ...state, tasks: { ...all, [source]: { ...record, processed: entry } } };
+}
+
 const logged = (file: string, dispatch: string) =>
   existsSync(file) &&
   readFileSync(file, 'utf8')
@@ -93,9 +115,9 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
-  const terminal = flags.reuse ? reuseTerminal(tasks, flags.reuse) : (flags.terminal ?? '');
   const [id, record] = findTask(tasks, ref);
   const facts = factsOf(record, `tasks.${id}`);
+  const terminal = flags.reuse ? reuseTerminal(tasks, flags.reuse, facts?.links) : (flags.terminal ?? '');
   if (!facts?.routing) {
     throw new Refusal(`dispatch: ${id} has no Routing in run.json (not created by team task)`);
   }
@@ -136,7 +158,8 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
       const dispatches = [...task.dispatches.filter((d) => d.id !== dispatch), sent];
       // A new worker starts without the verdict of the last one.
       const { verdict: _verdict, reason: _reason, ...rest } = task;
-      return { ...latest, tasks: { ...object(latest.tasks), [id]: { ...rest, dispatches } } };
+      const next_ = { ...latest, tasks: { ...object(latest.tasks), [id]: { ...rest, dispatches } } };
+      return processed(next_, facts, dir, info.path);
     });
   });
   recorded(dispatch, id, facts.output, () => {

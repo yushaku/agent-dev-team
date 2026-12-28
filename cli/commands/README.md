@@ -4,7 +4,7 @@ Purpose: the Stricli commands, one spec and one implementation each.
 
 - `<cmd>.spec.ts`: flags with briefs, `brief`, `fullDescription` (refusals and an example), the route map. Read this to learn a command.
 - `<cmd>.impl.ts`: what runs, loaded lazily by the spec's `loader`.
-- `help.ts` (flag and help builders for specs), `feature.ts` (`open`: the feature and project config), `output.ts` (`say`, `note`, the `mark` line), `spec.render.ts` (the spec file's text).
+- `help.ts` (flag and help builders for specs), `feature.ts` (`open`: the feature and project config), `output.ts` (`say`, `note`, the `mark` line), `spec.render.ts` (the spec file's text), `rounds.impl.ts` (`review`, `fix`, `rereview`: stored verdict in, next Task out, `processed` on the earlier Task).
 
 Exports: `app.ts` (the application, the ported commands, `[feature]` handling, error messages), `legacy.ts` (commands still run by `bin/team-legacy`), `context.ts` (what `this` holds in an implementation).
 

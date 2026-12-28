@@ -152,7 +152,7 @@ void test('a Reviewer runs a tier above every Builder, at spec, task and dispatc
 
 void test('dispatch checks the Reviewer tier against the Builders of now, also on a reused or kept terminal', () => {
   const at = scratchRun();
-  const queued = at.ok(['task', spec(at, REVIEWER, 'w2')]);
+  const queued = at.ok(['task', spec(at, REVIEWER, 'w2', '--kind', 'other')]);
   at.ok([START, spec(at, BUILDER, 'w')]);
   at.refused([DISPATCH, queued], NOT_ABOVE);
   at.ok([START, spec(at, SUPPORT, 'both', '--tier', 'fast')]);
@@ -201,7 +201,7 @@ void test('hand edits of the Measurement, Refs, Review-Target and Output lines c
   mkdirSync(join(at.feature, 'findings'));
   writeFileSync(join(at.feature, 'findings/S7.json'), JSON.stringify(open));
   // The review Task the fix answers: the same work.
-  const review = { ...taskRecord('reviewer', 'review'), output: join(reports, PRIOR), goal: 'g', scope: 's' };
+  const review = { ...taskRecord('reviewer', 'review'), output: join(reports, PRIOR), goal: 'g', scope: 's', dispatches: [{ id: 'c' }] };
   writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...at.state(), tasks: { t: review } }));
   const file = spec(at, BUILDER, 'w', '--kind', 'fix', '--round', '1', '--ref', join(reports, PRIOR), '--target', 'HEAD');
   edit(file, (t) =>
@@ -284,13 +284,13 @@ void test('dispatch refuses bad flags, unknown Tasks and a refused worker-start'
     [['constructor'], /constructor not in run\.json/],
     [['a', TERMINAL, 't', '--reuse', BUILDER], /--terminal and --reuse are exclusive/],
     [['a', '--catalog', 'w', TERMINAL, 't'], /--catalog starts a new worker/],
-    [['a', '--reuse', BUILDER], /no builder worker terminal/],
     [[], /<task-id\|spec> required/],
   ];
   for (const [args, message] of cases) {
     at.refused([DISPATCH, ...args], message);
   }
   const id = at.ok(['task', built]);
+  at.refused([DISPATCH, id, '--reuse', BUILDER], /no builder worker terminal/);
   for (const env of [{ FAKE_FAIL: WORKER_START }, { FAKE_EMPTY: WORKER_START }] as Record<string, string>[]) {
     assert.equal(at.call([DISPATCH, id], env).status, 1);
   }

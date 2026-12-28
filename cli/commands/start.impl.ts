@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { object } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { checkReviewTerminal } from '../state/rules.ts';
-import { factsOf, specsOf, tasksOf } from '../state/run.ts';
+import { factsOf, type Links, linksOf, specsOf, tasksOf } from '../state/run.ts';
 import { readState, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { checkFlags, dispatchTask, Launched, reuseTerminal } from './dispatch.impl.ts';
@@ -20,27 +20,28 @@ function remove(dir: string, spec: string) {
 }
 
 /** What can be told before anything is written: the dispatch flags and whose terminal the worker gets. */
-function checkSession(dir: string, target: string, { terminal, reuse }: StartFlags) {
+function checkSession(dir: string, target: string, { terminal, reuse }: StartFlags, given?: Links) {
   checkFlags({ terminal, reuse });
   const state = readState(dir);
   const tasks = tasksOf(state);
   const specs = specsOf(state);
   const path = isFile(target) ? realpathSync(resolve(target)) : '';
-  const role = path ? (Object.hasOwn(specs, path) ? (factsOf(specs[path], `specs.${path}`)?.role ?? '') : '') : target;
-  checkReviewTerminal(tasks, role, reuse ? reuseTerminal(tasks, reuse) : (terminal ?? ''));
+  const facts = path && Object.hasOwn(specs, path) ? factsOf(specs[path], `specs.${path}`) : undefined;
+  const role = path ? (facts?.role ?? '') : target;
+  checkReviewTerminal(tasks, role, reuse ? reuseTerminal(tasks, reuse, given ?? (facts && linksOf(tasks, facts))) : (terminal ?? ''));
 }
 
-export function runStart(this: Context, flags: StartFlags, target: string) {
+export function runStart(this: Context, flags: StartFlags, target: string, links?: Links) {
   const { dir, feature } = open(this.feature);
   refuseFill('start', flags);
-  checkSession(dir, target, flags);
+  checkSession(dir, target, flags, links);
   const { title, deps, terminal, ...spec } = flags;
   const made = !isFile(target) && ['builder', 'reviewer', 'support-engineer'].includes(target);
   const [extra] = Object.keys(spec).filter((k) => k !== 'reuse' && spec[k as keyof typeof spec] !== undefined);
   if (!made && extra) {
     throw new Refusal(`start: spec flags (--${extra}) need a role, not an existing spec`);
   }
-  const file = made ? writeSpec(this.feature, target, spec) : target;
+  const file = made ? writeSpec(this.feature, target, spec, links) : target;
   let id: string;
   try {
     id = createTask(this.feature, file, { title, deps });
@@ -59,8 +60,9 @@ export function runStart(this: Context, flags: StartFlags, target: string) {
   } catch (error) {
     // A refused start leaves a ready Task with no worker. Do not touch it: say how to settle it.
     if (!(error instanceof Launched)) {
+      const kept = flags.reuse ? ` --reuse ${flags.reuse}` : '';
       note(
-        `team: Task ${id} is ready with no worker. Same spec, cause fixed: team dispatch ${feature} ${id}. Spec wrong (Routing is create-only): orca orchestration task-update --id ${id} --status failed --result "<why>", then a new team start.`,
+        `team: Task ${id} is ready with no worker. Same spec, cause fixed: team dispatch ${feature} ${id}${kept}. Spec wrong (Routing is create-only): orca orchestration task-update --id ${id} --status failed --result "<why>", then a new team start.`,
       );
     }
     throw error;

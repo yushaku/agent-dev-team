@@ -4,7 +4,7 @@ import { object, text } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
 import { checkReviewTier } from '../state/rules.ts';
-import { type Facts, factsOf, runInfo, specsOf, tasksOf } from '../state/run.ts';
+import { bindLinks, type Facts, factsOf, runInfo, specsOf, tasksOf } from '../state/run.ts';
 import { readState, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { open } from './feature.ts';
@@ -36,6 +36,7 @@ export function createTask(named: string | undefined, given: string, { title, de
     throw new Refusal(`task: spec ${spec} was not written by team spec in this Run`);
   }
   checkReviewTier(tasksOf(state), facts.role, facts.routing?.tier ?? '');
+  const links = bindLinks(tasksOf(state), facts);
   const label = title || defaultTitle(facts);
   if (!label) {
     throw new Refusal('task: --title required (spec has no Ticket or Goal)');
@@ -51,7 +52,7 @@ export function createTask(named: string | undefined, given: string, { title, de
   }
   updateState(dir, (latest) => ({
     ...latest,
-    tasks: { ...object(latest.tasks), [id]: { spec, title: full, dispatches: [], ...facts } },
+    tasks: { ...object(latest.tasks), [id]: { spec, title: full, dispatches: [], ...facts, ...(links ? { links } : {}) } },
   }));
   mark('task', run, { task: id });
   return id;

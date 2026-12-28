@@ -9,6 +9,11 @@ fails=0; n=0
 ok() { n=$((n+1)); echo "ok $n - $1"; }
 no() { n=$((n+1)); fails=$((fails+1)); echo "not ok $n - $1"; [ -n "${2:-}" ] && echo "  $2"; }
 check() { if eval "$2"; then ok "$1"; else no "$1" "$2"; fi; }
+# stored <report> <verdict>: what team submit stores on the report's Task
+stored() { local j; j="$(dirname "$(dirname "$1")")/run.json"
+  jq --arg o "$1" --arg v "$2" '(.tasks[] | select(.output==$o)).verdict=$v' "$j" >"$tmp/stored" && cp "$tmp/stored" "$j"; }
+# processed <run.json> <report> <next>: the Task's record of its processed report
+processed() { jq -e --arg r "$2" --arg n "$3" 'any(.tasks[]; .processed.report==$r and (.processed.next|test($n)) and (.processed.revision|length)==40)' "$1" >/dev/null; }
 
 # fake orca: logs argv, answers per subcommand
 mkdir -p "$tmp/bin"
@@ -225,9 +230,9 @@ rm "$s5"
 check "start refuses missing judgment fields by flag name" '[ $? -ne 0 ] && grep -q "missing --selection, --scope" "$tmp/err"'
 check "refused start writes no spec" '[ ! -f "$F/specs/04-builder.md" ]'
 check "refused start creates no Task" '[ "$(grep -c task-create "$FAKE_LOG")" = 3 ]'
-d=$("$team" start builder --kind fix --round 2 --cause defect --reuse builder --goal "Fix X" --scope "src/" --selection "same worker" 2>"$tmp/err")
+d=$("$team" start builder --kind delivery --round 2 --cause defect --reuse builder --goal "Fix X" --scope "src/" --selection "same worker" 2>"$tmp/err")
 check "start with a role writes spec, Task and Dispatch" '[ -f "$F/specs/04-builder-r2.md" ] && [ "$(jq -r .task <<<"$d")" = task_4 ]'
-check "default title from Goal, with the kind for a fix" 'grep task-create "$FAKE_LOG" | tail -1 | grep -q -- "--task-title builder: fix r2: Fix X"'
+check "default title from Goal, with the kind for a follow-up" 'grep task-create "$FAKE_LOG" | tail -1 | grep -q -- "--task-title builder: delivery r2: Fix X"'
 check "--reuse dispatches to the role terminal" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--terminal term_1"'
 check "--reuse copies the role Routing" 'grep -q "Routing: {\"tier\":\"work\",\"catalog\":\"claude-work\"" "$F/specs/04-builder-r2.md"'
 cd "$repo"
@@ -266,38 +271,40 @@ bterm=$(jq -r '[.tasks[] | select(.role=="builder")][0].dispatches[-1].terminal'
 rterm=$(jq -r '[.tasks[] | select(.role=="reviewer")][0].dispatches[-1].terminal' "$O/run.json")
 "$team" fix other >/dev/null 2>"$tmp/err"
 check "fix refuses a missing review report" '[ $? -ne 0 ] && grep -q "reviewer report missing: $O/reports/02-reviewer.md" "$tmp/err"'
-printf '## Result\npass\n' >"$O/reports/02-reviewer.md"
+printf '## Result\npass\n' >"$O/reports/02-reviewer.md"; stored "$O/reports/02-reviewer.md" pass
 "$team" fix other >/dev/null 2>"$tmp/err"
-check "fix refuses a passing review" '[ $? -ne 0 ] && grep -q "says \"pass\", not changes requested" "$tmp/err"'
-"$team" fix other --read-as pass >/dev/null 2>"$tmp/err"
-check "--read-as names only the verdict the step needs" '[ $? -ne 0 ] && grep -q "read-as must be \"changes requested\"" "$tmp/err"'
+check "fix refuses a passing review" '[ $? -ne 0 ] && grep -q "is \"pass\", not changes requested" "$tmp/err"'
+"$team" fix other --read-as "changes requested" >/dev/null 2>"$tmp/err"
+check "no command takes --read-as" '[ $? -ne 0 ] && grep -q "unknown --read-as" "$tmp/err"'
 "$team" rereview other >/dev/null 2>"$tmp/err"
 check "rereview refuses when the last Builder Task is no fix" '[ $? -ne 0 ] && grep -q "is build, not a fix" "$tmp/err"'
-printf 'Revision: %s (clean)\n\n## Result\nChanges requested: S1 Must fix.\n## Standards\n- S1, Must fix, a.sh:1\n## Spec\n- **P2** Should fix: x\nP3 Must fix, `b.sh:2`\n' "$(git -C "$tmp/wt/other" rev-parse HEAD)" >"$O/reports/02-reviewer.md"
+rv=$(jq -r --arg o "$O/reports/02-reviewer.md" '.tasks | to_entries[] | select(.value.output==$o) | .key' "$O/run.json")
+for f in "standards must" "spec should" "spec must"; do "$team" finding other add --task "$rv" --axis ${f% *} --severity ${f#* } --location a.sh:1 x >/dev/null; done
+stored "$O/reports/02-reviewer.md" "changes requested"
 "$team" fix other >/dev/null 2>&1
 s=$O/specs/03-builder-r1.md
 check "fix writes round 1 with the ticket and the review as Ref" '[ -f "$s" ] && grep -q "\"kind\":\"fix\",\"round\":1,\"cause\":\"defect\"" "$s" && grep -q "^Ticket: $O/issues/01-thing.md" "$s" && grep -q "^Refs: .*02-reviewer.md" "$s"'
 check "fix dispatches to the Builder terminal" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--terminal $bterm"'
-check "fix records the review as processed" 'grep -q "^- Processed: task_.* | reports/02-reviewer.md | Changes requested: S1 Must fix. | [0-9a-f]* | fix r1$" "$O/handoff.md"'
+check "fix records the review as processed" 'processed "$O/run.json" reports/02-reviewer.md "^fix r1$" && ! grep -q Processed "$O/handoff.md"'
 "$team" fix other >/dev/null 2>"$tmp/err"
 check "a second fix for the same review is refused" '[ $? -ne 0 ] && grep -q "builder Task .* already follows reviewer Task" "$tmp/err"'
 "$team" rereview other >/dev/null 2>"$tmp/err"
 check "rereview refuses a missing fix report" '[ $? -ne 0 ] && grep -q "builder report missing" "$tmp/err"'
-printf '## Result\nimplemented\n' >"$O/reports/03-builder-r1.md"
+printf '## Result\nimplemented\n' >"$O/reports/03-builder-r1.md"; stored "$O/reports/03-builder-r1.md" implemented
 reviewed=$(git -C "$tmp/wt/other" rev-parse HEAD); git -C "$tmp/wt/other" commit -q --allow-empty -m "fix S1"
-echo "Review-Target: $reviewed" >>"$O/specs/02-reviewer.md" # as team review writes it
+jq --arg o "$O/reports/02-reviewer.md" --arg r "$reviewed" '(.tasks[] | select(.output==$o)).target=$r' "$O/run.json" >"$tmp/stored" && cp "$tmp/stored" "$O/run.json" # as team review stores it
 "$team" rereview other >/dev/null 2>&1
-check "rereview lists the prior finding IDs and the fix delta" 'grep -q "Prior findings: S1 Must fix, P2 Should fix, P3 Must fix; mark each" "$O/specs/04-reviewer-r1.md" && grep -q "Fix delta: git diff ${reviewed:0:9}..$(git -C "$tmp/wt/other" rev-parse --short HEAD)\\." "$O/specs/04-reviewer-r1.md"'
+check "rereview lists the prior finding IDs and the fix delta" 'grep -q "Prior findings: S1 Must fix, P1 Should fix, P2 Must fix; mark each" "$O/specs/04-reviewer-r1.md" && grep -q "Fix delta: git diff ${reviewed:0:9}..$(git -C "$tmp/wt/other" rev-parse --short HEAD)\\." "$O/specs/04-reviewer-r1.md"'
 s=$O/specs/04-reviewer-r1.md
 check "rereview writes round 1 with both reports as Refs" '[ -f "$s" ] && grep -q "\"kind\":\"re-review\",\"round\":1" "$s" && grep -q "^Refs: .*02-reviewer.md.*03-builder-r1.md" "$s"'
 check "rereview dispatches to the Reviewer terminal" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--terminal $rterm"'
-check "rereview records the fix as processed" 'grep -q "| reports/03-builder-r1.md | implemented | .* | re-review r1$" "$O/handoff.md"'
-printf '## Result\nNot approved: S2 open\n' >"$O/reports/04-reviewer-r1.md"
-"$team" fix other --read-as "changes requested" >/dev/null 2>&1
-check "fix --read-as records the reading and the report wording" 'grep -q "| changes requested (read as; report: Not approved: S2 open) | .* | fix r2$" "$O/handoff.md"'
+check "rereview records the fix as processed" 'processed "$O/run.json" reports/03-builder-r1.md "^re-review r1$"'
+printf '## Result\nx\n' >"$O/reports/04-reviewer-r1.md"; stored "$O/reports/04-reviewer-r1.md" "changes requested"
+"$team" fix other >/dev/null 2>&1
+check "fix records the re-review as processed" 'processed "$O/run.json" reports/04-reviewer-r1.md "^fix r2$"'
 check "fix after a failed re-review is round 2" '[ -f "$O/specs/05-builder-r2.md" ]'
-printf '## Result\nimplemented\n' >"$O/reports/05-builder-r2.md"; "$team" rereview other >/dev/null 2>&1
-printf '## Result\nchanges requested\n' >"$O/reports/06-reviewer-r2.md"
+printf '## Result\nimplemented\n' >"$O/reports/05-builder-r2.md"; stored "$O/reports/05-builder-r2.md" implemented; "$team" rereview other >/dev/null 2>&1
+printf '## Result\nchanges requested\n' >"$O/reports/06-reviewer-r2.md"; stored "$O/reports/06-reviewer-r2.md" "changes requested"
 "$team" fix other >/dev/null 2>"$tmp/err"
 check "a third fix round waits for the PO" '[ $? -ne 0 ] && grep -q "two failed fix rounds; ask the PO" "$tmp/err" && [ ! -f "$O/specs/07-builder-r3.md" ]'
 "$team" fix other --round 3 >/dev/null 2>&1
@@ -311,20 +318,20 @@ setverify() { perl -0pi -e "s/  verify:\n(    - .*\n)+/  verify:\n    - \"$1\"\n
 V="$repo/.team/rv"; W="$tmp/wt/rv"; printf '# 01 rv\n' >"$V/issues/01-rv.md"
 "$team" start rv builder --catalog claude-work --ticket "$V/issues/01-rv.md" --selection x >/dev/null 2>&1
 echo one >"$W/a.txt"; git -C "$W" add a.txt; git -C "$W" commit -qm "add a"
-printf '## Result\nimplemented. a.txt added\n' >"$V/reports/01-builder.md"
+printf '## Result\nimplemented. a.txt added\n' >"$V/reports/01-builder.md"; stored "$V/reports/01-builder.md" implemented
 "$team" review rv >/dev/null 2>"$tmp/err"
 check "review needs the Orchestrator's catalog choice" '[ $? -ne 0 ] && grep -q "catalog required" "$tmp/err"'
 "$team" review rv --catalog codex-top >/dev/null 2>&1
 s=$V/specs/02-reviewer.md
 check "review writes the spec with base...HEAD, ticket and Builder report" '[ -f "$s" ] && grep -q "^Ticket: $V/issues/01-rv.md" "$s" && grep -q "^Refs: $V/reports/01-builder.md" "$s" && grep -q "Review main...$(git -C "$W" rev-parse --short HEAD)" "$s" && grep -q "^Selection: Reviewer: codex-top" "$s"'
 check "review starts a new worker on another agent" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--agent codex"'
-check "review records the build as processed" 'grep -q "| reports/01-builder.md | implemented. a.txt added | .* | review$" "$V/handoff.md"'
+check "review records the build as processed" 'processed "$V/run.json" reports/01-builder.md "^review$"'
 "$team" review rv --catalog codex-top >/dev/null 2>"$tmp/err"
 check "a second review of the same build is refused" '[ $? -ne 0 ] && grep -q "already follows" "$tmp/err"'
-printf '## Result\nchanges requested\n' >"$V/reports/02-reviewer.md"
+printf '## Result\nchanges requested\n' >"$V/reports/02-reviewer.md"; stored "$V/reports/02-reviewer.md" "changes requested"
 "$team" accept rv >/dev/null 2>"$tmp/err"
 check "accept refuses a review that is not pass" '[ $? -ne 0 ] && grep -q "not pass" "$tmp/err"'
-printf '## Result\npass. clean\n' >"$V/reports/02-reviewer.md"
+printf '## Result\npass. clean\n' >"$V/reports/02-reviewer.md"; stored "$V/reports/02-reviewer.md" pass
 setverify false
 "$team" accept rv >/dev/null 2>"$tmp/err"
 check "accept refuses when verify fails" '[ $? -ne 0 ] && grep -q "verify failed" "$tmp/err" && ! grep -q "Gate 2" "$V/handoff.md"'
@@ -333,12 +340,12 @@ FAKE_FAIL_GATE=1 "$team" accept rv >/dev/null 2>"$tmp/err"
 check "accept fails when Gate 2 cannot open, recording nothing, so a retry can complete" '[ $? -ne 0 ] && ! grep -q "Gate 2" "$V/handoff.md" && [ "$(jq "(.gates // []) | length" "$V/run.json")" = 0 ]'
 echo deliver >"$V/reports/delivery.md"
 out=$("$team" accept rv --material "$V/reports/delivery.md" 2>&1)
-check "accept runs verify, records Gate 2 and sets the board" 'grep -q "verify ok (reused): test -f a.txt" <<<"$out" && grep -q "| pass. clean | .* | Gate 2 (PO)$" "$V/handoff.md" && grep -q "^- Stage: Gate 2 pending" "$V/handoff.md" && grep "worktree set" "$FAKE_LOG" | tail -1 | grep -q in-review'
+check "accept runs verify, records Gate 2 and sets the board" 'grep -q "verify ok (reused): test -f a.txt" <<<"$out" && processed "$V/run.json" reports/02-reviewer.md "^Gate 2 .PO.$" && grep -q "^- Stage: Gate 2 pending" "$V/handoff.md" && grep "worktree set" "$FAKE_LOG" | tail -1 | grep -q in-review'
 check "accept opens Gate 2 as an Orca gate on the review Task with the report as material" 'grep -q "orchestration gate-create --task task_[0-9]* --question \[gate2\] .*(material: .*reports/" "$FAKE_LOG" && jq -e ".gates[0] | .name==\"gate2\" and .status==\"open\"" "$V/run.json" >/dev/null'
 check "accept takes the delivery document as the Gate 2 material" 'jq -e ".gates[0].material == \"$V/reports/delivery.md\"" "$V/run.json" >/dev/null'
-rows=$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")
+rows=$(jq -c '[.tasks[].processed]' "$V/run.json")
 "$team" accept rv --material "$V/reports/delivery-revised.md" >/dev/null 2>"$tmp/err"
-check "accept with other material than the open gate2 is refused before writing the handoff" '[ $? -ne 0 ] && grep -q "gate2 is open with material" "$tmp/err" && [ "$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")" = "$rows" ]'
+check "accept with other material than the open gate2 is refused before recording anything" '[ $? -ne 0 ] && grep -q "gate2 is open with material" "$tmp/err" && [ "$(jq -c "[.tasks[].processed]" "$V/run.json")" = "$rows" ]'
 check "team accept --help lists --material" '"$team" accept --help | grep -q -- "accept \[feature\].*--material PATH"'
 "$team" gate rv open gate2 --material "$V/handoff.md" >/dev/null 2>"$tmp/err"
 check "a second open gate2 is refused, so one resolve closes it" '[ $? -ne 0 ] && grep -q "already open" "$tmp/err" && [ "$(jq "[.gates[] | select(.name==\"gate2\")] | length" "$V/run.json")" = 1 ]'
@@ -530,7 +537,7 @@ import sys; p = sys.argv[1]; t = open(p).read().split("\n")
 open(p, "w").write("\n".join(("no staging" if t[i-1] == "## Result" else "curl ok") if l.startswith("FILL:") else l for i, l in enumerate(t)))
 P
 : >"$FAKE_LOG"; out=$(cd "$solo" && "$team" submit "$SR" --verdict blocked)
-rc=$?; check "solo submit blocked keeps the Task in progress, records handoff" '[ $rc -eq 0 ] && ! grep -q -e task-update -e "orchestration send" "$FAKE_LOG" && grep -q "^- Processed: task_1 | ctx_self[0-9] | reports/01-qc.md | blocked" "$SF/handoff.md" && [ "$(jq -r ".tasks.task_1.done // empty" "$SF/run.json")" = "" ]'
+rc=$?; check "solo submit blocked keeps the Task in progress, records it as processed" '[ $rc -eq 0 ] && ! grep -q -e task-update -e "orchestration send" "$FAKE_LOG" && processed "$SF/run.json" reports/01-qc.md "^PO$" && [ "$(jq -r ".tasks.task_1.done // empty" "$SF/run.json")" = "" ]'
 perl -pi -e "s/^no staging/GET \/health/" "$SR"
 : >"$FAKE_LOG"; out=$(cd "$solo" && "$team" submit "$SR" --verdict ship)
 check "solo submit ship completes the Task" 'grep -q -- "task-update --id task_1 --run run_test1 --status completed --result ship. GET /health" "$FAKE_LOG" && [ "$(jq -r .tasks.task_1.done "$SF/run.json")" = ship ] && grep -q "Task task_1: completed" <<<"$out"'

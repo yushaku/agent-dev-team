@@ -18,7 +18,14 @@ export type Facts = {
   /** Absent on records written before they were stored. */
   scope?: string | null;
   selection?: string | null;
+  links?: Links;
 };
+/**
+ * The Tasks a round Task works on, stored when team creates it: a review its builds, a fix the review it answers,
+ * a re-review both. `dispatch` is the Builder Dispatch a review or re-review checks.
+ */
+export type Links = { builds?: string[]; review?: string; fix?: string; dispatch?: string };
+type Work = Pick<Facts, 'ticket' | 'goal' | 'scope'>;
 /** `tier` is set only on the Dispatch that started its worker: a later one on that terminal runs the same model. */
 type Dispatch = Record<string, unknown> & { id: string; terminal?: string; n?: number; tier?: string };
 export type Task = Record<string, unknown> & { spec: string; role: string; dispatches: Dispatch[] };
@@ -65,31 +72,92 @@ export function dispatched(tasks: [string, Task][]) {
   return tasks.filter(([, t]) => t.dispatches.length > 0).toSorted(([, a], [, b]) => (a.dispatches.at(-1)?.n ?? 0) - (b.dispatches.at(-1)?.n ?? 0));
 }
 
-export const lastOfRole = (tasks: [string, Task][], role: string) => dispatched(tasks).findLast(([, t]) => t.role === role);
+const lastOfRole = (tasks: [string, Task][], role: string) => dispatched(tasks).findLast(([, t]) => t.role === role);
+
+/** A Reviewer Task that reviews work: a retro or any other Reviewer Task never counts as a review (decision 20). */
+export const isReview = ([id, task]: [string, Task]) => task.role === 'reviewer' && ['review', 're-review'].includes(factsOf(task, `tasks.${id}`)?.kind ?? '');
 
 /** The work a Task is for: its ticket, else its goal and scope. */
-const workOf = ({ ticket, goal, scope }: Facts) => ((ticket ?? goal) ? JSON.stringify([ticket, ticket ? null : [goal, scope]]) : undefined);
+const workOf = ({ ticket, goal, scope }: Work) => ((ticket ?? goal) ? JSON.stringify([ticket, ticket ? null : [goal, scope]]) : undefined);
 
-/** The review Tasks a fix or re-review `id` answers: the earlier ones of the same work, back to its first review. Refs never count. */
+const factsAt = (tasks: [string, Task][], id: string | undefined) => {
+  const record = tasks.find(([key]) => key === id)?.[1];
+  return record ? factsOf(record, `tasks.${id ?? ''}`) : undefined;
+};
+
+/** The review Tasks a fix or re-review `id` answers: its stored review, and the one that answered, back to the first. */
 export function priorReviews(tasks: [string, Task][], id: string) {
-  const at = tasks.findIndex(([key]) => key === id);
-  const own = factsOf(tasks[at]?.[1], `tasks.${id}`);
   const found = new Set<string>();
-  const work = own && (own.kind === 'fix' || own.kind === 're-review') ? workOf(own) : undefined;
-  if (!work) {
-    return found;
-  }
-  for (const [key, task] of tasks.slice(0, at).toReversed()) {
-    const facts = task.role === 'reviewer' ? factsOf(task, `tasks.${key}`) : undefined;
-    if (facts && workOf(facts) === work) {
-      found.add(key);
-      if (facts.kind !== 're-review') {
-        break;
-      }
-    }
+  for (let next = factsAt(tasks, id)?.links?.review; next && !found.has(next); next = factsAt(tasks, next)?.links?.review) {
+    found.add(next);
   }
   return found;
 }
+
+/**
+ * The links of a round spec written by hand (`team review`, `fix` and `rereview` name theirs): the latest
+ * dispatched Tasks of the same work.
+ */
+export function linksFor(tasks: [string, Task][], kind: string, work: Work): Links | undefined {
+  const key = workOf(work);
+  const latest = (role: string, kinds: string[]) =>
+    key === undefined
+      ? undefined
+      : dispatched(tasks).findLast(([id, task]) => {
+          const f = task.role === role ? factsOf(task, `tasks.${id}`) : undefined;
+          return f !== undefined && kinds.includes(f.kind) && workOf(f) === key;
+        })?.[0];
+  const review = () => latest('reviewer', ['review', 're-review']);
+  if (kind === 'review') {
+    const build = latest('builder', ['build', 'fix']);
+    return build ? { builds: [build] } : undefined;
+  }
+  if (kind === 'fix') {
+    const answered = review();
+    return answered ? { review: answered } : undefined;
+  }
+  if (kind !== 're-review') {
+    return undefined;
+  }
+  const fix = latest('builder', ['fix']);
+  const answered = factsAt(tasks, fix)?.links?.review ?? review();
+  return { ...(fix ? { fix } : {}), ...(answered ? { review: answered } : {}) };
+}
+
+/** The links of a round Task or spec: the named ones, else found by its work. */
+export const linksOf = (tasks: [string, Task][], facts: Facts) => facts.links ?? linksFor(tasks, facts.kind, facts);
+
+/** The links a round Task stores, looked up when `team task` creates it; a round without what it works on is refused. */
+export function bindLinks(tasks: [string, Task][], facts: Facts): Links | undefined {
+  const links = linksOf(tasks, facts) ?? {};
+  const [needed, what] =
+    new Map([
+      ['review', [links.builds?.[0], 'a review needs the build it covers']],
+      ['fix', [links.review, 'a fix needs the review it answers']],
+      ['re-review', [links.fix && links.review, 'a re-review needs the fix it checks and the review that fix answers']],
+    ]).get(facts.kind) ?? [];
+  if (what && !needed) {
+    throw new Refusal(`task: ${what} (dispatched, same ticket or goal and scope)`);
+  }
+  const checked = links.builds?.[0] ?? links.fix;
+  const dispatch = facts.kind === 'fix' ? undefined : tasks.find(([id]) => id === checked)?.[1].dispatches.at(-1)?.id;
+  return what ? { ...links, ...(dispatch ? { dispatch } : {}) } : facts.links;
+}
+
+/** Whose worker `--reuse role` means: for a round, the Reviewer of the review answered or the Builder it checked. */
+export function reuseFrom(tasks: [string, Task][], role: string, links: Links | undefined) {
+  const checked = factsAt(tasks, links?.review)?.links;
+  const id = role === 'reviewer' ? links?.review : (checked?.fix ?? checked?.builds?.[0]);
+  return tasks.find(([key, task]) => key === id && task.role === role) ?? lastOfRole(tasks, role);
+}
+
+const isLinks = (value: unknown): value is Links | undefined => {
+  const l = object(value);
+  const id = (v: unknown) => v === undefined || typeof v === 'string';
+  return (
+    value === undefined || (isRecord(value) && id(l.review) && id(l.fix) && id(l.dispatch) && (l.builds === undefined || array(string)(l.builds) !== undefined))
+  );
+};
 
 const nullable = (value: unknown) => value === null || typeof value === 'string';
 
@@ -111,10 +179,12 @@ export function factsOf(record: unknown, where: string): Facts | undefined {
     (f.round === null || typeof f.round === 'number') &&
     [f.cause, f.target, f.ticket, f.goal, f.scope ?? null, f.selection ?? null].every((v) => nullable(v)) &&
     isRouting(f.routing) &&
+    isLinks(f.links) &&
     refs !== undefined &&
     typeof f.output === 'string';
-  const { role, kind, round, cause, target, routing, output, ticket, goal, scope = null, selection = null } = f as Facts;
-  return valid ? { role, kind, round, cause, target, routing, refs, output, ticket, goal, scope, selection } : refuse(`${where} has malformed Task facts`);
+  const { role, kind, round, cause, target, routing, output, ticket, goal, scope = null, selection = null, links } = f as Facts;
+  const facts = { role, kind, round, cause, target, routing, refs: refs ?? [], output, ticket, goal, scope, selection };
+  return valid ? { ...facts, ...(links ? { links } : {}) } : refuse(`${where} has malformed Task facts`);
 }
 
 /** Facts of the specs `team spec` wrote, by real path. */

@@ -25,9 +25,13 @@ import { findingMissing } from './finding.rules.ts';
 import { finding, findingActions } from './finding.spec.ts';
 import { gateMissing, gateNameRule } from './gate.rules.ts';
 import { gate, gateActions } from './gate.spec.ts';
+import { fix } from './fix.spec.ts';
 import { initMissing } from './init.rules.ts';
 import { init } from './init.spec.ts';
 import { legacy } from './legacy.ts';
+import { rereview } from './rereview.spec.ts';
+import { reviewMissing } from './review.rules.ts';
+import { review } from './review.spec.ts';
 import { specMissing } from './spec.rules.ts';
 import { spec } from './spec.spec.ts';
 import { submitMissing } from './submit.rules.ts';
@@ -62,6 +66,9 @@ const ported: Partial<Record<string, Ported>> = {
   task: command(task, taskMissing),
   dispatch: command(dispatch, dispatchMissing),
   start: command(start, startMissing),
+  review: command(review, reviewMissing),
+  fix: command(fix, {}),
+  rereview: command(rereview, {}),
   board: command(board, boardMissing),
   submit: command(submit, submitMissing, { feature: false, toggles: ['--check'] }),
   gate: { route: gate, actions: gateActions, missing: gateMissing, feature: true },
@@ -153,9 +160,9 @@ const legacyToggles = ['--json', '--check', '--merge', '--remove-worktree', '--d
 
 /** Flags of the legacy commands that take a value. */
 const legacyValues = new Set(
-  ['at', 'base', 'branch', 'catalog', 'cause', 'constraint', 'from', 'goal', 'last', 'material', 'read-as', 'reason', 'ref', 'remote']
-    .concat(['role', 'round', 'scope', 'selection', 'skill', 'summary', 'tier', 'unreviewed'])
-    .map((flag) => `--${flag}`),
+  ['at', 'base', 'branch', 'catalog', 'from', 'goal', 'last', 'material', 'reason', 'remote', 'role', 'scope', 'summary', 'unreviewed'].map(
+    (flag) => `--${flag}`,
+  ),
 );
 
 const togglesOf = (name: string) => {

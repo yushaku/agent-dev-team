@@ -5,7 +5,7 @@ import type { Project } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
 import { commitOf } from '../state/repo.ts';
 import { checkReviewTier } from '../state/rules.ts';
-import { factsOf, lastOfRole, runInfo, specsOf, type Task, tasksOf } from '../state/run.ts';
+import { factsOf, type Links, linksFor, reuseFrom, runInfo, specsOf, type Task, tasksOf } from '../state/run.ts';
 import { teamDir, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { open } from './feature.ts';
@@ -80,14 +80,14 @@ function checkFlags(role: string, flags: SpecFlags) {
   return kind;
 }
 
-function routingOf(role: string, flags: SpecFlags, project: Project, tasks: [string, Task][]): Routing | null {
+function routingOf(role: string, flags: SpecFlags, project: Project, tasks: [string, Task][], links: Links | undefined): Routing | null {
   if (flags.catalog) {
     return routingFor(project, role, flags.catalog, flags.tier ?? '');
   }
   if (!flags.reuse) {
     return null;
   }
-  const last = lastOfRole(tasks, flags.reuse);
+  const last = reuseFrom(tasks, flags.reuse, links);
   if (!last) {
     throw new Refusal(`spec: --reuse ${flags.reuse}: no dispatched ${flags.reuse} Task in run.json`);
   }
@@ -107,7 +107,7 @@ function nextNumber(dir: string) {
 }
 
 /** Everything that can refuse runs before the file is written, so a refusal leaves no spec behind. */
-export function writeSpec(named: string | undefined, role: string, flags: SpecFlags) {
+export function writeSpec(named: string | undefined, role: string, flags: SpecFlags, given?: Links) {
   const kind = checkFlags(role, flags);
   const { dir, project } = open(named);
   let file = '';
@@ -119,7 +119,9 @@ export function writeSpec(named: string | undefined, role: string, flags: SpecFl
     if (flags.target && !target) {
       throw new Refusal(`spec: --target ${flags.target} is not a commit`);
     }
-    const routing = routingOf(role, flags, project, tasks);
+    const work = { ticket: flags.ticket ? resolve(flags.ticket) : null, goal: flags.goal || null, scope: flags.scope || null };
+    // Only the named links are stored: `team task` looks the others up when it creates the Task.
+    const routing = routingOf(role, flags, project, tasks, given ?? linksFor(tasks, kind, work));
     checkReviewTier(tasks, role, routing?.tier ?? '');
     checkJudgment(flags);
     const specDir = join(dir, 'specs');
@@ -136,10 +138,9 @@ export function writeSpec(named: string | undefined, role: string, flags: SpecFl
       routing,
       refs: [...(flags.ref ?? [])],
       output: join(dir, 'reports', `${name}.md`),
-      ticket: flags.ticket ? resolve(flags.ticket) : null,
-      goal: flags.goal || null,
-      scope: flags.scope || null,
+      ...work,
       selection: flags.selection || null,
+      ...(given ? { links: given } : {}),
     };
     const path = join(realpathSync(specDir), `${name}.md`);
     const run = { dir, ...info, hasSpec: existsSync(join(dir, 'spec.md')), tasks };
