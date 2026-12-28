@@ -147,7 +147,7 @@ export function scratchRun() {
   }
   writeFileSync(join(at.repo, '.team/config.yaml'), CONFIG);
   const workspace = { path: at.repo, branch: 'main', selector: `path:${at.repo}` };
-  const state = { run: 'run_1', main: at.repo, routingLog: join(at.feature, 'routing.jsonl'), workspace, tasks: {} };
+  const state = { feature: 'x', run: 'run_1', main: at.repo, routingLog: join(at.feature, 'routing.jsonl'), workspace, tasks: {} };
   writeFileSync(join(at.feature, 'run.json'), JSON.stringify(state));
   const call = (args: string[], extra: Record<string, string> = {}, cwd = at.repo) => exec(team, args, { cwd, env: { ...vars, ...extra } });
   /** Stdout of a command that must succeed. */

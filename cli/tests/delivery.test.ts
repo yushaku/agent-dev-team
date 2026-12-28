@@ -189,8 +189,11 @@ test('accept refuses what verify itself changed: an untracked file or a new comm
 async function worktree(at: ReturnType<typeof flow>, file: string) {
   writeFileSync(join(at.repo, '.git/info/exclude'), '.team\nclaude\n');
   await at.ok(['init', 'y', '--objective', 'o']);
+  // `close --merge` asks for every other Run of the repo to be closed.
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...at.state(), closed: { at: 'then' } }));
   const path = join(at.vars.FAKE_WT, 'y');
   const git = (...args: string[]) => at.gitAt(at.repo, ...args);
+  mkdirSync(dirname(join(path, file)), { recursive: true });
   writeFileSync(join(path, file), 'feature\n');
   at.gitAt(path, 'add', '.');
   at.gitAt(path, 'commit', '-qm', `add ${file}`);
@@ -239,6 +242,100 @@ test('close --merge closes nothing on a conflict or a failed verify', async () =
     assert.equal(y.closed(), undefined);
     assert.ok(existsSync(y.path));
   });
+});
+
+test('close --merge refuses while another Run is not closed, naming it', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  const y = await worktree(at, 'a.txt');
+  const { closed: _closed, ...open } = at.state();
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify(open));
+  const before = y.git('rev-parse', 'HEAD');
+  const r = await at.call([CLOSE, 'y', MERGE]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /close --merge: Run not closed: x;/);
+  assert.equal(y.git('rev-parse', 'HEAD'), before);
+  assert.equal(y.closed(), undefined);
+  await at.ok([CLOSE, 'y']);
+});
+
+test('close --merge refuses for an open Run with a nested feature name, naming it in full', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  const y = await worktree(at, 'a.txt');
+  await at.ok(['init', 'group/z', '--here', '--objective', 'o']);
+  const r = await at.call([CLOSE, 'y', MERGE]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /close --merge: Run not closed: group\/z;/);
+  assert.equal(y.closed(), undefined);
+});
+
+test('close --merge takes a run.json that is not a Run record for an input file', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  await worktree(at, 'a.txt');
+  for (const dir of ['.team/y/inputs', '.team/notes']) {
+    mkdirSync(join(at.repo, dir), { recursive: true });
+    writeFileSync(join(at.repo, dir, 'run.json'), '{"example":true}');
+  }
+  await at.ok([CLOSE, 'y', MERGE]);
+});
+
+/** A team repo, as far as `close --merge` looks: bin/team and a bin/setup that says it ran. */
+function teamRepo(at: ReturnType<typeof flow>, setup: string) {
+  at.git('switch', '-q', 'main');
+  mkdirSync(join(at.repo, 'bin'));
+  writeFileSync(join(at.repo, 'bin/team'), '');
+  writeFileSync(join(at.repo, 'bin/setup'), `#!/bin/sh\n${setup}\n`, { mode: 0o755 });
+  at.git('add', 'bin');
+  at.git('commit', '-qm', 'team repo');
+}
+
+test('close --merge runs bin/setup only when the merge touched cli/, bin/ or skills/', async () => {
+  await each(['cli/a.ts', 'skills/a.md', 'bin/a', 'docs/a.md'], async (file) => {
+    const at = flow();
+    teamRepo(at, 'echo linked; echo "setup: ok"');
+    const y = await worktree(at, 'a.txt');
+    mkdirSync(join(y.path, dirname(file)), { recursive: true });
+    writeFileSync(join(y.path, file), 'x');
+    at.gitAt(y.path, 'add', '.');
+    at.gitAt(y.path, 'commit', '-qm', file);
+    const out = await at.ok([CLOSE, 'y', MERGE]);
+    assert.equal(out.includes('linked\nsetup: ok'), file !== 'docs/a.md', file);
+  });
+});
+
+test('a bin/setup that fails after the merge fails the close with its output, also on the rerun', async () => {
+  const at = flow();
+  teamRepo(at, 'echo "missing: thing"; echo broke >&2; exit 1');
+  const y = await worktree(at, 'bin/a');
+  await each([1, 2], async () => {
+    const r = await at.call([CLOSE, 'y', MERGE]);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /missing: thing\nbroke\nteam: close --merge: bin\/setup failed/);
+    assert.equal(y.closed(), undefined);
+    assert.doesNotMatch(read(at.vars.MARKER), /worker-release/);
+  });
+});
+
+test('close --merge runs bin/setup before the verify that needs what it installs', async () => {
+  const at = flow();
+  teamRepo(at, 'touch installed');
+  await worktree(at, 'cli/a.ts');
+  commands(at, ['test -f installed']);
+  await at.ok([CLOSE, 'y', MERGE]);
+});
+
+test('close --merge fails and leaves the Run open when the merge removed bin/setup from a team repo', async () => {
+  const at = flow();
+  teamRepo(at, 'exit 0');
+  const y = await worktree(at, 'a.txt');
+  at.gitAt(y.path, 'rm', '-q', 'bin/setup');
+  at.gitAt(y.path, 'commit', '-qm', 'drop setup');
+  const r = await at.call([CLOSE, 'y', MERGE]);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /the merge removed bin\/setup/);
+  assert.equal(y.closed(), undefined);
 });
 
 test('close releases every Dispatch of every Task, also a replaced one', async () => {

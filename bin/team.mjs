@@ -174,6 +174,16 @@ function real(path) {
     return path;
   }
 }
+function runsUnder(name) {
+  return readdirSync(featureDir(name), { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap((entry) => {
+    const feature = join3(name, entry.name);
+    const state = hasState(feature) ? readState(featureDir(feature)) : {};
+    return state.feature === feature && state.run && state.workspace ? [{ feature, state }] : runsUnder(feature);
+  });
+}
+function openRuns() {
+  return runsUnder("").filter(({ state }) => !state.closed).map(({ feature }) => feature);
+}
 function inferFeature() {
   const named = featureFromEnv();
   if (named) {
@@ -2763,6 +2773,8 @@ var close_impl_exports = {};
 __export(close_impl_exports, {
   runClose: () => runClose
 });
+import { spawnSync as spawnSync6 } from "node:child_process";
+import { existsSync as existsSync14 } from "node:fs";
 import { join as join14 } from "node:path";
 function checkRemovable({ main: main2, path }, links) {
   if (real(path) === real(main2)) {
@@ -2776,6 +2788,28 @@ function checkRemovable({ main: main2, path }, links) {
   if (dirty.length > 0) {
     throw new Refusal(`close: ${path} has uncommitted changes (${dirty.slice(0, 5).join(",")}); commit or ask the PO first`);
   }
+}
+function setupAfterMerge({ main: main2, branch, base }) {
+  const [merge] = gitIn(main2, "log", "--first-parent", "--merges", "--ancestry-path", "--reverse", "--format=%H", `${branch}..${base}`).stdout.split("\n");
+  if (!merge || gitIn(main2, "diff", "--quiet", `${merge}^1`, merge, "--", "cli", "bin", "skills").status === 0) {
+    return;
+  }
+  const setup = join14(main2, "bin", "setup");
+  const had = (file) => gitIn(main2, "cat-file", "-e", `${merge}^1:${file}`).status === 0;
+  if (!existsSync14(setup) && had("bin/team") && had("bin/setup")) {
+    throw new Refusal(`close --merge: the merge removed bin/setup from ${main2}; the merge is kept, nothing closed`);
+  }
+  if (!existsSync14(join14(main2, "bin", "team")) || !existsSync14(setup)) {
+    return;
+  }
+  const r = spawnSync6(setup, { cwd: main2, encoding: "utf8" });
+  if (r.status !== 0) {
+    throw new Refusal(
+      `${r.stdout}${r.stderr}team: close --merge: bin/setup failed in ${main2} (${r.error?.message ?? `exit ${String(r.status)}`}); the merge is kept, nothing closed`
+    );
+  }
+  say(`${r.stdout.trim()}
+setup: bin/setup ran in ${main2}`);
 }
 async function mergeInto({ main: main2, path, branch, base }, project2, log) {
   if (real(path) === real(main2)) {
@@ -2801,6 +2835,7 @@ async function mergeInto({ main: main2, path, branch, base }, project2, log) {
     }
     say(`merge: ${gitIn(main2, "log", "-1", "--format=%h %s").stdout.trim()}`);
   }
+  setupAfterMerge({ main: main2, path, branch, base });
   if (!await runVerify(project2, main2, log)) {
     throw new Refusal(
       `close --merge: verify failed on ${base} after the merge commit; nothing closed. Fix forward, or undo with git -C ${main2} reset --hard ORIG_HEAD (PO call).`
@@ -2812,7 +2847,7 @@ async function runClose(flags2) {
   if (deleteBranch && !remove2) {
     throw new Refusal("close: --delete-branch needs --remove-worktree");
   }
-  const { dir, project: project2 } = open(this.feature);
+  const { feature, dir, project: project2 } = open(this.feature);
   const state = readState(dir);
   const info = runInfo(state);
   const checkouts = { ...info, base: text(object(state.workspace).base) || project2.base };
@@ -2821,6 +2856,10 @@ async function runClose(flags2) {
     checkRemovable(checkouts, project2.worktreeLinks);
   }
   if (merge) {
+    const others = openRuns().filter((other2) => other2 !== feature);
+    if (others.length > 0) {
+      throw new Refusal(`close --merge: Run not closed: ${others.join(", ")}; finish it with team close <feature> first`);
+    }
     await mergeInto(checkouts, project2, join14(dir, "logs", "close-verify.log"));
   }
   for (const dispatch2 of dispatches) {
@@ -3027,14 +3066,14 @@ __export(init_impl_exports, {
   ensureRun: () => ensureRun,
   runInit: () => runInit
 });
-import { existsSync as existsSync14, mkdirSync as mkdirSync7, realpathSync as realpathSync7, writeFileSync as writeFileSync8 } from "node:fs";
+import { existsSync as existsSync15, mkdirSync as mkdirSync7, realpathSync as realpathSync7, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join15 } from "node:path";
 function reuse(main2, dir, project2) {
   const state = readState(dir);
   note(`team: reusing ${join15(dir, "run.json")}`);
   mark("init", text(state.run));
   const workspace = text(object(state.workspace).path);
-  if (workspace && workspace !== main2 && existsSync14(workspace)) {
+  if (workspace && workspace !== main2 && existsSync15(workspace)) {
     linkWorktree(main2, workspace, project2.worktreeLinks);
   }
   if (usesClaude(project2)) {
@@ -3102,7 +3141,7 @@ function ensureRun(flags2, feature, { next, skills: skills2 } = planned) {
     claudeWriteCheck(main2);
   }
   const handoff = join15(dir, "handoff.md");
-  if (!existsSync14(handoff)) {
+  if (!existsSync15(handoff)) {
     const lines = [
       `# Handoff: ${objective}`,
       "",
@@ -3360,7 +3399,7 @@ var solo_impl_exports = {};
 __export(solo_impl_exports, {
   runSolo: () => runSolo
 });
-import { existsSync as existsSync15, mkdirSync as mkdirSync8, rmSync as rmSync3, writeFileSync as writeFileSync9 } from "node:fs";
+import { existsSync as existsSync16, mkdirSync as mkdirSync8, rmSync as rmSync3, writeFileSync as writeFileSync9 } from "node:fs";
 import { join as join17 } from "node:path";
 function takeRun(run3) {
   try {
@@ -3478,7 +3517,7 @@ function runSolo(flags2, feature) {
   dispatch2 ||= dispatchToSelf(dir, info.run, task2.id);
   dispatch2 ||= "none";
   const about = { run: info.run, task: task2.id, dispatch: dispatch2, workspace: info.path, branch: info.branch };
-  if (!unfinished || !existsSync15(task2.output)) {
+  if (!unfinished || !existsSync16(task2.output)) {
     writeSkeleton({ path: task2.output, role: ROLE, ...about });
   } else {
     rebind(task2.output, dispatch2);
@@ -6147,15 +6186,16 @@ var close = buildCommand({
     brief: "finish an accepted feature",
     fullDescription: help2(
       [
-        "After the PO accepts the delivery: optional merge, release every recorded worker, board completed, optional",
+        "After the PO accepts the delivery: optional merge (then bin/setup in the team repo), release every recorded worker, board completed, optional",
         "worktree removal; recorded as closed in run.json.",
         "Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]]"
       ].join("\n"),
       [
         "--delete-branch without --remove-worktree",
         "--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree",
+        "--merge while another Run of the repo is not closed",
         "--merge when the main checkout is not on the base branch or has uncommitted changes",
-        "a merge conflict (merge aborted), a verify that fails after the merge (merge kept); nothing is closed",
+        "a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed",
         ...stateRefusals
       ],
       "team close csv --remove-worktree"

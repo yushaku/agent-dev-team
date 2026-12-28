@@ -10,7 +10,7 @@ A process for a team of coding agents working a software project inside the Orca
 
 Copy each block into a terminal.
 
-1. Tools: Orca, GitHub CLI, jq, Node 24 or newer, pnpm.
+1. Tools: Orca, GitHub CLI, jq, Node, pnpm.
 
 ```sh
 brew install --cask orca

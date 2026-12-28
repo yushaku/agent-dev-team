@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# setup: install the skills of skills-lock.json, link the team's own skills, put `team` on PATH, then check.
+# setup: install the skills of skills-lock.json, link the team's own skills, put `team` on PATH, enable .githooks, check.
 # Rerun after pulling, after adding a skill to skills/ or skills-lock.json, or on a new machine.
 # Usage: bin/setup [--check] [--opencode] [--bin-dir DIR]
 set -euo pipefail
@@ -15,6 +15,8 @@ while [ $# -gt 0 ]; do case $1 in
 if [ "$check_only" = 0 ]; then
   command -v jq >/dev/null || { echo "setup: missing jq (brew install jq)" >&2; exit 1; }
   command -v pnpm >/dev/null || { echo "setup: missing pnpm (brew install pnpm)" >&2; exit 1; }
+  # the pre-commit hook that keeps bin/team.mjs current; a relative path, so each worktree runs its own
+  git -C "$root" config core.hooksPath .githooks
   pnpm --dir "$root/cli" install --frozen-lockfile
   pnpm --dir "$root/orca-plugin" install --frozen-lockfile
   # 1. downloaded skills (skills-lock.json names them; no revision or hash is checked), one `skills add` per source repo

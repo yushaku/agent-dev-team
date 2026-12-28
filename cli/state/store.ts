@@ -50,6 +50,24 @@ export function real(path: string) {
   }
 }
 
+/** The Run records under .team/<name>. A run.json that is not one is an input file; a Run's own folder is not searched. */
+function runsUnder(name: string): { feature: string; state: State }[] {
+  return readdirSync(featureDir(name), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => {
+      const feature = join(name, entry.name);
+      const state = hasState(feature) ? readState(featureDir(feature)) : {};
+      return state.feature === feature && state.run && state.workspace ? [{ feature, state }] : runsUnder(feature);
+    });
+}
+
+/** The features of this repo whose Run is not closed, also nested names such as group/z. */
+export function openRuns() {
+  return runsUnder('')
+    .filter(({ state }) => !state.closed)
+    .map(({ feature }) => feature);
+}
+
 /** $TEAM_FEATURE, else the feature whose workspace is this checkout, else the only feature. */
 export function inferFeature() {
   const named = featureFromEnv();

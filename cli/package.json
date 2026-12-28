@@ -4,16 +4,16 @@
   "description": "The `team` CLI. bin/team runs the bundle bin/team.mjs with Node 24; no node_modules at run time.",
   "type": "module",
   "scripts": {
-    "lint": "eslint . --max-warnings 0 && node scripts/check-loosening.mjs",
-    "lint:fix": "eslint . --fix --max-warnings 0",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "typecheck": "tsc -p .",
-    "bundle": "esbuild main.ts --bundle --platform=node --format=esm --target=node24 --outfile=../bin/team.mjs",
+    "lint": "sh scripts/deps.sh && eslint . --max-warnings 0 && node scripts/check-loosening.mjs",
+    "lint:fix": "sh scripts/deps.sh && eslint . --fix --max-warnings 0",
+    "format": "sh scripts/deps.sh && prettier --write .",
+    "format:check": "sh scripts/deps.sh && prettier --check .",
+    "typecheck": "sh scripts/deps.sh && tsc -p .",
+    "bundle": "sh scripts/deps.sh && esbuild main.ts --bundle --platform=node --format=esm --target=node24 --outfile=../bin/team.mjs",
     "bundle:check": "pnpm run bundle && git ls-files --error-unmatch ../bin/team.mjs >/dev/null && git diff --exit-code --stat -- ../bin/team.mjs",
-    "test": "pnpm run bundle && node --test tests/*.test.ts",
-    "check:unused": "knip",
-    "check:duplicates": "jscpd --config .jscpd.json ."
+    "test": "sh scripts/deps.sh && pnpm run bundle && node --test tests/*.test.ts",
+    "check:unused": "sh scripts/deps.sh && knip",
+    "check:duplicates": "sh scripts/deps.sh && jscpd --config .jscpd.json ."
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

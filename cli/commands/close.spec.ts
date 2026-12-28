@@ -18,15 +18,16 @@ export const close = buildCommand<CloseFlags, [], Context>({
     brief: 'finish an accepted feature',
     fullDescription: help(
       [
-        'After the PO accepts the delivery: optional merge, release every recorded worker, board completed, optional',
+        'After the PO accepts the delivery: optional merge (then bin/setup in the team repo), release every recorded worker, board completed, optional',
         'worktree removal; recorded as closed in run.json.',
         'Usage: team close [feature] [--merge] [--remove-worktree [--delete-branch]]',
       ].join('\n'),
       [
         '--delete-branch without --remove-worktree',
         '--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree',
+        '--merge while another Run of the repo is not closed',
         '--merge when the main checkout is not on the base branch or has uncommitted changes',
-        'a merge conflict (merge aborted), a verify that fails after the merge (merge kept); nothing is closed',
+        'a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed',
         ...stateRefusals,
       ],
       'team close csv --remove-worktree',

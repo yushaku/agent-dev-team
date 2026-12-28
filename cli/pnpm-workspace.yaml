@@ -1,2 +1,4 @@
+# Off, so that scripts/deps.sh says what to run; pnpm would install on its own otherwise.
+verifyDepsBeforeRun: false
 allowBuilds:
   esbuild: false
