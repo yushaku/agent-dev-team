@@ -1,10 +1,5 @@
 import * as C from "../lib/charts.js";
-import { AG, AGENTS, zeroAg, COL, dt, sum, agentsF, widthOf, fig, agentLegend, hBars } from "../lib/charts.js";
-
-let showAllSkills = false;
-export function toggleSkills() {
-  showAllSkills = !showAllSkills;
-}
+import { AG, AGENTS, zeroAg, COL, dt, sum, agentsF, widthOf, fig, topRows, agentLegend, hBars } from "../lib/charts.js";
 
 export function renderSkills(S) {
   const by = {};
@@ -34,14 +29,10 @@ export function renderSkills(S) {
   const rows = Object.entries(by).sort((a, b) => sum(AGENTS, (x) => b[1][x]) - sum(AGENTS, (x) => a[1][x])),
     ags = agentsF();
   const W = widthOf("#c-skills");
-  const shown = showAllSkills ? rows : rows.slice(0, 10);
-  const action =
-    rows.length > 10
-      ? `<button type="button" data-toggle="skills:all" aria-pressed="${showAllSkills}">${showAllSkills ? "Thu gọn" : "Xem tất cả (" + rows.length + ")"}</button>`
-      : "";
+  const { shown, more } = topRows("#c-skills", rows);
   fig("#c-skills", {
-    title: showAllSkills ? "Skills" : "Top 10 skills",
-    action,
+    title: "Skills",
+    more,
     body: shown.length
       ? hBars({
           W,

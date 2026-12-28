@@ -17,7 +17,7 @@ import { build } from '../dashboard.ts';
 import { summary, markdown, runDetail } from '../insights.ts';
 import { createApi } from '../api.ts';
 import { discover } from '../commands.ts';
-import { skillDoc } from '../metadata.ts';
+import { home, NO_REPO, repoOf, skillDoc } from '../metadata.ts';
 import { calls, now } from './orca-run-calls.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures/branch-switch');
@@ -234,6 +234,21 @@ function aliasWorld(t: TestContext, withReports: boolean) {
       .join('\n') + '\n',
   );
   ingestFile(store, 'codex', session);
+  const noFolder = join(root, 'pi.jsonl'),
+    at = (second: number) => `2026-11-13T00:00:${String(second)}.000Z`,
+    message = (id: string, second: number, body: Record<string, unknown>) => ({ type: 'message', id, parentId: null, timestamp: at(second), message: body });
+  const command = 'orca orchestration task-create --run run_a --spec Work';
+  writeFileSync(
+    noFolder,
+    [
+      { type: 'session', version: 3, id: 'no-folder', timestamp: at(10) },
+      message('use', 11, { role: 'assistant', content: [{ type: 'toolCall', id: 'c', name: 'bash', arguments: { command } }] }),
+      message('work', 12, { role: 'assistant', provider: 'p', model: 'm', usage: { input: 3 }, content: [] }),
+    ]
+      .map((x) => JSON.stringify(x))
+      .join('\n') + '\n',
+  );
+  ingestFile(store, 'pi', noFolder);
   const recorded = structuredClone(calls);
   recorded['worker-show'].worker.worktreeId = 'root::' + worktree;
   for (const [cmd, data] of Object.entries(recorded)) {
@@ -440,4 +455,29 @@ void test('historical date ranges include their whole last day and exclude later
   const all = build(store, 2, end + 86400 * 7, end + 86400);
   assert.ok(all.sessions.reduce((n, s) => n + s.total, 0) > data.sessions.reduce((n, s) => n + s.total, 0));
   assert.equal(data.generated_at, end + 86400 * 7);
+});
+
+void test('only a Git checkout, or a deleted Orca worktree, counts as a repo', (t) => {
+  const { root } = scratch(t);
+  const main = join(root, 'project'),
+    linked = join(root, 'feature'),
+    gitdir = join(main, '.git/worktrees/feature');
+  mkdirSync(join(main, 'src'), { recursive: true });
+  mkdirSync(gitdir, { recursive: true });
+  mkdirSync(linked);
+  writeFileSync(join(gitdir, 'commondir'), '../..');
+  writeFileSync(join(linked, '.git'), 'gitdir: ' + gitdir);
+  assert.deepEqual(repoOf(join(main, 'src')), ['project', '(main)']);
+  assert.deepEqual(repoOf(linked), ['project', 'feature']);
+  assert.deepEqual(repoOf(join(home, 'orca/workspaces/gone-project/gone-feature')), ['gone-project', 'gone-feature']);
+  assert.deepEqual(repoOf(join(root, 'Downloads')), [NO_REPO, join(root, 'Downloads')]);
+  assert.deepEqual(repoOf(join(home, 'no-such-folder/notes')), [NO_REPO, '~/no-such-folder/notes']);
+  assert.deepEqual(repoOf(''), [NO_REPO, '?']);
+});
+
+void test('a session without a folder counts in the repo of the Run it worked on', (t) => {
+  const row = aliasWorld(t, false).sessions.find((s) => s.agent === 'pi');
+  assert.ok(row);
+  assert.equal(row.cwd, null);
+  assert.deepEqual([row.run_id, row.repo, row.worktree], ['run_a', 'proj', '?']);
 });

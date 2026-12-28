@@ -18,6 +18,7 @@ import {
   bval,
   widthOf,
   fig,
+  topRows,
   agentLegend,
   partLegend,
   vBars,
@@ -79,7 +80,10 @@ export function renderOverview(S) {
   });
   // token composition per agent
   W = widthOf("#c-parts");
-  const groups = ags.map((a) => [a, S.filter((s) => s.agent === a)]).filter(([, X]) => T(X, "total") > 0);
+  const groups = ags
+    .map((a) => [a, S.filter((s) => s.agent === a)])
+    .filter(([, X]) => T(X, "total") > 0)
+    .sort((a, b) => T(b[1], "total") - T(a[1], "total"));
   fig("#c-parts", {
     title: "Thành phần token theo agent",
     body: groups.length
@@ -145,5 +149,45 @@ export function renderOverview(S) {
         })
       : "",
     legend: agentLegend().concat(partLegend()),
+  });
+  renderNoRepo(S);
+}
+
+/* Sessions outside any Git repository: part of every total above, listed here by folder because the repo filter leaves them out. */
+function renderNoRepo(S) {
+  const id = "#c-no-repo",
+    folders = new Map();
+  S.filter((s) => s.repo === C.NO_REPO).forEach((s) => folders.set(s.worktree, [...(folders.get(s.worktree) || []), s]));
+  $(id).hidden = !folders.size;
+  if (!folders.size) {
+    return;
+  }
+  const total = (X) => sum(X, (s) => s.total);
+  const rows = [...folders].sort((a, b) => total(b[1]) - total(a[1]));
+  const { shown, more } = topRows(id, rows);
+  const used = sum(rows, ([, X]) => total(X));
+  fig(id, {
+    title: "Phiên ngoài repo",
+    subtitle: `${fmt(used)} token, ${pct(used, total(S))} tổng token đang xem. Các thư mục không có .git, bấm một thư mục để lọc.`,
+    more,
+    body: hBars({
+      W: widthOf(id),
+      LW: 280,
+      RW: 120,
+      rows: shown.map(([folder, X]) => {
+        const label = folder === "?" ? "Không rõ thư mục" : folder;
+        return {
+          label,
+          full: label,
+          f: "wt:" + C.NO_REPO + "/" + folder,
+          segs: PARTS.map(([k, n]) => ({ v: sum(X, (s) => s[k]), color: COL[k], name: n })),
+          right: [{ t: fmt(total(X)) }],
+          tip: [label, sessionCount(X) + " phiên"],
+        };
+      }),
+      xTitle: "Token",
+      aria: "Thanh ngang token của phiên ngoài repo theo thư mục",
+    }),
+    legend: partLegend(),
   });
 }

@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './store.ts';
 import { PARSER_VERSION } from './derived.ts';
 import { featureDir, median, rounds } from './features.ts';
-import { home, checkout, repoOf, roleConfig, SOLO } from './metadata.ts';
+import { home, checkout, NO_REPO, repoOf, roleConfig, SOLO } from './metadata.ts';
 import { aliases, type Span, type Context, tsOf, type Session, type Time } from './session.ts';
 import { readAgents } from './agents.ts';
 import { readSources } from './sources.ts';
@@ -153,6 +153,8 @@ export function build({ db }: Pick<Store, 'db'>, days: number, now = Date.now() 
     parts,
     sessions,
   );
+  nameRunRepos(orcaRuns, sessions);
+  placeByRun(runs, sessions);
   for (const r of runs.values()) {
     const sum = (o: Record<string, number>) => Object.values(o).reduce<number>((a, b) => a + b, 0);
     // Every run got its activity map and session set in the first loop.
@@ -194,6 +196,20 @@ export function build({ db }: Pick<Store, 'db'>, days: number, now = Date.now() 
     rtk: rtk(db, date(start), date(until)),
     build_ms: Math.trunc(performance.now() - begin),
   };
+}
+
+/** A Run whose Tasks name no repo belongs to the one its sessions worked in. */
+function nameRunRepos(runs: DashboardRun[], sessions: UsageRow[]) {
+  for (const r of runs.filter((r) => r.repo === NO_REPO)) {
+    r.repo = sessions.find((s) => s.run_id === r.id && s.repo !== NO_REPO)?.repo ?? NO_REPO;
+  }
+}
+
+/** A session that recorded no folder (Hermes over Telegram) counts in the repo of the Run it worked on. */
+function placeByRun(runs: Map<string | null | undefined, DashboardRun>, sessions: UsageRow[]) {
+  for (const s of sessions.filter((s) => !s.cwd)) {
+    s.repo = runs.get(s.run_id)?.repo ?? s.repo;
+  }
 }
 
 function projectSessions(
@@ -282,7 +298,7 @@ function projectSessions(
     finishRows(values, s, start, now, same, branchAt, sessions);
   }
   // As before the Git removal, the default branch and a detached HEAD name no feature: their folder must not stand in for the worktree's own.
-  const isFeatureBranch = (b: Segment) => !['', 'main', 'master', 'HEAD'].includes((b.branch || '').trim()) && b.repo !== '?';
+  const isFeatureBranch = (b: Segment) => !['', 'main', 'master', 'HEAD'].includes((b.branch || '').trim()) && b.repo !== NO_REPO;
   const branches = sessions.flatMap((s) => s.feature_segments);
   return { branches, isFeatureBranch };
 }

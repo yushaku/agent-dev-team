@@ -16,8 +16,8 @@
      "agent": "codex",
      "model": "test",
      "effort": null,
-     "repo": "sample",
-     "worktree": "repo",
+     "repo": "(ngoài repo)",
+     "worktree": "/sample/repo",
      "measurement": {
       "kind": "fix",
       "round": 2,
@@ -94,7 +94,7 @@
    ],
    "messages_available": true,
    "messages_limited": false,
-   "repo": "sample",
+   "repo": "(ngoài repo)",
    "delivered_at": null,
    "lead_seconds": 600,
    "gate_wait_seconds": 0,
@@ -116,7 +116,7 @@
   "run": {
    "id": "run_a",
    "objective": "sample",
-   "repo": "sample",
+   "repo": "(ngoài repo)",
    "stage": "unknown",
    "tasks": 1,
    "kinds": {
@@ -165,5 +165,5 @@
   "issues": [],
   "skills_window_days": 7
  },
- "# Run run_a\n\nsample | repo sample | stage unknown | lead 10m | gate wait 0m | worker 0 tok, orchestrator 0 tok | fix rounds 1\n\n## Tasks\n\n| # | Role | Kind | Round | Agent/model/effort | Tier | Tokens | Duration | Status | Skills |\n|---|---|---|---|---|---|---|---|---|---|\n| 1 | builder | fix | 2 | codex/test/? |  | 0 | ? | completed | - |\n\nSkills cover sessions in the last 7 days only.\n\n## Gates\n\n| Gate | Kind | Stage | Wait | Question |\n|---|---|---|---|---|\n| g | approve | other | 0m | Ready? |\n\n## Issues (0)\n\nNo issues detected.\n"
+ "# Run run_a\n\nsample | repo (ngoài repo) | stage unknown | lead 10m | gate wait 0m | worker 0 tok, orchestrator 0 tok | fix rounds 1\n\n## Tasks\n\n| # | Role | Kind | Round | Agent/model/effort | Tier | Tokens | Duration | Status | Skills |\n|---|---|---|---|---|---|---|---|---|---|\n| 1 | builder | fix | 2 | codex/test/? |  | 0 | ? | completed | - |\n\nSkills cover sessions in the last 7 days only.\n\n## Gates\n\n| Gate | Kind | Stage | Wait | Question |\n|---|---|---|---|---|\n| g | approve | other | 0m | Ready? |\n\n## Issues (0)\n\nNo issues detected.\n"
 ]

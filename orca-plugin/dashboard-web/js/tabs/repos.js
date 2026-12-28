@@ -10,6 +10,39 @@ const workColour = (key) => {
   return `color-mix(in srgb, var(--${WORK_COLOURS[hash % WORK_COLOURS.length]}) 28%, var(--mantle))`;
 };
 
+/* Name of a group of sessions outside any Run, by the folder they ran in. */
+function looseName(worktree) {
+  if (worktree === "(main)") {
+    return "Phiên lẻ ở thư mục gốc của repo";
+  }
+  return worktree === "?" ? "Phiên lẻ, không rõ thư mục" : "Phiên lẻ ở " + worktree;
+}
+/* Break text at spaces into at most `lines` lines of `width` characters; the last one is cut. */
+function wrap(text, width, lines) {
+  const out = [];
+  let rest = text.trim();
+  while (rest.length > width && out.length < lines - 1) {
+    const space = rest.lastIndexOf(" ", width),
+      at = space > 0 ? space : width;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(at).trim();
+  }
+  return [...out, cut(rest, width)];
+}
+/* Tile text: the name on as many lines as fit, then tokens and sessions. */
+function tileLabel(name, a, { x, y, w, h }) {
+  const rows = Math.floor((h - 8) / 16),
+    width = Math.floor((w - 12) / 7);
+  if (w <= 56 || rows < 1) {
+    return "";
+  }
+  const line = (text, n, weight) =>
+    `<text x="${r1(x + 6)}" y="${r1(y + 16 * (n + 1))}" class="v" style="font-weight:${weight}" pointer-events="none">${esc(text)}</text>`;
+  const names = wrap(name, width, Math.min(3, Math.max(1, rows - 1))),
+    usage = `${fmt(a.t)} token · ${a.n} phiên`;
+  return names.map((text, n) => line(text, n, 600)).join("") + (rows > names.length ? line(usage.length > width ? fmt(a.t) : usage, names.length, 400) : "");
+}
+
 export function repoTree(S) {
   const tree = {},
     runs = new Map((C.state.data.orca?.runs || []).map((r) => [r.id, r]));
@@ -19,8 +52,8 @@ export function repoTree(S) {
     const key = s.run_id ? "run:" + s.run_id : "wt:" + s.worktree;
     const r = (tree[repo] = tree[repo] || {});
     const group = (r[key] = r[key] || {
-      wt: run?.objective || s.run_id || s.worktree,
-      label: s.run_id ? "Run " + s.run_id : "Worktree · chưa gắn Run",
+      name: s.run_id ? run?.objective || "Run " + s.run_id : looseName(s.worktree),
+      kind: s.run_id ? "Mã Run: " + s.run_id : "Không thuộc Run nào",
       filter: s.run_id ? "runF:" + s.run_id : "wt:" + repo + "/" + s.worktree,
       sessions: [],
     });
@@ -34,7 +67,7 @@ export function repoTree(S) {
         repo,
         a: agg(all),
         wts: Object.values(wts)
-          .map((w) => ({ wt: w.wt, label: w.label, filter: w.filter, a: agg(w.sessions) }))
+          .map((w) => ({ name: w.name, kind: w.kind, filter: w.filter, a: agg(w.sessions) }))
           .sort((p, q) => q.a.t - p.a.t),
       };
     })
@@ -53,13 +86,14 @@ export function renderRepos(S) {
     H,
   ).forEach(({ item, x, y, w, h }) => {
     const r = item.r,
+      name = r.repo === C.NO_REPO ? "Ngoài repo" : "Repo " + r.repo,
       head = h > 44 && w > 60 ? 22 : 0;
     g.push(
-      `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" style="fill:var(--surface0);stroke:var(--mantle);stroke-width:3"${A({ f: "repo:" + r.repo, tip: ["Repo " + r.repo, "Tổng: " + fmt(r.a.t), r.wts.length + " nhóm công việc, " + r.a.n + " phiên", "Bấm để lọc"] })}/>`,
+      `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" style="fill:var(--surface0);stroke:var(--mantle);stroke-width:3"${A({ f: "repo:" + r.repo, tip: [name, fmt(r.a.t) + " token", r.wts.length + " công việc, " + r.a.n + " phiên", "Bấm để lọc"] })}/>`,
     );
     if (head) {
       g.push(
-        `<text x="${r1(x + 8)}" y="${r1(y + 16)}" class="v" style="font-weight:600"${A({ f: "repo:" + r.repo, tip: ["Repo " + r.repo, "Bấm để lọc"] })}>${esc(cut(r.repo + " " + fmt(r.a.t), Math.floor((w - 12) / 7)))}</text>`,
+        `<text x="${r1(x + 8)}" y="${r1(y + 16)}" class="v" style="font-weight:600"${A({ f: "repo:" + r.repo, tip: [name, "Bấm để lọc"] })}>${esc(cut(name + " · " + fmt(r.a.t), Math.floor((w - 12) / 7)))}</text>`,
       );
     }
     squarify(
@@ -72,24 +106,14 @@ export function renderRepos(S) {
       const wt = t.item.w,
         a = wt.a;
       g.push(
-        `<rect x="${r1(t.x)}" y="${r1(t.y)}" width="${r1(Math.max(0, t.w))}" height="${r1(Math.max(0, t.h))}" rx="3" style="fill:${workColour(wt.filter)};stroke:var(--mantle);stroke-width:2"${A({ f: wt.filter, tip: [wt.label, r.repo + " / " + wt.wt, "Tổng: " + fmt(a.t) + " token", a.n + " phiên, " + fmt(a.calls) + " lượt gọi", "Hoạt động cuối: " + dt(a.last), "Bấm để lọc nhóm công việc"] })}/>`,
+        `<rect x="${r1(t.x)}" y="${r1(t.y)}" width="${r1(Math.max(0, t.w))}" height="${r1(Math.max(0, t.h))}" rx="3" style="fill:${workColour(wt.filter)};stroke:var(--mantle);stroke-width:2"${A({ f: wt.filter, tip: [wt.name, name, fmt(a.t) + " token (" + C.pct(a.t, r.a.t) + (r.repo === C.NO_REPO ? " phần ngoài repo)" : " của repo)"), a.n + " phiên, " + fmt(a.calls) + " lượt gọi", "Hoạt động cuối: " + dt(a.last), wt.kind, "Bấm để lọc công việc này"] })}/>`,
       );
-      if (t.w > 56 && t.h > 22) {
-        g.push(`<text x="${r1(t.x + 6)}" y="${r1(t.y + 16)}" class="v" pointer-events="none">${esc(cut(wt.label, Math.floor((t.w - 10) / 7)))}</text>`);
-      }
-      if (t.w > 56 && t.h > 40) {
-        g.push(
-          `<text x="${r1(t.x + 6)}" y="${r1(t.y + 32)}" class="v" style="font-weight:400" pointer-events="none">${esc(cut(wt.wt, Math.floor((t.w - 10) / 7)))}</text>`,
-        );
-      }
-      if (t.w > 56 && t.h > 58) {
-        g.push(`<text x="${r1(t.x + 6)}" y="${r1(t.y + 48)}" class="v" style="font-weight:400" pointer-events="none">${fmt(a.t)}</text>`);
-      }
+      g.push(tileLabel(wt.name, a, t));
     });
   });
   fig("#c-tree", {
     title: "Token theo công việc",
-    subtitle: "Gộp theo Run ID. Chỉ phiên chưa có Run ID mới được nhóm theo worktree.",
-    body: R.length ? svg(W, H, "Treemap repo rồi Run hoặc worktree, diện tích theo token, màu theo nhóm công việc", g.join("")) : "",
+    subtitle: "Mỗi ô là một công việc, ô càng lớn càng tốn token. Các phiên trong cùng một Run được gộp lại; phiên lẻ (không thuộc Run) gộp theo thư mục.",
+    body: R.length ? svg(W, H, "Token theo từng công việc trong mỗi repo, diện tích theo token", g.join("")) : "",
   });
 }

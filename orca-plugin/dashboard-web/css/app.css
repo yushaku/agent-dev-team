@@ -577,12 +577,9 @@ section > p code {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-5);
 }
-#tk-cli-tools-h {
-  font-size: var(--fs-5);
-}
 .cli-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: var(--s-3);
 }
@@ -592,10 +589,6 @@ section > p code {
   min-width: 0;
   max-width: 100%;
   font-size: var(--fs-1);
-}
-.cli-controls select {
-  min-width: 0;
-  width: 100%;
 }
 .dash .cli-controls input[type="search"] {
   min-width: 0;
@@ -756,11 +749,6 @@ section > p code {
 }
 .cli-package-more[open] > summary {
   margin-bottom: var(--s-2);
-}
-@media (max-width: 640px) {
-  #tk-cli-tools-h {
-    font-size: var(--fs-4);
-  }
 }
 .dash-filters {
   display: flex;
@@ -1213,9 +1201,14 @@ svg [tabindex]:focus-visible {
   font-size: var(--fs-1);
   line-height: 1.5;
   color: var(--text);
-  white-space: pre-line;
   max-width: 320px;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+#tip ul {
+  margin: var(--s-1) 0 0;
+  padding-left: 1.2em;
+  list-style: disc;
 }
 #tip[hidden] {
   display: none;
@@ -1240,9 +1233,90 @@ details.tbl[open] > summary {
   display: grid;
   gap: var(--s-7);
 }
-.chart svg text.task-name {
-  font-size: var(--fs-2);
+/* Run timeline (runChart): status pill and search above an axis and one lane per role. */
+.run-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: var(--fs-1);
+  padding: 2px var(--s-2);
+  border-radius: var(--r-pill);
+  color: var(--c, var(--subtext0));
+  background: color-mix(in srgb, var(--c, var(--overlay0)) 18%, var(--mantle));
+}
+.run-pill.ok {
+  --c: var(--green);
+}
+.run-pill.warn {
+  --c: var(--blue);
+}
+.run-pill.risk {
+  --c: var(--red);
+}
+.flame-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+.flame-hint {
+  font-size: var(--fs-1);
+  color: var(--subtext0);
+}
+.dash .flame-search {
+  margin-left: auto;
+  width: min(240px, 100%);
+}
+.chart svg.flame-axis text {
+  font-size: var(--fs-1);
+  fill: var(--subtext0);
+}
+.chart svg.flame-rows .flame-node {
+  cursor: pointer;
+}
+.chart svg.flame-rows .flame-node text {
+  font-size: 12px;
   fill: var(--text);
+  pointer-events: none;
+}
+.chart svg.flame-rows .flame-node text.flame-value {
+  fill: var(--subtext0);
+}
+.flame-node:hover rect,
+.flame-node:focus-visible rect {
+  stroke: var(--text);
+}
+.flame-node:focus-visible {
+  outline: none;
+}
+.flame-node.running rect {
+  stroke-dasharray: 4 3;
+}
+.flame-node.dim {
+  opacity: 0.25;
+}
+.run-block-detail ul {
+  margin: 0 0 var(--s-4);
+  padding-left: 1.2em;
+  display: grid;
+  gap: var(--s-1);
+}
+.chart svg text.lane-name {
+  font-size: var(--fs-1);
+  fill: var(--subtext1);
+}
+.chart svg .lane-sep {
+  stroke: color-mix(in srgb, var(--surface1) 45%, var(--mantle));
+}
+.chart svg .lane-mark {
+  fill: var(--blue);
+  stroke: var(--mantle);
+  stroke-width: 2;
+}
+.chart svg .flame-now {
+  stroke: var(--blue);
+  stroke-width: 1.5;
+  fill: var(--blue);
 }
 #detail {
   background: var(--mantle);
@@ -1311,6 +1385,10 @@ details.tbl[open] > summary {
 .run-chart-toolbar button {
   flex-shrink: 0;
 }
+.dash .list-more {
+  display: block;
+  margin: var(--s-2) auto 0;
+}
 .search-views {
   display: flex;
   flex-wrap: wrap;
@@ -1329,7 +1407,8 @@ details.tbl[open] > summary {
   overflow-wrap: anywhere;
 }
 .communication-scroll {
-  overflow-x: auto;
+  max-height: 75vh; /* its own scroll box, so the lane names stay in view */
+  overflow: auto;
   background: var(--mantle);
 }
 .communication-diagram {
@@ -1360,6 +1439,25 @@ details.tbl[open] > summary {
 .participant span {
   font-size: var(--fs-1);
   color: var(--subtext0);
+}
+.communication-diagram.compact .participant-header {
+  min-height: 44px;
+  border-bottom: var(--hairline);
+}
+.communication-diagram.compact .participant {
+  padding: var(--s-1) 0;
+  font-size: 11px;
+}
+.communication-diagram.compact .participant span {
+  font-size: 11px;
+}
+.communication-diagram.compact text {
+  paint-order: stroke;
+  stroke: var(--mantle);
+  stroke-width: 4px;
+}
+.communication-diagram .event-name {
+  font-weight: 600;
 }
 .communication-diagram svg {
   display: block;

@@ -1,6 +1,5 @@
 import { $, esc } from "../lib/charts.js";
 const cliMessage = "#cli-message";
-const cliSource = "#cli-source";
 const cliRefresh = "#cli-refresh";
 
 let data = null,
@@ -8,8 +7,14 @@ let data = null,
   initialized = false,
   showDependencies = false;
 const HIDDEN_SOURCES = new Set(["/opt/homebrew/bin", "/opt/homebrew/share/google-cloud-sdk/bin"]);
+/* The user's own script folders: ~/bin and the team's bin. */
+const HIDDEN_HOME_SOURCE = /^\/(?:Users|home)\/[^/]+\/(?:\.agents\/teams\/)?bin$/;
+const hiddenSource = (source) => HIDDEN_SOURCES.has(source) || HIDDEN_HOME_SOURCE.test(source);
+const sourceLabel = (source) => (source === "/Applications" ? "Applications" : source);
 
-function sourceOrder(a, b) {
+function sourceOrder(sourceA, sourceB) {
+  const a = sourceLabel(sourceA),
+    b = sourceLabel(sourceB);
   return Number(a.startsWith("/")) - Number(b.startsWith("/")) || a.localeCompare(b);
 }
 
@@ -87,13 +92,10 @@ function packageCards(matches, inventory, search, source) {
   return sections;
 }
 
-export function renderCliTools(inventory, query = "", source = "", showDependencies = false) {
+export function renderCliTools(inventory, query = "", showDependencies = false) {
   const search = query.trim().toLocaleLowerCase();
   const matches = inventory.tools.filter(
-    (t) =>
-      !HIDDEN_SOURCES.has(t.source) &&
-      (!source || t.source === source) &&
-      [t.name, t.description, t.source, t.package, t.path, t.resolved_path].join(" ").toLocaleLowerCase().includes(search),
+    (t) => !hiddenSource(t.source) && [t.name, t.description, t.source, t.package, t.path, t.resolved_path].join(" ").toLocaleLowerCase().includes(search),
   );
   const rows = matches.filter((t) => showDependencies || t.source !== "Homebrew" || t.install_kind !== "dependency");
   const groups = new Map();
@@ -113,7 +115,7 @@ export function renderCliTools(inventory, query = "", source = "", showDependenc
         .sort(([a], [b]) => sourceOrder(a, b))
         .map(
           ([name, tools]) =>
-            `<details class="cli-group"${name === "Homebrew" ? ' id="cli-homebrew"' : ""}${name === "Homebrew" || search || source ? " open" : ""}><summary>${esc(name)} <span class="muted small">(${packageCount(tools)})</span></summary>
+            `<details class="cli-group"${name === "Homebrew" ? ' id="cli-homebrew"' : ""}${name === "Homebrew" || search ? " open" : ""}><summary>${esc(sourceLabel(name))} <span class="muted small">(${packageCount(tools)})</span></summary>
     ${name === "Homebrew" ? `<label class="cli-dependencies"><input id="cli-dependencies" type="checkbox"${showDependencies ? " checked" : ""}>Hiện dependency Homebrew</label>` : ""}
     ${tools.length ? packageCards(tools, inventory.tools, search, name) : '<p class="empty">Không tìm thấy lệnh phù hợp. Bật hiển thị dependency để xem thêm.</p>'}</details>`,
         )
@@ -125,19 +127,7 @@ function render() {
   if (!data) {
     return;
   }
-  const selected = $(cliSource).value;
-  $(cliSource).innerHTML =
-    '<option value="">Mọi nguồn</option>' +
-    Object.entries(data.sources)
-      .filter(([name]) => !HIDDEN_SOURCES.has(name))
-      .sort(([a], [b]) => sourceOrder(a, b))
-      .map(([name]) => {
-        const tools = data.tools.filter((t) => t.source === name && (showDependencies || name !== "Homebrew" || t.install_kind !== "dependency"));
-        return `<option value="${esc(name)}">${esc(name)} (${packageCount(tools)})</option>`;
-      })
-      .join("");
-  $(cliSource).value = selected in data.sources && !HIDDEN_SOURCES.has(selected) ? selected : "";
-  renderCliTools(data, $("#cli-query").value, $(cliSource).value, showDependencies);
+  renderCliTools(data, $("#cli-query").value, showDependencies);
 }
 
 async function load() {
@@ -176,7 +166,6 @@ export function showCliTools() {
   if (!initialized) {
     initialized = true;
     $("#cli-query").addEventListener("input", render);
-    $(cliSource).addEventListener("change", render);
     $("#cli-list").addEventListener("change", (event) => {
       if (event.target.id !== "cli-dependencies") {
         return;

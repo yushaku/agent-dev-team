@@ -5,7 +5,7 @@ import { renderRoles } from "./tabs/roles.js";
 import { renderRoleSkills } from "./tabs/role-skills.js";
 import { renderRepos } from "./tabs/repos.js";
 import { renderSessionCharts, showSession } from "./tabs/sessions.js";
-import { renderSkills, toggleSkills } from "./tabs/skills.js";
+import { renderSkills } from "./tabs/skills.js";
 import { renderRtkCommands } from "./tabs/tokens.js";
 import { renderSearch, renderTaskRoleSearch, toggleSearchKind, setSearchView } from "./tabs/search.js";
 import { renderOverall } from "./tabs/overall.js";
@@ -43,7 +43,7 @@ export async function load() {
 function render() {
   const d = C.state.data;
   buildMixColours();
-  const repos = [...new Set(d.sessions.map((s) => s.repo).concat((d.orca.runs || []).map((r) => r.repo)))].filter(Boolean).sort();
+  const repos = [...new Set(d.sessions.map((s) => s.repo).concat((d.orca.runs || []).map((r) => r.repo)))].filter((r) => r && r !== C.NO_REPO).sort();
   const sel = $("#f-repo");
   sel.innerHTML = '<option value="">Mọi repo</option>' + repos.map((r) => `<option${r === C.state.repo ? " selected" : ""}>${esc(r)}</option>`).join("");
   $("#range-start").value = C.state.from;
@@ -200,8 +200,8 @@ function activate(el) {
   if (el.dataset.toggle?.startsWith("search-view:") && setSearchView(el.dataset.toggle.slice(12))) {
     return render();
   }
-  if (el.dataset.toggle === "skills:all") {
-    toggleSkills();
+  if (el.dataset.toggle?.startsWith("more:")) {
+    C.toggleList(el.dataset.toggle.slice(5));
     return render();
   }
   if (el.dataset.clear) {

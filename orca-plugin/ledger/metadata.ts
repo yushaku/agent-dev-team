@@ -86,29 +86,20 @@ export function checkout(cwd: string) {
     }
   }
 }
+/** The repo name of work done outside any Git repository; the dashboard's repo filter leaves it out. */
+export const NO_REPO = '(ngoài repo)';
+/** [repo, worktree] of a folder, or [NO_REPO, its path]. Only a Git checkout is a repo, or a folder in Orca's worktree area: its checkout is deleted after delivery. */
 export function repoOf(cwd: string) {
   if (!cwd) {
-    return ['?', '?'];
+    return [NO_REPO, '?'];
   }
   const p = normalize(cwd),
     root = checkout(p);
   if (root) {
     return [basename(root), p === root || p.startsWith(root + '/') ? '(main)' : basename(p)];
   }
-  for (const [prefix, worktree] of [
-    ['/orca/workspaces/', true],
-    ['/orca/projects/', false],
-  ] as const) {
-    if (p.startsWith(home + prefix)) {
-      const [r, w] = p.slice((home + prefix).length).split('/');
-      return [r, (worktree && w) || '(main)'];
-    }
-  }
-  if (dirname(p) === home) {
-    return [basename(p), '(main)'];
-  }
-  const parts = p.split('/').filter(Boolean);
-  return parts.length >= 2 ? parts.slice(-2) : [parts[0] || '?', '?'];
+  const [r, w] = p.startsWith(home + '/orca/workspaces/') ? p.slice((home + '/orca/workspaces/').length).split('/') : [];
+  return r && w ? [r, w] : [NO_REPO, p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p];
 }
 const orcaSkills = new Map<string, { at: number; text: string }>();
 function orcaSkill(name = '') {

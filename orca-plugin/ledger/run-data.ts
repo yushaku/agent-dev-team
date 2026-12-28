@@ -1,7 +1,7 @@
 import { required, array, parse, string } from './json.ts';
 import { orcaResult, measurement as readMeasurement, routingEntry } from './orca-json.ts';
 import { tsOf, role, json } from './session.ts';
-import { read, repoOf } from './metadata.ts';
+import { NO_REPO, read, repoOf } from './metadata.ts';
 import { realpathSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import type { SQLOutputValue } from 'node:sqlite';
@@ -266,8 +266,8 @@ function workerDispatch(d: NonNullable<ReturnType<typeof orcaResult>>, dispatche
 }
 
 function runTiming(rtasks: OrcaTask[], objective: string, gates: RunGate[], state: string, now: number) {
-  const repos = rtasks.map((t) => t.repo).filter(Boolean);
-  const repo = repos.sort((a, b) => repos.filter((r) => r === b).length - repos.filter((r) => r === a).length)[0] || objective.trim().split(/\s+/)[0] || '?';
+  const repos = rtasks.map((t) => t.repo).filter((r) => r && r !== NO_REPO);
+  const repo = repos.sort((a, b) => repos.filter((r) => r === b).length - repos.filter((r) => r === a).length)[0] || NO_REPO;
   const delivery = gates
     .filter((g): g is RunGate & { resolved: number } => g.stage === 'delivery' && g.kind === 'approve' && !!g.resolved)
     .map((g) => g.resolved);

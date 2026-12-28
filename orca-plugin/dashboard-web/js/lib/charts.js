@@ -55,6 +55,8 @@ export function setAgents(data) {
     state.agent = "";
   }
 }
+/* The repo name ledger/metadata.ts gives work outside any Git repository. */
+export const NO_REPO = "(ngoài repo)";
 export const state = { days: 7, from: "", to: "", repo: "", agent: "", role: "", wt: "", runF: "", taskF: "", searchHidden: [], data: null, timer: null };
 try {
   const s = JSON.parse(localStorage.getItem("team-dashboard") || "{}");
@@ -346,7 +348,12 @@ export const bval = (s, b) => (s[b.src] && s[b.src][b.k]) || null;
 export function A(o) {
   let s = "";
   if (o.tip) {
-    s += ` data-tip="${esc(o.tip.filter((x) => x !== null && x !== undefined && x !== "").join("\n"))}"`;
+    s += ` data-tip="${esc(
+      o.tip
+        .filter((x) => x !== null && x !== undefined && x !== "")
+        .map((x) => String(x).replace(/\s+/g, " "))
+        .join("\n"),
+    )}"`;
   }
   if (o.f) {
     s += ` data-f="${esc(o.f)}"`;
@@ -403,6 +410,24 @@ export function widthOf(id) {
   const w = el?.clientWidth ? el.clientWidth - padX : 900;
   return Math.max(280, Math.round(w));
 }
+/* Long lists show their top rows; the button under the chart opens and closes the rest. */
+const TOP_ROWS = 10;
+const openLists = new Set();
+export function toggleList(id) {
+  if (!openLists.delete(id)) {
+    openLists.add(id);
+  }
+}
+export function topRows(id, rows) {
+  if (rows.length <= TOP_ROWS) {
+    return { shown: rows, more: "" };
+  }
+  const open = openLists.has(id);
+  return {
+    shown: open ? rows : rows.slice(0, TOP_ROWS),
+    more: `<button type="button" class="list-more" data-toggle="more:${id}" aria-expanded="${open}">${open ? "Thu gọn" : `Xem thêm (${rows.length - TOP_ROWS})`}</button>`,
+  };
+}
 export function fig(id, o) {
   const el = $(id);
   if (!el) {
@@ -417,7 +442,7 @@ export function fig(id, o) {
   const heading = `<h4>${esc(o.title)}</h4>`;
   const key = legend ? `<ul class="legend">${legend}</ul>` : "";
   const legendBlock = (o.legend || []).length > 6 ? `<details class="chart-key"><summary>Chú giải · ${o.legend.length} mục</summary>${key}</details>` : key;
-  el.innerHTML = `${o.action ? `<div class="run-chart-toolbar">${heading}${o.action}</div>` : heading}${o.subtitle ? `<p class="chart-subtitle">${esc(o.subtitle)}</p>` : ""}${legendBlock}${o.body ? `<div class="chart-scroll">${o.body}</div>` : `<p class="empty">${esc(o.empty || "Không có dữ liệu trong khoảng này.")}</p>`}${o.caption ? `<figcaption>${o.caption}</figcaption>` : ""}`;
+  el.innerHTML = `${o.action ? `<div class="run-chart-toolbar">${heading}${o.action}</div>` : heading}${o.subtitle ? `<p class="chart-subtitle">${esc(o.subtitle)}</p>` : ""}${legendBlock}${o.body ? `<div class="chart-scroll">${o.body}</div>` : `<p class="empty">${esc(o.empty || "Không có dữ liệu trong khoảng này.")}</p>`}${o.more || ""}${o.caption ? `<figcaption>${o.caption}</figcaption>` : ""}`;
 }
 export const agentLegend = () => agentsF().map((a) => ({ name: AG[a], color: COL[a], f: "agent:" + a }));
 export const partLegend = () => PARTS.map(([k, n]) => ({ name: n, color: COL[k] }));
@@ -681,172 +706,327 @@ export const eventColour = (kind) => {
   return GROUPS.orch[1];
 };
 
-export function runChart(i, ttok, role = state.role, id = "#g-" + i.r.id, metric = "time", withToggle = false) {
-  const r = i.r,
-    token = metric === "tokens",
-    now = state.data.generated_at;
-  const ags = agentsF(),
-    activity = (r.orchestrator_activity || []).filter((a) => ags.includes(a.agent));
-  const events = r.events || [],
-    showOrch = !role || role === "orchestrator";
-  const orchTokens = sum(ags, (a) => r.orchestrator_by_agent?.[a] || 0);
-  const rows = r.tasks
-    .filter((t) => !role || t.role === role)
-    .map((t) => {
-      const s = t.started || t.created,
-        done = ["completed", "failed", "cancelled", "canceled"].includes(t.status);
-      const e = t.ended || t.completed || (t.started && !done ? now : null);
-      return { t, s, e, v: ttok(t), running: !!t.started && !done && !["blocked", "pending", "queued"].includes(t.status) };
-    })
-    .sort((a, b) => (a.s || Infinity) - (b.s || Infinity));
-  if (showOrch && (activity.length || orchTokens || events.length)) {
-    rows.unshift({
-      orch: true,
-      t: { title: "Orchestrator", role: "orchestrator", status: "observed" },
-      v: orchTokens,
-      s: Math.min(...activity.map((a) => a.start).filter(Boolean), ...events.map((e) => e.at)),
-      e: Math.max(...activity.map((a) => a.end).filter(Boolean), ...events.map((e) => e.at)),
-    });
-  }
-  const times = [r.created, ...rows.flatMap((x) => [x.s, x.e]), ...events.map((e) => e.at), ...r.gates.flatMap((g) => [g.created, g.resolved || now])].filter(
-    (t) => Number.isFinite(t) && t > 0,
-  );
-  const t0 = Math.min(now, ...times),
-    t1 = Math.max(t0 + 60, ...times);
-  let total = 0;
-  rows.forEach((x) => {
-    x.tokenStart = total;
-    total += x.v;
-  });
-  const sc = scale(total);
-  const W = Math.max(760, widthOf(id)),
-    LW = 310,
-    pw = W - LW - 64,
-    T = 56,
-    rowH = 56,
-    H = T + rows.length * rowH + 32;
-  const X = (v) => r1(LW + pw * (token ? v / sc.top : (v - t0) / (t1 - t0)));
-  const ticks = token ? sc.ticks.map((v) => [v, fmt(v)]) : timeTicks(t0, t1, Math.max(3, Math.floor(pw / 80)));
-  const statuses = {
-    observed: "Điều phối · inbox · PO",
-    completed: "Đã xong",
-    in_progress: "Đang chạy",
-    dispatched: "Đang chạy",
-    running: "Đang chạy",
-    blocked: "Bị chặn",
-    failed: "Lỗi",
-    pending: "Chưa chạy",
-    ready: "Chưa chạy",
-    queued: "Chưa chạy",
-    cancelled: "Đã hủy",
-    canceled: "Đã hủy",
-  };
-  const g = [
-    `<text x="0" y="14">Task / trạng thái</text><text x="${LW}" y="14">${token ? "Token cộng dồn → · Tổng: " + fmt(total) + " token" : "Thời gian →"}</text>`,
-  ];
-  ticks.forEach(([v, label]) =>
-    g.push(`<line class="gl" x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - 32}"/><text x="${X(v)}" y="${T - 10}" text-anchor="middle">${esc(label)}</text>`),
-  );
-  rows.forEach((x, k) => {
-    const { t } = x,
-      y = T + k * rowH,
-      cy = y + rowH / 2,
-      status = statuses[t.status] || t.status || "Chưa rõ";
-    const { tip, span, col } = timelineTip(t, x, status, activity);
-    g.push(
-      `<text class="task-name" x="0" y="${cy - 7}" tabindex="0"${A({ tip })}>${esc(cut(t.title, 42))}</text><text x="0" y="${cy + 13}">${esc(status)} · ${fmt(x.v)} token${!x.orch ? " · " + span : ""}</text>`,
-    );
-    const start = token ? x.tokenStart : x.s,
-      end = token ? x.tokenStart + x.v : x.e;
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
-      if (x.orch && !token) {
-        g.push(`<line x1="${X(start)}" x2="${X(end)}" y1="${cy}" y2="${cy}" style="stroke:${col};stroke-width:2;stroke-dasharray:3 4"${A({ tip })}/>`);
-        r.gates.forEach((gt) => {
-          if (!gt.created) {
-            return;
-          }
-          const end = gt.resolved || now;
-          g.push(
-            `<line x1="${X(gt.created)}" x2="${X(Math.max(gt.created, end))}" y1="${cy + 8}" y2="${cy + 8}" style="stroke:${GROUPS.po[1]};stroke-width:4"${A({ tip: ["Chờ PO", gt.question, dur(end - gt.created)] })}/>`,
-          );
-        });
-      } else {
-        g.push(
-          `<rect x="${X(start)}" y="${cy - 9}" width="${r1(X(end) - X(start))}" height="18" rx="3" style="fill:${col}${x.running ? ";fill-opacity:.35;stroke:" + col + ";stroke-dasharray:4 3" : ""}"${A({ tip })}/>`,
-        );
-      }
-    } else if (!token && Number.isFinite(start)) {
-      g.push(`<circle cx="${X(start)}" cy="${cy}" r="4" style="fill:none;stroke:${col};stroke-width:2"${A({ tip })}/>`);
-    }
-    if (!token) {
-      events
-        .filter((ev) => (x.orch ? ev.kind !== "peer" : ev.kind === "peer" && [ev.from_task, ev.to_task].includes(t.id)))
-        .forEach((ev) => {
-          const ex = X(ev.at),
-            c = eventColour(ev.kind),
-            tip = [EVENT_NAMES[ev.kind], dt(ev.at), ev.from + " → " + ev.to, ev.text, ev.body];
-          const attrs = `style="fill:${c};stroke:var(--mantle);stroke-width:2" tabindex="0" aria-label="${esc(tip.filter(Boolean).join(" · "))}"${A({ tip })}`;
-          if (ev.kind === "dispatch") {
-            g.push(`<polygon points="${ex},${cy - 6} ${ex + 6},${cy} ${ex},${cy + 6} ${ex - 6},${cy}" ${attrs}/>`);
-          } else if (ev.kind.startsWith("gate_")) {
-            g.push(`<rect x="${ex - 5}" y="${cy - 5}" width="10" height="10" ${attrs}/>`);
-          } else {
-            g.push(`<circle cx="${ex}" cy="${cy}" r="5" ${attrs}/>`);
-          }
-        });
-    }
-  });
-  const legend = token
-    ? groupLegend([...new Set(rows.map((x) => groupOf(x.t.role)))])
-    : [...new Set(events.map((e) => e.kind))].map((kind) => ({
-        name: EVENT_NAMES[kind] + eventShape(kind),
-        color: eventColour(kind),
-      }));
-  const action = withToggle
-    ? `<button type="button" id="${esc(id.slice(1))}-metric" aria-pressed="${token}">${token ? "Xem thời gian" : "Xem token"}</button>`
-    : "";
-  fig(id, {
-    title: r.objective,
-    action,
-    body: rows.length
-      ? svg(W, H, (token ? "Token theo thứ tự task" : "Dòng thời gian run") + " · " + r.objective, g.join("")).replace("<svg ", '<svg style="min-width:760px" ')
-      : "",
-    legend,
-  });
-}
-export const gantt = (i, ttok, role = state.role, id = "#g-" + i.r.id) => runChart(i, ttok, role, id, "time");
-export const tokenTimeline = (i, ttok, role = state.role, id = "#gt-" + i.r.id) => runChart(i, ttok, role, id, "tokens");
-/* Tooltip: one fixed box, text from data-tip, follows the pointer or the focused element. */
-export const tipEl = $("#tip");
-function eventShape(kind) {
-  if (kind === "dispatch") {
-    return " (thoi)";
-  }
-  if (kind.startsWith("gate_")) {
-    return " (vuông)";
-  }
-  return " (tròn)";
-}
+/* Run timeline as swimlanes: one lane per role (Orchestrator first, PO last), x is the time since the run's first mark.
+   Inside a lane a task drops to a second row only when it overlaps another task of that lane.
+   Clicking a block opens its details; the search box dims blocks whose name does not match. */
+const LANE_ROW = 24,
+  LANE_BAR = 20,
+  LANE_PAD = 6,
+  RUN_AXIS = 24,
+  CHAR_W = 7;
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
+const LANE_ORDER = ["orch", "plan", "build", "verify", "delivery", "direct", "other", "po"];
+const DONE = new Set(["completed", "failed", "cancelled", "canceled"]);
+const LASTS = "Thời lượng: ",
+  RUNNING = "Đang chạy",
+  NOT_STARTED = "Chưa chạy";
+const TASK_STATUS = {
+  completed: "Đã xong",
+  in_progress: RUNNING,
+  dispatched: RUNNING,
+  running: RUNNING,
+  blocked: "Bị chặn",
+  failed: "Lỗi",
+  pending: NOT_STARTED,
+  ready: NOT_STARTED,
+  queued: NOT_STARTED,
+  cancelled: "Đã hủy",
+  canceled: "Đã hủy",
+};
+/* Per chart id: search text, the drawn blocks and the run's events. Kept across redraws of the same figure. */
+const runViews = new Map();
+const runBound = new WeakSet();
 
-function timelineTip(t, x, status, activity) {
-  const col = ["failed", "blocked"].includes(t.status) ? "var(--red)" : roleCol(t.role);
-  const span = x.s && x.e && Number.isFinite(x.s) && Number.isFinite(x.e) ? dur(x.e - x.s) : "Chưa chạy";
-  const tip = [
+/* Elapsed seconds as 45s, 2m 05s, 1h 05m. */
+export function clock(s) {
+  s = Math.max(0, Math.round(s || 0));
+  if (s < 60) {
+    return s + "s";
+  }
+  if (s < 3600) {
+    return Math.floor(s / 60) + "m" + (s % 60 ? " " + pad(s % 60) + "s" : "");
+  }
+  const m = Math.round((s % 3600) / 60);
+  return Math.floor(s / 3600) + "h" + (m ? " " + pad(m) + "m" : "");
+}
+function elapsedTicks(a, b, maxN) {
+  const raw = (b - a) / Math.max(1, maxN),
+    step = TIME_STEPS.find((s) => s >= raw) || TIME_STEPS.at(-1);
+  const out = [];
+  for (let k = Math.ceil(a / step - 1e-9); k * step <= b + 1e-9; k++) {
+    out.push(k * step);
+  }
+  return out;
+}
+/* "builder: fix test" in the builder lane reads "fix test". */
+function shortTitle(title, role) {
+  const t = String(title || "");
+  return role && t.toLowerCase().startsWith(role.toLowerCase() + ":") ? t.slice(role.length + 1).trim() || t : t;
+}
+function taskBlock(t, ttok, now, t0) {
+  const s = t.started || t.created,
+    done = DONE.has(t.status);
+  const e = t.ended || t.completed || (t.started && !done ? now : null),
+    timed = Number.isFinite(s) && Number.isFinite(e);
+  return {
+    lane: t.role || "khác",
+    group: groupOf(t.role),
+    a: s - t0,
+    b: (timed ? Math.max(s, e) : s) - t0,
+    label: shortTitle(t.title, t.role),
+    time: timed ? e - s : null,
+    running: !!t.started && !done && !["blocked", "pending", "queued"].includes(t.status),
+    col: ["failed", "blocked"].includes(t.status) ? "var(--red)" : roleCol(t.role),
+    tip: taskTip(t, s, e, ttok(t)),
+    task: t,
+  };
+}
+function taskTip(t, s, e, tokens) {
+  return [
     t.title,
-    status,
+    TASK_STATUS[t.status] || t.status || "Chưa rõ",
     t.agent ? AG[t.agent] || t.agent : null,
-    x.orch ? activity.map((a) => AG[a.agent] || a.agent).join(", ") : null,
-    Number.isFinite(x.s) ? "Bắt đầu: " + dt(x.s) : null,
-    Number.isFinite(x.e) ? "Kết thúc: " + dt(x.e) : null,
-    "Token: " + fmt(x.v),
-    x.orch ? "Khoảng quan sát gồm cả thời gian chờ; các mốc bên dưới là sự kiện được ghi nhận." : "Thời lượng: " + span,
+    Number.isFinite(s) ? "Bắt đầu: " + dt(s) : null,
+    Number.isFinite(e) ? "Kết thúc: " + dt(e) : null,
+    LASTS + (Number.isFinite(s) && Number.isFinite(e) ? clock(e - s) : NOT_STARTED),
+    "Token: " + fmt(tokens),
     t.measurement?.round ? "Sửa vòng " + t.measurement.round : null,
   ];
-  return { tip, span, col };
+}
+function orchBlocks(r, ags, t0) {
+  return (r.orchestrator_activity || [])
+    .filter((a) => ags.includes(a.agent) && Number.isFinite(a.start) && Number.isFinite(a.end))
+    .map((a) => ({
+      lane: "Orchestrator",
+      group: "orch",
+      a: a.start - t0,
+      b: Math.max(a.start, a.end) - t0,
+      label: AG[a.agent] || a.agent,
+      time: a.end - a.start,
+      col: GROUPS.orch[1],
+      tip: ["Orchestrator · " + (AG[a.agent] || a.agent), "Bắt đầu: " + dt(a.start), "Kết thúc: " + dt(a.end), "Token: " + fmt(a.tokens)],
+    }));
+}
+function gateBlocks(r, now, t0) {
+  return r.gates
+    .filter((g) => g.created)
+    .map((g) => {
+      const end = Math.max(g.created, g.resolved || now);
+      return {
+        lane: "PO",
+        group: "po",
+        a: g.created - t0,
+        b: end - t0,
+        label: "Chờ PO",
+        time: end - g.created,
+        running: !g.resolved,
+        col: GROUPS.po[1],
+        tip: ["Chờ PO", g.question, g.answer ? "Trả lời: " + g.answer : "Chưa trả lời", LASTS + clock(end - g.created)],
+      };
+    });
+}
+/* Rows inside one lane: each block takes the first row that is free from its start. Returns the row count. */
+function pack(blocks, gap) {
+  const ends = [];
+  [...blocks]
+    .sort((p, q) => p.a - q.a || q.b - p.b)
+    .forEach((n) => {
+      let d = ends.findIndex((end) => end <= n.a);
+      if (d < 0) {
+        d = ends.push(0) - 1;
+      }
+      ends[d] = Math.max(n.b, n.a + gap);
+      n.row = d;
+    });
+  return Math.max(1, ends.length);
+}
+function runModel(i, ttok, role, now) {
+  const r = i.r,
+    ags = agentsF(),
+    showOrch = !role || role === "orchestrator";
+  const tasks = r.tasks.filter((t) => !role || t.role === role),
+    events = showOrch ? (r.events || []).filter((e) => e.kind === "dispatch" && Number.isFinite(e.at)) : [];
+  const times = [
+    r.created,
+    ...tasks.flatMap((t) => [t.started || t.created, t.ended || t.completed]),
+    ...events.map((e) => e.at),
+    ...(showOrch ? (r.orchestrator_activity || []).flatMap((a) => [a.start, a.end]) : []),
+    ...(showOrch ? r.gates.flatMap((g) => [g.created, g.created && (g.resolved || now)]) : []),
+  ].filter((t) => Number.isFinite(t) && t > 0);
+  const t0 = Math.min(now, ...times),
+    t1 = Math.max(t0 + 60, ...times);
+  const blocks = [...tasks.filter((t) => Number.isFinite(t.started || t.created)).map((t) => taskBlock(t, ttok, now, t0))];
+  if (showOrch) {
+    blocks.unshift(...orchBlocks(r, ags, t0));
+    blocks.push(...gateBlocks(r, now, t0));
+  }
+  const byLane = new Map();
+  if (events.length) {
+    byLane.set("Orchestrator", { title: "Orchestrator", group: "orch", blocks: [] });
+  }
+  blocks.forEach((b) => {
+    if (!byLane.has(b.lane)) {
+      byLane.set(b.lane, { title: b.lane, group: b.group, blocks: [] });
+    }
+    byLane.get(b.lane).blocks.push(b);
+  });
+  const first = (l) => Math.min(...l.blocks.map((b) => b.a));
+  byLane.forEach((l) => l.blocks.sort((p, q) => p.a - q.a));
+  const lanes = [...byLane.values()].sort((p, q) => LANE_ORDER.indexOf(p.group) - LANE_ORDER.indexOf(q.group) || first(p) - first(q));
+  lanes.forEach((l) => (l.rows = pack(l.blocks, (t1 - t0) / 200)));
+  const marks = events.map((e) => ({ at: e.at - t0, tip: [EVENT_NAMES.dispatch, dt(e.at), e.from + " → " + e.to] }));
+  const total = (showOrch ? sum(ags, (a) => r.orchestrator_by_agent?.[a] || 0) : 0) + sum(tasks, ttok);
+  const live = blocks.some((b) => b.running && b.group !== "po");
+  return { lanes, marks, blocks: lanes.flatMap((l) => l.blocks), span: t1 - t0, total, live, nowAt: live ? now - t0 : null };
+}
+function laneBlock(n, k, X, y, query) {
+  const left = X(n.a),
+    x0 = Math.max(X.L, left),
+    x1 = Math.min(X.R, Math.max(X(n.b), left + 3));
+  if (x1 <= X.L || x0 >= X.R) {
+    return "";
+  }
+  const w = r1(x1 - x0),
+    name = String(n.label).toLowerCase(),
+    value = n.time === null ? "" : clock(n.time);
+  const chars = Math.floor((w - 12) / CHAR_W),
+    label = chars >= 2 ? cut(n.label, chars) : "";
+  const showValue = value && w - 24 > (label.length + value.length + 1) * CHAR_W;
+  const cls = "flame-node" + (n.running ? " running" : "") + (query && !name.includes(query) ? " dim" : "");
+  return `<g class="${cls}" data-block="${k}" data-name="${esc(name)}" tabindex="0" role="button" aria-label="${esc(n.label + ", bấm để xem chi tiết")}"${A({ tip: n.tip })}>
+    <rect x="${r1(x0)}" y="${y}" width="${w}" height="${LANE_BAR}" rx="4" style="fill:${mixc(n.col, 30)};stroke:${mixc(n.col, 65)}"/>${
+      label ? `<text x="${r1(x0 + 6)}" y="${y + 14}">${esc(label)}</text>` : ""
+    }${showValue ? `<text class="flame-value" x="${r1(x1 - 6)}" y="${y + 14}" text-anchor="end">${esc(value)}</text>` : ""}</g>`;
+}
+function laneSvg(m, X, ticks, query) {
+  const g = [];
+  let y = 0,
+    k = 0;
+  m.lanes.forEach((l, n) => {
+    const h = l.rows * LANE_ROW + LANE_PAD * 2,
+      count = l.blocks.length;
+    if (n) {
+      g.push(`<line class="lane-sep" x1="0" x2="${X.R}" y1="${y}" y2="${y}"/>`);
+    }
+    g.push(
+      `<text class="lane-name" x="0" y="${y + LANE_PAD + 14}"${A({ tip: [l.title, count + " khối"] })}>${esc(cut(l.title, Math.floor((X.L - 8) / CHAR_W)))}</text>`,
+    );
+    l.blocks.forEach((b) => g.push(laneBlock(b, k++, X, y + LANE_PAD + b.row * LANE_ROW, query)));
+    if (l.group === "orch") {
+      m.marks.forEach((e) => {
+        const x = X(e.at),
+          cy = y + LANE_PAD + LANE_BAR / 2;
+        if (x >= X.L && x <= X.R) {
+          g.push(`<polygon class="lane-mark" points="${x},${cy - 6} ${x + 6},${cy} ${x},${cy + 6} ${x - 6},${cy}"${A({ tip: e.tip })}/>`);
+        }
+      });
+    }
+    y += h;
+  });
+  const lines = ticks.map((v) => `<line class="gl" x1="${X(v)}" x2="${X(v)}" y1="0" y2="${y}"/>`).join("");
+  const now =
+    m.nowAt !== null && X(m.nowAt) >= X.L && X(m.nowAt) <= X.R
+      ? `<line class="flame-now" x1="${X(m.nowAt)}" x2="${X(m.nowAt)}" y1="0" y2="${y}"/><circle class="flame-now" cx="${X(m.nowAt)}" cy="3" r="3"/>`
+      : "";
+  return { inner: lines + g.join("") + now, H: y + 2 };
+}
+function runAxis(X, ticks) {
+  const marks = ticks
+    .map((v) => {
+      const x = X(v),
+        end = x > X.R - 48;
+      return `<line class="gl" x1="${x}" x2="${x}" y1="${RUN_AXIS - 8}" y2="${RUN_AXIS}"/><text x="${end ? x - 4 : x + 4}" y="14"${end ? ' text-anchor="end"' : ""}>${esc(v ? clock(v) : "0")}</text>`;
+    })
+    .join("");
+  return svg(X.R, RUN_AXIS, "Trục thời gian", marks).replace("<svg ", '<svg class="flame-axis" ');
+}
+/* Dialog body for one block: its tooltip lines, the task's identity and every dispatch or message that names the task. */
+function blockDetail(n, events) {
+  const t = n.task,
+    lines = n.tip.slice(1).filter((x) => x !== null && x !== undefined && x !== "");
+  const ids = t
+    ? [
+        ["Mã task", t.id],
+        ["Vai", t.role],
+        ["Model", [t.model, t.effort].filter(Boolean).join(" / ")],
+        ["Worktree", t.worktree],
+      ].filter(([, v]) => v)
+    : [];
+  const related = t ? events.filter((e) => [e.to_task, e.from_task].includes(t.id)).sort((p, q) => p.at - q.at) : [];
+  const log = related.length
+    ? `<h4>Trao đổi · ${related.length}</h4><ul>${related
+        .map(
+          (e) =>
+            `<li><strong>${esc(EVENT_NAMES[e.kind] || "Tin nhắn")}</strong> · ${esc(dt(e.at))} · ${esc(e.from)} → ${esc(e.to)}${e.text ? `<br>${esc(e.text)}` : ""}</li>`,
+        )
+        .join("")}</ul>`
+    : "";
+  return `<div class="run-block-detail"><ul>${lines.map((x) => `<li>${esc(x)}</li>`).join("")}${ids
+    .map(([k, v]) => `<li>${esc(k)}: <code>${esc(v)}</code></li>`)
+    .join("")}</ul>${log}</div>`;
+}
+function bindRunChart(el, id) {
+  if (!el || runBound.has(el)) {
+    return;
+  }
+  runBound.add(el);
+  const open = (e) => {
+    const view = runViews.get(id),
+      hit = e.target.closest?.("[data-block]");
+    if (!view || !hit || (e.type === "keydown" && !["Enter", " "].includes(e.key))) {
+      return;
+    }
+    const n = view.blocks[Number(hit.dataset.block)];
+    if (!n) {
+      return;
+    }
+    e.preventDefault?.();
+    $("#detail-title").textContent = n.tip[0];
+    $("#detail-body").innerHTML = blockDetail(n, view.events);
+    if (!$("#detail").open) {
+      $("#detail").showModal();
+    }
+  };
+  el.addEventListener("click", open);
+  el.addEventListener("keydown", open);
+  el.addEventListener("input", (e) => {
+    const view = runViews.get(id);
+    if (!view || !e.target.matches?.(".flame-search")) {
+      return;
+    }
+    view.query = e.target.value.trim().toLowerCase();
+    el.querySelectorAll("[data-name]").forEach((n) => n.classList.toggle("dim", !!view.query && !n.dataset.name.includes(view.query)));
+  });
 }
 
+export function runChart(i, ttok, role = state.role, id = "#g-" + i.r.id) {
+  const m = runModel(i, ttok, role, state.data.generated_at);
+  const view = runViews.get(id) || { query: "" };
+  Object.assign(view, { blocks: m.blocks, events: i.r.events || [] });
+  runViews.set(id, view);
+  const W = widthOf(id),
+    L = W < 560 ? 84 : 128;
+  const X = (v) => r1(L + ((W - L) * v) / m.span);
+  Object.assign(X, { L, R: W });
+  const ticks = elapsedTicks(0, m.span, Math.max(2, Math.floor((W - L) / 90)));
+  const { inner, H } = laneSvg(m, X, ticks, view.query);
+  const pill = i.st ? `<span class="run-pill ${esc(i.st[0])}">${m.live ? "● " : ""}${esc(i.st[1])}</span>` : "";
+  const bar = `<div class="flame-bar"><span class="flame-hint">Bấm một khối để xem chi tiết</span><input type="search" class="flame-search" placeholder="Tìm task" aria-label="Tìm task trong biểu đồ" value="${esc(view.query)}"/></div>`;
+  fig(id, {
+    title: i.r.objective,
+    action: pill,
+    subtitle: clock(m.span) + " · " + fmt(m.total) + " token",
+    body: m.lanes.length
+      ? bar + runAxis(X, ticks) + svg(W, H, "Dòng thời gian run · " + i.r.objective, inner).replace("<svg ", '<svg class="flame-rows" ')
+      : "",
+  });
+  bindRunChart($(id), id);
+}
+/* Tooltip: one fixed box; the first line of data-tip is the title, the others are bullets. It follows the pointer or the focused element. */
+export const tipEl = $("#tip");
 export function showTip(el, x, y) {
-  tipEl.textContent = el.getAttribute("data-tip");
+  const [title, ...items] = el.getAttribute("data-tip").split("\n");
+  tipEl.innerHTML = `<strong>${esc(title)}</strong>${items.length ? `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}`;
   tipEl.hidden = false;
   const w = tipEl.offsetWidth,
     h = tipEl.offsetHeight,

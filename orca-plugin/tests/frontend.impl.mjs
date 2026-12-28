@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { SourceTextModule, SyntheticModule } from "node:vm";
 const optHomebrewBin = "/opt/homebrew/bin";
 const cliMessage = "#cli-message";
-const cliSource = "#cli-source";
 const cliRefresh = "#cli-refresh";
 const claudeClaudeSonnet55Medium = "claude|claude-sonnet-5-5|medium";
 const claudeClaudeOpus55Medium = "claude|claude-opus-5-5|medium";
@@ -110,7 +109,7 @@ test("CLI inventory groups actual sources, filters and escapes machine filenames
   assert.match(element("#cli-list").innerHTML, /Inspect &lt;projects&gt; &amp; files/);
   assert.match(element("#cli-list").innerHTML, /title="npm · &quot;example&quot;"/);
   assert.doesNotMatch(element("#cli-list").innerHTML, /hidden-brew|hidden-cloud/);
-  renderCliTools(data, " EXAMPLE ", "npm");
+  renderCliTools(data, " EXAMPLE ");
   assert.match(element("#cli-list").innerHTML, /&lt;new-tool&gt;/);
   assert.doesNotMatch(element("#cli-list").innerHTML, /another/);
   renderCliTools(data, "inspect <projects>");
@@ -118,8 +117,26 @@ test("CLI inventory groups actual sources, filters and escapes machine filenames
   assert.doesNotMatch(element("#cli-list").innerHTML, /another/);
   renderCliTools(data, "missing");
   assert.match(element("#cli-list").innerHTML, /Không tìm thấy/);
-  renderCliTools(data, "", optHomebrewBin, true);
+  renderCliTools(data, "hidden-brew", true);
   assert.match(element("#cli-list").innerHTML, /Không tìm thấy/);
+});
+
+test("CLI inventory hides the user's own script folders and names /Applications without the slash", () => {
+  const tool = (name, source) => ({ name, source, package: "", version: "", path: source + "/" + name });
+  const tools = [
+    tool("team-script", "/Users/me/.agents/teams/bin"),
+    tool("home-script", "/Users/me/bin"),
+    tool("kept-script", "/Users/me/project/bin"),
+    tool("app-command", "/Applications"),
+  ];
+  renderCliTools({ warnings: [], tools });
+  const html = element("#cli-list").innerHTML;
+  assert.doesNotMatch(html, /team-script|home-script/);
+  assert.match(html, /kept-script/);
+  assert.match(html, /<summary>Applications </);
+  renderCliTools({ warnings: [], tools }, "app-command");
+  assert.match(element("#cli-list").innerHTML, /app-command/);
+  assert.doesNotMatch(element("#cli-list").innerHTML, /kept-script/);
 });
 
 test("Homebrew hides only confirmed dependencies by default and labels each installation", () => {
@@ -150,12 +167,11 @@ test("Homebrew hides only confirmed dependencies by default and labels each inst
   assert.match(html, /Chưa rõ cách cài/);
   assert.match(html, /other-tool/);
   assert.doesNotMatch(html, /automatic-library/);
-  renderCliTools(inventory, "", "Homebrew", true);
+  renderCliTools(inventory, "", true);
   html = element("#cli-list").innerHTML;
   assert.match(html, /automatic-library/);
   assert.match(html, /Dependency/);
-  assert.doesNotMatch(html, /other-tool/);
-  renderCliTools(inventory, "automatic-library", "Homebrew");
+  renderCliTools(inventory, "automatic-library");
   assert.match(element("#cli-list").innerHTML, /Không tìm thấy/);
 });
 
@@ -180,7 +196,7 @@ test("Homebrew groups package versions, keeps sibling commands in search and exp
   assert.doesNotMatch(html, /<suite>/);
   assert.match(html, /2 lệnh khác/);
   assert.match(html, /class="cli-package-more"><summary>/);
-  renderCliTools(inventory, "command-7", "Homebrew");
+  renderCliTools(inventory, "command-7");
   html = element("#cli-list").innerHTML;
   assert.equal((html.match(/class="cli-card cli-package-card"/g) || []).length, 1);
   assert.match(html, /command-0/);
@@ -209,7 +225,7 @@ test("all CLI sources share package cards without merging sources or unnamed com
   assert.equal((html.match(/class="cli-card cli-package-card"/g) || []).length, 4);
   assert.doesNotMatch(html, /Cài trực tiếp|Chưa rõ cách cài|Dependency/);
   assert.match(html, /2 mục/);
-  renderCliTools(inventory, "npm-helper", "npm");
+  renderCliTools(inventory, "npm-helper");
   html = element("#cli-list").innerHTML;
   assert.equal((html.match(/class="cli-card cli-package-card"/g) || []).length, 1);
   assert.match(html, /npm-main/);
@@ -221,7 +237,6 @@ test("all CLI sources share package cards without merging sources or unnamed com
 test("CLI inventory loads independently, retries failures and rescans new commands", async () => {
   const originalFetch = globalThis.fetch;
   element("#cli-query").value = "";
-  element(cliSource).value = "";
   const data = { machine: "local", system: "Darwin", generated_at: 1, directories: ["/bin"], warnings: [], sources: {}, tools: [] };
   try {
     globalThis.fetch = async (url) => {
@@ -251,11 +266,8 @@ test("CLI inventory loads independently, retries failures and rescans new comman
     data.sources.custom = 1;
     data.sources[optHomebrewBin] = 1;
     data.sources["/opt/homebrew/share/google-cloud-sdk/bin"] = 5;
-    element(cliSource).value = optHomebrewBin;
     await element(cliRefresh).listeners.click();
     assert.match(element("#cli-list").innerHTML, /brand-new/);
-    assert.doesNotMatch(element(cliSource).innerHTML, /\/opt\/homebrew/);
-    assert.equal(element(cliSource).value, "");
     data.tools.push({ name: "dependency-only", source: "Homebrew", package: "lib", install_kind: "dependency" });
     data.sources.Homebrew = 1;
     await element(cliRefresh).listeners.click();
@@ -476,7 +488,6 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
             setSearchView() {
               return true;
             },
-            toggleSkills() {},
           };
     return new SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) {
@@ -531,6 +542,7 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
         hooks: {},
       },
     ];
+    data.sessions.push({ ...data.sessions[0], repo: "(ngoài repo)" });
     data.orca.runs = [
       {
         repo: "beta",
@@ -548,6 +560,7 @@ test("load distinguishes fetch failures from render failures and recovers", asyn
     await load();
     assert.match(element("#f-repo").innerHTML, /alpha/);
     assert.match(element("#f-repo").innerHTML, /beta/);
+    assert.doesNotMatch(element("#f-repo").innerHTML, /ngoài repo/);
     data.sessions = [];
     data.orca.runs = [];
     rendered.length = 0;
@@ -632,41 +645,64 @@ test("run timeline distinguishes blocked and queued tasks from running work", ()
     tokens: {},
   }));
   const r = { id: "timeline", objective: "Test run", created: 100, repo: "test", tasks, gates: [], tokens: {} };
-  C.gantt(runDetail(r), () => 0, "", "#timeline");
+  C.runChart(runDetail(r), () => 0, "", "#timeline");
   const html = element("#timeline").innerHTML;
   assert.match(html, /Bị chặn/);
   assert.match(html, /Chưa chạy/);
   assert.match(html, /Đang chạy/);
   assert.match(html, /Đã xong/);
-  assert.match(html, /min-width:760px/);
+  assert.match(html, /class="flame-rows"/);
   assert.doesNotMatch(html, /Vai builder, bấm để lọc/);
 });
 
-test("token timeline chains consumption in task order to the run total", () => {
+test("run timeline puts each role in its own lane, Orchestrator first and PO last", () => {
   C.state.data = { generated_at: 1000 };
-  const tasks = [3, 5].map((v, n) => ({
-    id: String(n),
-    title: "T" + n,
-    role: "builder",
+  const task = (id, role, start, end) => ({
+    id,
+    title: role + ": " + id,
+    role,
     status: "completed",
-    created: 100 + n,
-    started: 100 + n,
-    completed: 200,
-    tokens: { codex: v * 1e6 },
-  }));
-  const r = { id: "tk", objective: "Tok", created: 100, repo: "test", tasks, gates: [], tokens: {}, orchestrator_by_agent: { codex: 2e6 } };
+    created: start,
+    started: start,
+    completed: end,
+    tokens: {},
+  });
+  const r = {
+    id: "lanes",
+    objective: "Lanes",
+    created: 100,
+    repo: "test",
+    tasks: [task("first", "builder", 100, 300), task("check", "reviewer", 300, 400), task("again", "builder", 400, 500), task("side", "builder", 450, 600)],
+    gates: [{ id: "g", created: 600, resolved: 700, kind: "approve", question: "Ship?" }],
+    events: [{ id: "d", at: 100, kind: "dispatch", from: "Orchestrator", to: "builder: first", text: "Giao việc" }],
+    orchestrator_by_agent: { codex: 3 },
+  };
   C.setAgents({ orca: { runs: [r] } });
-  C.tokenTimeline(runDetail(r), (t) => t.tokens.codex || 0, "", "#tok");
-  const html = element("#tok").innerHTML;
-  assert.match(html, /Token theo thứ tự task/);
-  assert.match(html, /Orchestrator/);
-  assert.match(html, /Tổng: 10M token/);
-  assert.equal((html.match(/<rect /g) || []).length, 3);
-  const bars = [...html.matchAll(/<rect x="([\d.]+)"[^>]*width="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
-  assert.ok(bars[1][0] > bars[0][0]);
-  assert.ok(bars[2][0] > bars[1][0]);
-  assert.ok(Math.abs(bars[0][0] + bars[0][1] - bars[1][0]) < 0.2);
-  assert.ok(Math.abs(bars[1][0] + bars[1][1] - bars[2][0]) < 0.2);
+  C.runChart(runDetail(r), () => 0, "", "#lanes");
+  const html = element("#lanes").innerHTML;
+  const lanes = [...html.matchAll(/class="lane-name" x="0" y="(\d+)"[^>]*>([^<]*)</g)].map((m) => [m[2], Number(m[1])]);
+  assert.deepEqual(
+    lanes.map(([name]) => name),
+    ["Orchestrator", "builder", "reviewer", "PO"],
+  );
+  assert.match(html, /class="lane-mark"/);
+  assert.match(html, />first</, "the role prefix is dropped inside its lane");
+  assert.doesNotMatch(html, />builder: first</);
+  const rowOf = (name) => Number(html.match(new RegExp(`data-name="${name}"[^>]*>\\s*<rect x="[\\d.]+" y="(\\d+)"`))[1]);
+  const builder = lanes.find(([name]) => name === "builder")[1];
+  assert.ok(rowOf("again") < rowOf("side"), "overlapping tasks of one role take two rows");
+  assert.ok(rowOf("first") === rowOf("again") && rowOf("first") > builder - 20);
+  assert.ok(rowOf("check") > rowOf("side"), "the reviewer lane sits below both builder rows");
+});
+
+test("tooltip shows a title and one bullet per line, escaped", () => {
+  const attr = C.A({ tip: ["Tab <b>", "30 token", null, "2\nphiên"] }).match(/data-tip="([^"]*)"/)[1];
+  assert.equal(attr, "Tab &lt;b&gt;\n30 token\n2 phiên");
+  C.showTip({ getAttribute: () => "Tab <b>\n30 token\n2 phiên" }, 0, 0);
+  assert.equal(element("#tip").innerHTML, "<strong>Tab &lt;b&gt;</strong><ul><li>30 token</li><li>2 phiên</li></ul>");
+  C.showTip({ getAttribute: () => "Một dòng" }, 0, 0);
+  assert.equal(element("#tip").innerHTML, "<strong>Một dòng</strong>");
+  C.hideTip();
 });
 
 test("repo chart groups main and worker worktrees by Run without merging different Runs", () => {
@@ -685,17 +721,20 @@ test("repo chart groups main and worker worktrees by Run without merging differe
   assert.equal(tree[0].a.t, 37);
   assert.equal(tree[0].wts.length, 3);
   const run = tree[0].wts.find((x) => x.filter === "runF:one");
-  assert.equal(run.wt, "Tab cache");
+  assert.equal(run.name, "Tab cache");
   assert.equal(run.a.t, 30);
-  assert.equal(run.label, "Run one");
+  assert.equal(run.kind, "Mã Run: one");
   const fallback = tree[0].wts.find((x) => x.filter === "wt:bisou/(main)");
-  assert.equal(fallback.label, "Worktree · chưa gắn Run");
+  assert.equal(fallback.name, "Phiên lẻ ở thư mục gốc của repo");
   assert.equal(fallback.a.t, 2);
   renderRepos(sessions);
   const html = element("#c-tree").innerHTML;
-  assert.match(html, /Run one/);
-  assert.match(html, /Run two/);
-  assert.match(html, /chưa gắn Run/);
+  const labels = [...html.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]).join(" ");
+  assert.match(labels, /Repo bisou · 37/);
+  assert.match(labels, /Tab cache 30 token · 2 phiên/);
+  assert.match(labels, /Other work/);
+  assert.doesNotMatch(labels, /Run one/);
+  assert.match(html, /Mã Run: one/);
 });
 
 test("timeline includes observed orchestrator activity and respects role filters", () => {
@@ -711,18 +750,15 @@ test("timeline includes observed orchestrator activity and respects role filters
     orchestrator_by_agent: { codex: 10 },
   };
   C.setAgents({ orca: { runs: [r] }, agents: [{ id: "codex", name: "Codex" }] });
-  C.gantt(runDetail(r), () => 0, "", orchTime);
+  C.runChart(runDetail(r), () => 0, "", orchTime);
   assert.match(element(orchTime).innerHTML, /Orchestrator/);
   assert.match(element(orchTime).innerHTML, /Codex/);
-  C.gantt(runDetail(r), () => 0, "builder", "#orch-filter");
+  C.runChart(runDetail(r), () => 0, "builder", "#orch-filter");
   assert.doesNotMatch(element("#orch-filter").innerHTML, /Orchestrator/);
-  C.tokenTimeline(runDetail(r), () => 0, "builder", "#orch-tokens");
-  assert.doesNotMatch(element("#orch-tokens").innerHTML, /Orchestrator/);
 });
 
-test("one run chart toggles units without changing task order", () => {
+test("run timeline renders the chart and the communication diagram", () => {
   C.state.agent = "";
-  C.state.runMetric = "time";
   C.state.data = { generated_at: 1000 };
   const r = {
     id: "toggle",
@@ -764,23 +800,15 @@ test("one run chart toggles units without changing task order", () => {
   assert.match(element(toggleHost).innerHTML, /review × 1/);
   assert.doesNotMatch(element(toggleHost).innerHTML, /Các sự kiện trong toàn bộ run/);
   const time = element(toggleToggle).innerHTML;
-  assert.ok(time.indexOf(earlyTask) < time.indexOf("Late task"));
-  assert.match(time, /Thời gian/);
+  assert.match(time, /Early task[\s\S]*Late task/);
+  assert.match(time, /110 token/);
+  assert.match(time, /run-chart-toolbar"><h4>Toggle<\/h4><span class="run-pill /);
+  assert.doesNotMatch(time, /data-metric/);
   assert.match(element(toggleHost).innerHTML, /Reviewer → Builder/);
   assert.match(element(toggleHost).innerHTML, /Check &lt;API&gt;/);
-
-  element("#toggle-toggle-metric").listeners.click();
-  const token = element(toggleToggle).innerHTML;
-  assert.match(token, /Token/);
-  assert.ok(token.indexOf(earlyTask) < token.indexOf("Late task"));
-  assert.match(token, /Tổng: 110 token/);
-  assert.match(token, /run-chart-toolbar"><h4>Toggle<\/h4><button/);
-  assert.doesNotMatch(element(toggleHost).innerHTML, /Tiến trình task/);
-  element("#toggle-toggle-metric").listeners.click();
-  assert.match(element(toggleToggle).innerHTML, /Thời gian/);
 });
 
-test("zero tokens have no filled bar and gates without tasks stay visible", () => {
+test("gates without tasks stay visible", () => {
   C.state.data = { generated_at: 1000 };
   const r = {
     id: "zero",
@@ -791,9 +819,7 @@ test("zero tokens have no filled bar and gates without tasks stay visible", () =
     gates: [{ id: "g", created: 300, kind: "pending", question: "Approve?" }],
     events: [{ id: "g", at: 300, kind: "gate_question", from: "Orchestrator", to: "PO", text: "Approve?" }],
   };
-  C.tokenTimeline(runDetail(r), () => 0, "", "#zero-token");
-  assert.doesNotMatch(element("#zero-token").innerHTML, /<rect /);
-  C.gantt(runDetail(r), () => 0, "", "#zero-time");
+  C.runChart(runDetail(r), () => 0, "", "#zero-time");
   assert.match(element("#zero-time").innerHTML, /Approve\?/);
 });
 
@@ -803,21 +829,36 @@ test("short runs get several minute ticks", () => {
   assert.ok(ticks.every(([at]) => at >= 1794900780 && at <= 1794901380));
 });
 
-test("peer inbox marks appear on participating tasks instead of the orchestrator lane", () => {
+test("clicking a run block opens its details with the task's messages", () => {
   C.state.data = { generated_at: 1000 };
   const r = {
-    id: "peers",
-    objective: "Peer work",
+    id: "pick",
+    objective: "Pick",
     created: 100,
     repo: "test",
     gates: [],
-    tasks: ["build", "review"].map((id) => ({ id, title: id, status: "completed", started: 100, completed: 300, tokens: {} })),
-    events: [{ id: "mail", kind: "peer", at: 200, from: "Builder", to: "Reviewer", from_task: "build", to_task: "review", text: "API contract" }],
+    tasks: [{ id: "build", title: "builder: <fix>", role: "builder", status: "completed", started: 100, completed: 300, model: "gpt", tokens: {} }],
+    events: [
+      { id: "d", at: 100, kind: "dispatch", from: "Orchestrator", to: "builder", to_task: "build", text: "Giao việc" },
+      { id: "m", at: 200, kind: "message", from: "builder", to: "Orchestrator", from_task: "build", text: "Done & green" },
+      { id: "x", at: 250, kind: "message", from: "other", to: "Orchestrator", from_task: "other", text: "Unrelated" },
+    ],
   };
-  C.gantt(runDetail(r), () => 0, "", "#peer-chart");
-  const html = element("#peer-chart").innerHTML;
-  assert.equal((html.match(/aria-label="Worker ↔ worker/g) || []).length, 2);
-  assert.match(html, /API contract/);
+  C.runChart(runDetail(r), () => 0, "", "#pick-chart");
+  const chart = element("#pick-chart");
+  assert.match(chart.innerHTML, /Bấm một khối để xem chi tiết/);
+  assert.doesNotMatch(chart.innerHTML, /data-zoom/);
+  const before = chart.innerHTML;
+  element("#detail").open = false;
+  chart.listeners.click({ target: { closest: () => ({ dataset: { block: "0" } }) } });
+  assert.equal(chart.innerHTML, before, "the chart is not redrawn or filtered");
+  assert.equal(element("#detail").open, true);
+  assert.equal(element("#detail-title").textContent, "builder: <fix>");
+  const body = element(detailBody).innerHTML;
+  assert.match(body, /Mã task: <code>build<\/code>/);
+  assert.match(body, /Trao đổi · 2/);
+  assert.match(body, /Done &amp; green/);
+  assert.doesNotMatch(body, /Unrelated/);
 });
 
 test("communication diagram orders arrows, keeps worker lanes stable and opens escaped details", () => {
@@ -898,6 +939,59 @@ test("communication diagram orders arrows, keeps worker lanes stable and opens e
   assert.match(element(detailBody).innerHTML, /Giao việc/);
   assert.match(element(detailBody).innerHTML, /Địa chỉ Orchestrator/);
   assert.match(element(detailBody).innerHTML, /term_coordinator&lt;address&gt;/);
+});
+
+test("a narrow run chart keeps every block inside its width", () => {
+  C.state.data = { generated_at: 1000 };
+  const title = "A task title that is far longer than a sidebar can show on one line";
+  const tasks = [1, 2].map((n) => ({
+    id: "n" + n,
+    title,
+    role: "builder",
+    status: "completed",
+    created: n * 100,
+    started: n * 100,
+    completed: 900,
+    tokens: { codex: n * 1e6 },
+  }));
+  const r = { id: "slim", objective: "Slim", created: 100, repo: "test", tasks, gates: [], tokens: {} };
+  C.setAgents({ orca: { runs: [r] } });
+  element("#slim").clientWidth = 348; // 300 after the padding
+  C.runChart(runDetail(r), (t) => t.tokens.codex, "", "#slim");
+  const html = element("#slim").innerHTML;
+  assert.match(html, /class="flame-axis" viewBox="0 0 300 /);
+  assert.match(html, /class="flame-rows" viewBox="0 0 300 /);
+  const bars = [...html.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+  assert.equal(bars.length, 2);
+  assert.ok(bars.every(([x, , w]) => x >= 84 && x + w <= 300.1));
+  assert.match(html, />A task title[^<]*…</);
+});
+
+test("a narrow communication diagram merges worker lanes by role and never scrolls sideways", () => {
+  const tasks = ["b1", "b2", "r1"].map((id) => ({ id, role: id[0] === "b" ? "builder" : "reviewer" }));
+  const events = tasks.map((t, n) => ({
+    at: n * 60,
+    kind: "dispatch",
+    from: "Orchestrator",
+    from_actor: "coordinator",
+    to: `${t.role}: task <${t.id}>`,
+    to_actor: "w-" + t.id,
+    to_task: t.id,
+    text: "Giao việc",
+  }));
+  events.push({ at: 300, kind: "gate_question", from: "Orchestrator", from_actor: "coordinator", to: "PO", to_actor: "po", text: "Approve?" });
+  const draw = (width) => communicationDiagram({ tasks, events }, "narrow", width),
+    lanes = (html) => [...html.matchAll(/class="participant"[^>]*><strong>([^<]*)/g)].map((m) => m[1]),
+    drawn = (html) => Number(html.match(/communication-diagram compact" style="width:100%"[\s\S]*?<svg width="([\d.]+)"/)[1]);
+  assert.equal(lanes(draw(1100)).length, 5);
+  const byRole = draw(280);
+  assert.deepEqual(lanes(byRole), ["PO", "Orchestrator", "builder", "reviewer"]);
+  assert.match(byRole, /2 agent/);
+  assert.match(byRole, /builder: task &lt;b1&gt;/);
+  assert.match(byRole, /Approve\?/);
+  assert.equal(drawn(byRole), 280);
+  assert.deepEqual(lanes(draw(220)), ["PO", "Orchestrator", "worker"]);
+  assert.equal(drawn(draw(220)), 220);
 });
 
 test("run detail needs an explicit Run filter matching the filtered sessions", () => {
@@ -1017,6 +1111,117 @@ test("the Agents tools view renders the same from the worker's trimmed snapshot 
   assert.match(fromTrimmed[0], /unused-skill/);
   assert.match(fromTrimmed[2], /git/);
   assert.ok(fromTrimmed.every((html) => html.length > 50 && !/NaN|undefined/.test(html)));
+});
+
+test("Overview orders the token parts by agent usage, highest first", async () => {
+  const { renderOverview } = await import("../dashboard-web/js/tabs/overview.js");
+  const session = (agent, total) => ({
+    id: agent,
+    agent,
+    repo: "r",
+    worktree: "w",
+    start: 1,
+    total,
+    fin: total,
+    cr: 0,
+    cw: 0,
+    out: 0,
+    reason: 0,
+    calls: 1,
+    days: {},
+    mix: {},
+  });
+  const sessions = [session("claude", 10), session("codex", 30), session("pi", 20)];
+  C.state.data = { sessions, days: 2, dates: ["2026-11-01", "2026-11-02"], agents: [], orca: { runs: [] } };
+  C.setAgents(C.state.data);
+  renderOverview(sessions);
+  const html = element("#c-parts").innerHTML;
+  const order = [...new Set([...html.matchAll(/data-f="agent:(\w+)"/g)].map((m) => m[1]))];
+  assert.deepEqual(order, ["codex", "pi", "claude"]);
+});
+
+test("Overview lists work outside any repo by folder and hides the section when there is none", async () => {
+  const { renderOverview } = await import("../dashboard-web/js/tabs/overview.js");
+  const session = (id, repo, worktree, total) => ({
+    id,
+    agent: "claude",
+    repo,
+    worktree,
+    start: 1,
+    total,
+    fin: total,
+    cr: 0,
+    cw: 0,
+    out: 0,
+    reason: 0,
+    calls: 1,
+    days: {},
+    mix: {},
+  });
+  const sessions = [
+    session("a", "r", "w", 60),
+    session("b", C.NO_REPO, "~/Downloads", 10),
+    session("c", C.NO_REPO, "~/Documents/notes", 25),
+    session("d", C.NO_REPO, "?", 5),
+  ];
+  C.state.data = { sessions, days: 2, dates: ["2026-11-01", "2026-11-02"], agents: [], orca: { runs: [] } };
+  C.setAgents(C.state.data);
+  renderOverview(sessions);
+  const section = element("#c-no-repo");
+  assert.equal(section.hidden, false);
+  assert.match(section.innerHTML, /40 token, 40\.0% tổng token/);
+  const folders = [...new Set([...section.innerHTML.matchAll(/data-f="wt:\(ngoài repo\)\/([^"]+)"/g)].map((m) => m[1]))];
+  assert.deepEqual(folders, ["~/Documents/notes", "~/Downloads", "?"]);
+  assert.match(section.innerHTML, /Không rõ thư mục/);
+  assert.match(element("#kpi").innerHTML, />100</, "the total still counts them");
+  renderOverview(sessions.slice(0, 1));
+  assert.equal(section.hidden, true);
+});
+
+test("Agents tools lists show the top 10 rows until each one is expanded", () => {
+  const names = Array.from({ length: 13 }, (_, i) => "item-" + String(i).padStart(2, "0"));
+  const sessions = names.map((name, i) => ({
+    agent: "claude",
+    role: "builder",
+    repo: "r",
+    worktree: name,
+    start: 1,
+    total: 1,
+    skills: { [name]: [20 - i, 1] },
+    search: { rg: 20 - i },
+  }));
+  C.state.data = { sessions, rtk: { available: true, by_cmd: names.map((cmd, i) => ({ cmd, n: 1, saved: 20 - i, pct: 1 })) } };
+  C.state.searchHidden = [];
+  C.setAgents(C.state.data);
+  setSearchView("worktree");
+  const lists = ["#c-skills", cSearchAgent, "#c-rtk-cmd"];
+  const draw = () => {
+    renderSkills(sessions);
+    renderSearch(sessions);
+    renderRtkCommands();
+    return lists.map((id) => element(id).innerHTML);
+  };
+  const collapsed = (html) => /item-09/.test(html) && !/item-10/.test(html) && /aria-expanded="false">Xem thêm \(3\)</.test(html);
+  try {
+    assert.deepEqual(draw().map(collapsed), [true, true, true]);
+    for (const id of lists) {
+      C.toggleList(id);
+      const html = draw()[lists.indexOf(id)];
+      assert.match(html, /item-12/);
+      assert.ok(html.includes(`data-toggle="more:${id}" aria-expanded="true">Thu gọn<`));
+      assert.equal(draw().filter(collapsed).length, 2, "the other lists stay collapsed");
+      C.toggleList(id);
+      assert.ok(collapsed(draw()[lists.indexOf(id)]));
+    }
+    sessions.length = 10;
+    C.state.data.rtk.by_cmd.length = 10;
+    assert.ok(
+      draw().every((html) => !html.includes("list-more")),
+      "ten rows need no button",
+    );
+  } finally {
+    setSearchView("agent");
+  }
 });
 
 test("Gortex percentage ignores file reads", () => {

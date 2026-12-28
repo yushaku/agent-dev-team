@@ -1,5 +1,5 @@
 import * as C from "../lib/charts.js";
-import { fmt, widthOf, fig, hBars } from "../lib/charts.js";
+import { fmt, widthOf, fig, topRows, hBars } from "../lib/charts.js";
 const cRtkCmd = "#c-rtk-cmd";
 
 export function renderRtkCommands() {
@@ -9,14 +9,16 @@ export function renderRtkCommands() {
   }
   const byCmd = d.by_cmd || [];
   const W = widthOf(cRtkCmd);
+  const { shown, more } = topRows(cRtkCmd, byCmd);
   fig(cRtkCmd, {
     title: "RTK · Token tiết kiệm",
+    more,
     body: byCmd.length
       ? hBars({
           W,
           LW: 240,
           rowH: 24,
-          rows: byCmd.map((x) => ({
+          rows: shown.map((x) => ({
             label: x.cmd,
             full: x.cmd,
             segs: [{ v: x.saved, color: "var(--green)", name: "Tiết kiệm" }],
