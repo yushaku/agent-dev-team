@@ -34,7 +34,7 @@ delivery:
   push: true                 # branch mode: push or keep local
   pr_title: "[{ticket}] {summary}"
 commands:
-  verify: ["<format --check>", "<lint>", "<typecheck>", "<test>", "<build>"]   # checklist: skills/project-health/SKILL.md
+  verify: ["<format --check>", "<lint>", "<typecheck>", "<test>", "<build>"]   # or the one entry command /project-health sets up
   install: "<install deps>"  # run once in each new worktree
   serial: false              # true = one verify at a time across workers (shared cache or device)
   parallel: false            # true = `team verify` runs the commands at the same time; only when they share no files

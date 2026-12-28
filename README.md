@@ -56,13 +56,13 @@ It ends with `setup: ok`, or one `missing:` line per skill or CLI not in place. 
 
 The skills call the CLI as `team ...`, and the dashboard links an Orchestrator session to its Run only from a literal `team` call. Workers need no PATH entry: each Task spec names the CLI by absolute path, the link itself, so keep the link where it is once Tasks run.
 
-Every downloaded skill a worker skill or `skills/init-team/references/config-schema.md` names is listed in `skills-lock.json` and never edited in place; `bin/setup` installs each from its source as it is today and checks only that it is there. Add one by running `npx skills add <repo> -s <name> -a claude-code -y` in a scratch git dir and copying its `skills-lock.json` entry here. OpenCode hides user-invoked skills from its skill list, so `/qc`, `/senior-backend` and `/senior-frontend` come from `opencode/commands/` (TUI only; `opencode run` passes them as plain text).
+Every downloaded skill a worker skill or `skills/init-team/references/config-schema.md` names is listed in `skills-lock.json` and never edited in place; `bin/setup` installs each from its source as it is today and checks only that it is there. Add one by running `npx skills add <repo> -s <name> -a claude-code -y` in a scratch git dir and copying its `skills-lock.json` entry here. OpenCode hides user-invoked skills from its skill list, so `/qc` comes from `opencode/commands/` (TUI only; `opencode run` passes it as plain text).
 
 ## Quickstart
 
 1. Open the project repo in Orca and start Claude Code or Codex in a terminal there.
 2. Run `/init-team`: it reads the repo, asks a few questions one at a time and writes `.team/config.yaml` (local, never committed).
-3. Run `/project-health`: it checks `commands.verify` against the checklist and proposes the missing checks.
+3. Run `/project-health`: it designs one automated verify gate (a script that fits the project) for `commands.verify` and CI, and proposes what is missing.
 4. Run `/orchestrator <job>`, for example `/orchestrator add CSV export to the reports page`.
 
 ## Workers and commands
@@ -73,7 +73,7 @@ Every downloaded skill a worker skill or `skills/init-team/references/config-sch
   - `team-support-engineer`: read-only ticket and production investigation.
 - **Planning** (the Orchestrator with the PO, not workers): `grill-with-docs`, `to-spec`, `to-tickets`; see `skills/orchestrator/SKILL.md`.
 - **Commands** (`/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`): sessions the PO starts and chats with directly; the Orchestrator never dispatches them.
-- **Senior commands** (`/senior-backend <job>`, `/senior-frontend <job>`; pi: `/skill:senior-backend`, Codex: `$senior-backend`): user-invoked only (`disable-model-invocation`, Codex `agents/openai.yaml`). The session builds the job itself with a fixed skill set, test-first, without Orchestrator or Reviewer. `team solo` gives it a Run, a Task and a Dispatch to its own terminal, so the dashboard tracks it as role `senior-backend`/`senior-frontend`; `team submit` completes the Task.
+- **Solution research** (`skills/researcher/references/solution-research.md`): read-only subagents the Orchestrator or Builder calls to find existing solutions; not a role, so the dashboard has no row for it.
 - **QC command** (`/qc [scope]`, user-invoked only): tests a change across function, UI/UX, API, database, performance, security and reliability, loading each area's listed skills only when that area applies, and reports reproduced findings. `team solo --role qc` tracks it as an Orca Task (role `qc`, dashboard group verify) on the current branch; `team submit` completes it.
 
 Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, `support-engineer`.
@@ -84,7 +84,6 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 - `SCRIPTS.md`: which script or `team` command to run when; `bin/check-scripts-map` keeps it complete
 - `bin/setup`: install, link and check skills and the `team` CLI
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
-- `skills/senior-*/`: senior commands
 - `opencode/commands/`: OpenCode slash commands that load the user-invoked skills
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
 - `skills/orchestrator/SKILL.md`: the Orchestrator skill; Orca commands come from the version-matched skills

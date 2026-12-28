@@ -10,9 +10,9 @@ import { teamRoot } from './roots.ts';
 export const home = homedir(),
   teams = teamRoot();
 const skills = processEnv.AGENT_SKILLS_DIR || join(home, '.agents/skills');
-/** PO-invoked senior roles: skills/<role>/SKILL.md, each session works its own Task (`team solo`). */
+/** Removed senior roles, kept so the dashboard still attributes their past Runs. */
 export const SENIOR = ['senior-backend', 'senior-frontend'];
-/** Every `team solo` role: the senior builders and qc (skills/qc, tests a branch). */
+/** Every `team solo` role, past and present: the senior builders and qc (skills/qc, tests a branch). */
 export const SOLO = [...SENIOR, 'qc'];
 export function read(path: string) {
   try {

@@ -20,7 +20,7 @@ Before doing a mechanical step by hand, look here. A step you repeat by hand tha
 | When | Run |
 |---|---|
 | New objective | `team init <feature> --objective "<text>"` |
-| PO-invoked senior or QC session needs its own Run and Task | `team solo <feature> --role <role> --goal "<text>"` |
+| PO-invoked QC session needs its own Run and Task | `team solo <feature> --role qc --goal "<text>"` |
 | Spec and tickets ready for the PO (Gate 1), or any PO decision | `team gate open <name> --material <path>`; after the answer `team gate resolve <name> --answer "<text>"`; open gates: `team gate list` |
 | Dispatch a worker on a ready ticket | `team start builder --catalog <alias> --ticket <path>` (`team spec` + `team task` + `team dispatch` in one step; use those three only to change something between them) |
 | Builder reports `implemented` (first build) | `team review --catalog <alias>` |

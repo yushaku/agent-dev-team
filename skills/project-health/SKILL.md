@@ -1,48 +1,32 @@
 ---
 name: project-health
-description: "Use when the user runs /project-health, after /init-team, or when a Reviewer reports a missing verify command. Audits a repo's mechanical checks against the checklist below and proposes the gaps to fill."
+description: "Use when the user runs /project-health, after /init-team, or when a Reviewer reports a missing verify command. Designs one automated verify gate, a script that fits the project, and proposes what is missing."
 ---
 
 # Project health
 
-A command: the PO runs it in the repo's main checkout. Read-only on code and config; writes only `.team/health.md`. Config changes need the PO's go; missing tooling becomes a Builder Task.
+Give the repo one verify gate: a committed script that decides pass or fail with no agent judgment. The PO runs this command in the main checkout.
 
-## Checklist
+## Principles
 
-What `commands.verify` must or should run. Each item passes when a command does it, the command is in `commands.verify`, and CI runs it on the base branch.
+1. **One entry point.** One command runs every check, in the project's own idiom: a `package.json` script, `make verify`, a Gradle task, `scripts/verify.sh`. Extend the one the repo has before adding another.
+2. **Same gate everywhere.** `commands.verify` holds that command and CI runs it on the base branch. Git hooks may run a fast subset of it.
+3. **Fit the project.** Derive the checks from its stack, its existing tools and what has broken before. Leave out a check that has nothing to catch here. Add a new tool only when nothing installed does the job.
+4. **Deterministic.** Non-interactive, check mode (never rewrites files), same result on a fresh checkout. Pin tool versions.
+5. **Fails loudly.** Non-zero exit on any failure, naming the check that failed. A missing tool is a failure, not a skip.
+6. **Fast.** Cheap checks first, at most 300 s on a dev machine. Slower ones move to CI only or `e2e`, with the PO's go.
+7. **Only tightens.** Never lower or remove a check to get green. On a repo with old violations, block new ones and record the existing ones in a baseline. Exceptions live in one file with a reason each.
 
-**Must** (every repo with code):
+## What to consider
 
-| ID | Check | Passes when |
-|---|---|---|
-| M1 | Format | Formatter in check mode fails on any unformatted file. |
-| M2 | Lint | Linter fails on any error. |
-| M3 | Types | Typechecker in strict mode, for typed languages. |
-| M4 | Tests | Unit tests run headless and exit non-zero on failure. |
-| M5 | Build | Production build, the way CI builds it. |
-| M6 | Secrets | Secret scan (gitleaks or equivalent) over changed files. Never switched off. |
-| M7 | Loosening | Fails on a new `eslint-disable`, `ts-ignore`/`ts-nocheck`/`ts-expect-error`, focused or skipped test, `\|\| true` in scripts or CI, `--no-verify`, TLS verification off. Prefer linter rules (`@typescript-eslint/ban-ts-comment`, `eslint-comments/no-unlimited-disable`, test-plugin no-focused/no-disabled) over a script. Allowed exceptions live in one policy file naming file, marker and reason. |
-| M8 | Parity | `commands.verify` covers every check CI runs; hooks run a fast subset of the same commands. |
-
-**Should** (when the repo has the thing):
-
-| ID | Check | Passes when |
-|---|---|---|
-| S1 | Dependency audit | Advisories at high or above fail. |
-| S2 | Migrations | Migrations applied to an empty database build the schema the code expects. |
-| S3 | Boot | The app starts and answers a health route, or its DI container composes. |
-| S4 | Dead code | Unused files, exports and dependencies fail (knip or equivalent). |
-| S5 | Spec IDs | Every `<capability> Rn|ACn` in a test name exists in `docs/product/<capability>.md` and is not on its `Retired:` line; only when `docs/product/` exists. |
-| S6 | Coverage floor | Changed files meet a floor the PO set. |
-
-Not adopted: a Sonar zero-issue gate and 100% coverage per file (cost against benefit, `research/starci-harness-gates.md`).
-
-**Every command:** non-interactive, check mode (never writes files), non-zero exit on failure, at most 300 s on a dev machine. A slower one moves to CI only or to `e2e`, with the PO's go.
+- **Nearly every repo with code:** format, lint, types, tests, production build, secret scan, and a check against loosening (new lint or type suppressions, focused or skipped tests, `|| true`, `--no-verify`).
+- **When the repo has the thing:** migrations apply to an empty database; the app boots; dependency audit; dead code; coverage floor set by the PO; spec IDs in test names exist in `docs/product/`.
 
 ## Steps
 
-1. Map each checklist item to `present`, `partial`, `missing` or `n/a` from `commands.verify`, CI and hook configs.
-2. Run `commands.verify` on a fresh checkout of `branches.base`; a red base is the first finding.
-3. Write `.team/health.md` (table, base run, proposals Must before Should) and ask the PO about the first proposal.
+1. Read the manifests, CI, hooks and `commands.verify`. List each check as `present`, `partial`, `missing` or `n/a` with the reason.
+2. Run the current gate on a fresh checkout of `branches.base`. A red base is the first finding.
+3. Write `.team/health.md`: the list, the base run, and the proposed gate (entry command, checks in order, what each catches). Ask the PO to approve it.
+4. Once approved, the script and CI change become a Builder Task through `/orchestrator`. It is done when the gate passes on a clean base and fails on a planted violation of each check it adds. Then point `commands.verify` at the entry command, with the PO's go.
 
-Read-only on code and config until the PO agrees; tooling to add becomes a Builder Task through `/orchestrator`. Never lower or remove a check.
+This session writes only `.team/health.md` and, at the end, `commands.verify`.
