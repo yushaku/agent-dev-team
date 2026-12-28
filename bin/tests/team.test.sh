@@ -284,8 +284,9 @@ check "a second fix for the same review is refused" '[ $? -ne 0 ] && grep -q "bu
 check "rereview refuses a missing fix report" '[ $? -ne 0 ] && grep -q "builder report missing" "$tmp/err"'
 printf '## Result\nimplemented\n' >"$O/reports/03-builder-r1.md"
 reviewed=$(git -C "$tmp/wt/other" rev-parse HEAD); git -C "$tmp/wt/other" commit -q --allow-empty -m "fix S1"
+echo "Review-Target: $reviewed" >>"$O/specs/02-reviewer.md" # as team review writes it
 "$team" rereview other >/dev/null 2>&1
-check "rereview lists the prior finding IDs and the fix delta" 'grep -q "Prior findings: S1 Must fix, P2 Should fix, P3 Must fix; mark each" "$O/specs/04-reviewer-r1.md" && grep -q "Fix delta: git diff ${reviewed:0:9}..HEAD" "$O/specs/04-reviewer-r1.md"' 
+check "rereview lists the prior finding IDs and the fix delta" 'grep -q "Prior findings: S1 Must fix, P2 Should fix, P3 Must fix; mark each" "$O/specs/04-reviewer-r1.md" && grep -q "Fix delta: git diff ${reviewed:0:9}..$(git -C "$tmp/wt/other" rev-parse --short HEAD)\\." "$O/specs/04-reviewer-r1.md"' 
 s=$O/specs/04-reviewer-r1.md
 check "rereview writes round 1 with both reports as Refs" '[ -f "$s" ] && grep -q "\"kind\":\"re-review\",\"round\":1" "$s" && grep -q "^Refs: .*02-reviewer.md.*03-builder-r1.md" "$s"'
 check "rereview dispatches to the Reviewer terminal" 'grep worker-start "$FAKE_LOG" | tail -1 | grep -q -- "--terminal $rterm"'

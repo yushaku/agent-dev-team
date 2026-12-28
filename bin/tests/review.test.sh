@@ -15,7 +15,10 @@ echo "$*" >>"$FAKE_LOG"
 c=$(wc -l <"$FAKE_LOG" | tr -d ' ')
 case "$1 $2" in
   "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_1"}}';;
-  "orchestration task-create") echo "{\"ok\":true,\"result\":{\"taskId\":\"task_$c\"}}";;
+  "orchestration task-create")
+    # a commit landing while the review's Task is being created
+    [ -z "${FAKE_COMMIT_IN:-}" ] || (cd "$FAKE_COMMIT_IN" && echo moved >moved.txt && git add moved.txt && git commit -qm "during task creation")
+    echo "{\"ok\":true,\"result\":{\"taskId\":\"task_$c\"}}";;
   "orchestration worker-start") echo "{\"ok\":true,\"result\":{\"dispatchId\":\"ctx_$c\",\"terminal\":\"term_$c\"}}";;
   "orchestration gate-create") echo "{\"ok\":true,\"result\":{\"gate\":{\"id\":\"gate_$c\"}}}";;
   *) echo '{"ok":true,"result":{}}';;
@@ -202,6 +205,19 @@ done <<'X'
 1. P1 resolved. a:1|settled
 X
 
+# findings in a table
+while IFS=';' read -r line want; do
+  printf '## Spec\n| ID | Severity | Status |\n|----|----|----|\n%s\n' "$line" >"$tmp/words.md"
+  got=$(findings "$tmp/words.md" | tr '\t\n' '  ')
+  check "table row: $line" '[ "$got" = "$want " ]'
+done <<'X'
+| P1 | Must fix | Work remains. |;P1 open Must fix
+| P1 | Must fix | resolved a:1 |;P1 settled Must fix
+| P1 | Must fix | not resolved |;P1 open Must fix
+| **P1** | **Must fix** | x |;P1 open Must fix
+| S2 | Should fix | x |;S2 open Should fix
+X
+
 # check-scripts-map wants whole entries
 mkdir -p "$tmp/map/bin"; cp "$(dirname "$team")/check-scripts-map" "$tmp/map/bin/"
 printf '#!/bin/sh\n' >"$tmp/map/bin/team"; : >"$tmp/map/bin/set"; chmod +x "$tmp/map/bin/"*
@@ -236,19 +252,22 @@ check "a precheck of another range keeps the review's evidence" '[ -f "$evidence
 review_report "$F/reports/03-reviewer.md" "changes requested" "- S1 Must fix. x"
 "$team" fix g >/dev/null 2>"$tmp/err"
 echo two >one.txt; git commit -qam fix; built "$F/reports/04-builder-r1.md" "S1 fixed"
-"$team" rereview g >/dev/null 2>"$tmp/err"
-P="$F/reports/05-reviewer-r1.md"; reviewed=$(git rev-parse HEAD)
-echo moved >moved.txt; git add .; git commit -qm "after dispatch"; "$team" verify g >/dev/null 2>&1
+P="$F/reports/05-reviewer-r1.md"; S5="$F/specs/05-reviewer-r1.md"; reviewed=$(git rev-parse HEAD)
+FAKE_COMMIT_IN="$repo" "$team" rereview g >/dev/null 2>"$tmp/err"
+check "rereview names one target for the spec, the range and the precheck" '[ "$(git rev-parse HEAD)" != "$reviewed" ] && grep -qx "Review-Target: $reviewed" "$S5" && grep -q "Scoped re-review round 1 at ${reviewed:0:7}.*git diff [0-9a-f]*\.\.${reviewed:0:7}" "$S5" && grep -q "^range: main\.\.\.${reviewed:0:7}" "$(grep -o "$F/logs/precheck-[^; ]*\.log" "$S5" | head -1)"'
+"$team" verify g >/dev/null 2>&1
 review_report "$P" "pass" "- S1 resolved. one.txt:1"
 "$team" submit "$P" --check >/dev/null 2>"$tmp/err"
-check "submit records the dispatched commit, not a later HEAD" 'grep -q "^Revision: $reviewed " "$P" && grep -q "HEAD moved" "$tmp/err"'
+check "submit records the review target, not a later HEAD" 'grep -q "^Revision: $reviewed " "$P" && grep -q "this review.s target" "$tmp/err"'
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
-check "accept refuses commits made while the review ran" '[ $rc -ne 0 ] && grep -q "changed since the reviewed ${reviewed:0:9}: moved.txt" "$tmp/err"'
-cp "$F/run.json" "$tmp/run.keep"; cp "$P" "$tmp/report.keep"
-jq 'del(.tasks[].dispatches[]?.head)' "$tmp/run.keep" >"$F/run.json"; sed -i.bak 's/^Revision: .*/Revision: unknown/' "$P"; rm "$P.bak"
+check "accept refuses commits made after the review target was named" '[ $rc -ne 0 ] && grep -q "changed since the reviewed ${reviewed:0:9}: moved.txt" "$tmp/err"'
+# a review dispatched before the upgrade: no Review-Target in its spec
+cp "$S5" "$tmp/spec.keep"; cp "$P" "$tmp/report.keep"; sed -i.bak '/^Review-Target: /d' "$S5"; rm "$S5.bak"
+"$team" submit "$P" --check >/dev/null 2>"$tmp/err"
+check "submit does not stamp HEAD on a review with no target" 'grep -q "^Revision: unknown" "$P"'
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
-check "accept refuses when the reviewed commit is unknown" '[ $rc -ne 0 ] && grep -q "unreviewed" "$tmp/err" && ! grep -q "Gate 2" "$F/handoff.md"'
-cp "$tmp/run.keep" "$F/run.json"; cp "$tmp/report.keep" "$P"
+check "accept refuses a review with no target" '[ $rc -ne 0 ] && grep -q "cannot tell which commit" "$tmp/err" && ! grep -q "Gate 2" "$F/handoff.md"'
+cp "$tmp/spec.keep" "$S5"; cp "$tmp/report.keep" "$P"
 
 # upgrade with ticket 02 already dispatched: order comes from routing.jsonl
 git reset -q --hard "$reviewed"
