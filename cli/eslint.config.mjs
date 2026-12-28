@@ -38,6 +38,7 @@ export default defineConfig(
     plugins: { 'unused-imports': unusedImports, sonarjs, 'import-x': importX, boundaries, unicorn },
     settings: {
       'import-x/resolver-next': [createTypeScriptImportResolver({ project: join(import.meta.dirname, 'tsconfig.json'), symlinks: false })],
+      'boundaries/root-path': import.meta.dirname,
       'boundaries/files': [
         { category: 'test', pattern: testFiles },
         { category: 'team-entry', pattern: 'main.ts' },
