@@ -331,7 +331,7 @@ FAKE_FAIL_GATE=1 "$team" accept rv >/dev/null 2>"$tmp/err"
 check "accept fails when Gate 2 cannot open, recording nothing, so a retry can complete" '[ $? -ne 0 ] && ! grep -q "Gate 2" "$V/handoff.md" && [ "$(jq "(.gates // []) | length" "$V/run.json")" = 0 ]'
 echo deliver >"$V/reports/delivery.md"
 out=$("$team" accept rv --material "$V/reports/delivery.md" 2>&1)
-check "accept runs verify, records Gate 2 and sets the board" 'grep -q "verify ok: test -f a.txt" <<<"$out" && grep -q "| pass. clean | .* | Gate 2 (PO)$" "$V/handoff.md" && grep -q "^- Stage: Gate 2 pending" "$V/handoff.md" && grep "worktree set" "$FAKE_LOG" | tail -1 | grep -q in-review'
+check "accept runs verify, records Gate 2 and sets the board" 'grep -q "verify ok (reused): test -f a.txt" <<<"$out" && grep -q "| pass. clean | .* | Gate 2 (PO)$" "$V/handoff.md" && grep -q "^- Stage: Gate 2 pending" "$V/handoff.md" && grep "worktree set" "$FAKE_LOG" | tail -1 | grep -q in-review'
 check "accept opens Gate 2 as an Orca gate on the review Task with the report as material" 'grep -q "orchestration gate-create --task task_[0-9]* --question \[gate2\] .*(material: .*reports/" "$FAKE_LOG" && jq -e ".gates[0] | .name==\"gate2\" and .status==\"open\"" "$V/run.json" >/dev/null'
 check "accept takes the delivery document as the Gate 2 material" 'jq -e ".gates[0].material == \"$V/reports/delivery.md\"" "$V/run.json" >/dev/null'
 rows=$(grep -c "| Gate 2 (PO)$" "$V/handoff.md")

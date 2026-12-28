@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Tests for the review rounds of bin/team: precheck, findings by ID, base per ticket, accept at the reviewed
+# revision. Fake orca, scratch git repo. Run: bash bin/tests/review.test.sh
+set -uo pipefail
+team="$(cd "$(dirname "$0")" && pwd)/../team"
+tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/review-test.XXXXXX")" && pwd -P) && [ -n "$tmp" ] || { echo "review.test: no scratch dir" >&2; exit 2; }
+trap 'rm -rf "$tmp"' EXIT
+fails=0; n=0
+check() { n=$((n+1)); if eval "$2"; then echo "ok $n - $1"; else fails=$((fails+1)); echo "not ok $n - $1"; echo "  $2"; fi; }
+
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/orca" <<'X'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_LOG"
+c=$(wc -l <"$FAKE_LOG" | tr -d ' ')
+case "$1 $2" in
+  "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_1"}}';;
+  "orchestration task-create") echo "{\"ok\":true,\"result\":{\"taskId\":\"task_$c\"}}";;
+  "orchestration worker-start") echo "{\"ok\":true,\"result\":{\"dispatchId\":\"ctx_$c\",\"terminal\":\"term_$c\"}}";;
+  "orchestration gate-create") echo "{\"ok\":true,\"result\":{\"gate\":{\"id\":\"gate_$c\"}}}";;
+  *) echo '{"ok":true,"result":{}}';;
+esac
+X
+# fake gitleaks: a leak when secret.txt exists
+cat >"$tmp/bin/gitleaks" <<'X'
+#!/usr/bin/env bash
+[ -f secret.txt ] || exit 0
+printf 'Finding: REDACTED\nFile:        secret.txt\nLine:        1\n'; exit 9
+X
+chmod +x "$tmp/bin/"*
+export PATH="$tmp/bin:$PATH" TEAM_ORCA_BIN="$tmp/bin/orca" FAKE_LOG="$tmp/orca.log" CLAUDE_CONFIG_DIR="$tmp/claude" AGENT_SKILLS_DIR=/skills
+repo="$tmp/repo"; mkdir -p "$repo/.team" "$repo/tests"; : >"$FAKE_LOG"; cd "$repo"
+git init -q -b main; git config user.email t@example.com; git config user.name T
+printf 'assert 1\nassert 2\nassert 3\n' >tests/a.test.js; echo x >tests/old.test.js; echo base >shared.txt
+echo .team >.git/info/exclude; git add .; git commit -qm init
+cat >.team/config.yaml <<'X'
+branches:
+  base: main
+commands:
+  verify:
+    - "true"
+models:
+  catalog:
+    w: {agent: claude, model: m, effort: low}
+    t: {agent: codex, model: m, effort: high}
+  tiers:
+    work: [w]
+    top: [t]
+X
+git switch -q -c feat/f
+"$team" init f --objective "Two tickets" --here >/dev/null 2>"$tmp/err" || cat "$tmp/err"
+F="$repo/.team/f"
+for i in 01 02; do printf '# %s\n\n- [ ] [Builder] behaviour %s\n' $i $i >"$F/issues/$i-t.md"; done
+report() { # file verdict standards spec
+  printf 'Role: reviewer\nWorkspace: %s (branch feat/f)\nRevision: %s (clean)\n\n## Result\n%s\n## Evidence\nx\n## Standards\n%s\n## Spec\n%s\n' "$repo" "$(git rev-parse HEAD)" "$2" "$3" "$4" >"$1"; }
+built() { printf 'Role: builder\nWorkspace: %s (branch feat/f)\nRevision: x\n\n## Result\nimplemented\n## Evidence\nx\n## Findings\n%s\n' "$repo" "${2:-none}" >"$1"; }
+
+# Both tickets exist as Tasks before the first review, as in a planned Run.
+"$team" start f builder --catalog w --ticket "$F/issues/01-t.md" --selection x >/dev/null 2>&1
+s2=$("$team" spec f builder --catalog w --ticket "$F/issues/02-t.md" --selection x)
+t2=$("$team" task f "$s2" 2>/dev/null)
+echo one >one.txt; git add .; git commit -qm "ticket 1"; built "$F/reports/01-builder.md"
+"$team" review f --catalog t >/dev/null 2>"$tmp/err"
+R1="$F/specs/03-reviewer.md"
+check "the first review starts at the base branch and gets the precheck log" 'grep -q "Review main\.\.\." "$R1" && grep -q "^Refs: .*logs/precheck-$(git rev-parse --short=12 HEAD).log" "$R1"'
+check "precheck lists the ticket criteria" 'grep -q "^criterion: \[Builder\] behaviour 01$" "$F/logs/precheck-$(git rev-parse --short=12 HEAD).log"'
+
+# findings and the verdict
+P="$F/reports/03-reviewer.md"
+report "$P" "pass" "No findings." "- **SP-01 · Must fix · Broken.** one.txt:1"
+"$team" submit "$P" --check 2>"$tmp/err"; rc=$?; check "submit refuses pass with an open Must fix" '[ $rc -ne 0 ] && grep -q "pass with open Must fix findings: SP-01" "$tmp/err"'
+report "$P" "changes requested" "- S1 Should fix. x" "No findings."
+"$team" submit "$P" --check 2>"$tmp/err"; check "submit refuses changes requested for Should fix alone" 'grep -q "without an open Must fix" "$tmp/err"'
+report "$P" "changes requested" "- S1 naming. x" "- P1 Must fix. y"
+"$team" submit "$P" --check 2>"$tmp/err"; check "submit refuses a finding without a severity" 'grep -q "without a severity: S1" "$tmp/err"'
+report "$P" "changes requested" "- S1 Should fix. x
+- **S2 Must fix.** Closed files leak" "- **SP-01 · Must fix · Broken.** one.txt:1
+- SP-02 (Must fix) resolved at a:1"
+"$team" submit "$P" --check >/dev/null 2>"$tmp/err"; check "submit accepts a consistent report" '[ ! -s "$tmp/err" ]'
+
+"$team" fix f >/dev/null 2>"$tmp/err"
+B="$F/reports/04-builder-r1.md"
+check "fix picks the reviewed Task and prefills one line per open finding" 'grep -q "^FILL: SP-01 Must fix: fixed" "$B" && grep -q "^FILL: S2 Must fix" "$B" && grep -q "^OPTIONAL: S1 Should fix" "$B" && ! grep -q "SP-02" "$B"'
+echo two >one.txt; git commit -qam "fix"; (cd "$repo" && "$team" verify f >/dev/null 2>&1)
+built "$B" "SP-01 fixed"
+"$team" submit "$B" --check 2>"$tmp/err"; check "submit refuses a fix that leaves a Must fix unanswered" 'grep -q "not answered under ## Findings: S2 " "$tmp/err"'
+built "$B" "SP-01 fixed
+S2 rejected: no handle is opened"
+check "submit accepts a fix that answers each Must fix" '"$team" submit "$B" --check >/dev/null 2>&1'
+"$team" rereview f >/dev/null 2>"$tmp/err"
+RR="$F/reports/05-reviewer-r1.md"
+check "rereview hands over every ID format and prefills them per axis" 'grep -q "Prior findings: S1 Should fix, S2 Must fix, SP-01 Must fix; mark each" "$F/specs/05-reviewer-r1.md" && [ "$(section() { awk -v h="## $1" "\$0==h{f=1;next} f&&/^## /{exit} f" "$RR"; }; section Standards | grep -c "^FILL: - S")" = 2 ] && grep -q "^FILL: - SP-01 Must fix: resolved or not" "$RR"'
+report "$RR" "pass" "- S1 and S2 are resolved. a:1" "No findings."
+"$team" submit "$RR" --check 2>"$tmp/err"; check "submit refuses a re-review that skips a prior finding" 'grep -q "prior findings not marked: SP-01 " "$tmp/err"'
+report "$RR" "blocked" "No findings." "No findings."
+check "a blocked re-review need not mark the prior findings" '"$team" submit "$RR" --check >/dev/null 2>&1'
+check "a re-review loads only the team-reviewer skill" 'grep -qx "Skills: /skills/team-reviewer/SKILL.md first" "$F/specs/05-reviewer-r1.md"'
+extra=$("$team" spec f reviewer --catalog t --kind re-review --round 1 --goal g --scope s --selection x --skill /x/SKILL.md)
+check "a re-review adds the --skill extras" 'grep -qx "Skills: /skills/team-reviewer/SKILL.md first; /x/SKILL.md" "$extra"'; rm "$extra"
+check "a first review loads code-review too" 'grep -q "^Skills: .*/skills/code-review/SKILL.md" "$R1"'
+report "$RR" "pass" "- S1 and S2 are resolved. a:1" "- SP-01 Must fix: resolved. one.txt:1"
+check "submit accepts a re-review that marks each" '"$team" submit "$RR" --check >/dev/null 2>&1'
+passed=$(git rev-parse --short HEAD)
+
+# second ticket: the Task was created first but is dispatched last
+# a run.json written before Dispatches were numbered
+jq 'del(.tasks[].dispatches[]?.n)' "$F/run.json" >"$tmp/run.json" && cp "$tmp/run.json" "$F/run.json"
+"$team" dispatch f "$t2" --catalog w >/dev/null 2>"$tmp/err"
+echo b >two.txt; git add .; git commit -qm "ticket 2"; built "$F/reports/02-builder.md"
+"$team" review f --catalog t >/dev/null 2>"$tmp/err"
+R2="$F/specs/06-reviewer.md"
+check "review takes the last dispatched build, not the last created Task (old run.json)" 'grep -q "^Ticket: $F/issues/02-t.md" "$R2"'
+check "review of the next ticket starts at the last passed revision" 'grep -q "Review $passed\.\.\." "$R2" && ! grep -q "Also in this range" "$R2"'
+
+s3=$("$team" spec f builder --catalog w --goal g --scope s --selection x)
+check "Peers names only the latest Dispatch of each role" '[ "$(grep "^Peers:" "$s3" | grep -o " builder " | wc -l | tr -d " ")" = 1 ] && [ "$(grep "^Peers:" "$s3" | grep -o " reviewer " | wc -l | tr -d " ")" = 1 ] && grep -q "^Peers: .*$t2 builder dispatch:ctx_" "$s3"'
+rm "$s3"
+
+# accept only what was reviewed
+report "$F/reports/06-reviewer.md" "pass" "No findings." "No findings."
+echo late >late.txt; git add .; git commit -qm late
+"$team" accept f >/dev/null 2>"$tmp/err"; rc=$?
+check "accept refuses files changed since the review" '[ $rc -ne 0 ] && grep -q "changed since the reviewed .*: late.txt" "$tmp/err" && ! grep -q "Gate 2" "$F/handoff.md"'
+echo dirt >dirt.txt; "$team" accept f --unreviewed x >/dev/null 2>"$tmp/err"; rc=$?; rm dirt.txt
+check "accept refuses uncommitted changes" '[ $rc -ne 0 ] && grep -q "uncommitted changes" "$tmp/err"'
+sed -i.bak "s|^    - \"true\"|    - \"echo run >>$tmp/verify.count\"|" .team/config.yaml; rm .team/config.yaml.bak
+"$team" verify f >/dev/null 2>&1
+out=$("$team" accept f --unreviewed "release note only" 2>&1)
+check "accept reuses the green verify log at the same clean HEAD" '[ "$(wc -l <"$tmp/verify.count" | tr -d " ")" = 1 ] && grep -q "^verify ok (reused): echo run" <<<"$out"'
+check "accept --unreviewed records the reason" 'grep -q "Gate 2 (PO); unreviewed since [0-9a-f]*: release note only$" "$F/handoff.md"'
+
+# verify commands: a waits (up to 5s) for b, so they pass only when run at the same time
+cp .team/config.yaml "$tmp/config.keep"
+cat >"$tmp/a.sh" <<X
+echo a-start; i=0; while [ ! -f "$tmp/b.ran" ]; do i=\$((i+1)); [ \$i -lt 50 ] || exit 1; sleep 0.1; done; echo a-end
+X
+cat >"$tmp/b.sh" <<X
+echo b-start; : >"$tmp/b.ran"; echo b-end
+X
+verify_cfg() { rm -f "$tmp/b.ran"; printf 'commands:\n  parallel: %s\n  verify:\n    - "sh %s"\n    - "sh %s"\n%s' "$1" "$tmp/a.sh" "$tmp/b.sh" "$2" >.team/config.yaml; }
+log="$F/logs/verify-$(git rev-parse --short=12 HEAD).log"
+verify_cfg true ""; out=$("$team" verify f 2>&1); rc=$?
+want=$(printf '$ sh %s\na-start\na-end\n# ok: sh %s\n$ sh %s\nb-start\nb-end\n# ok: sh %s\n# result: ok' "$tmp/a.sh" "$tmp/a.sh" "$tmp/b.sh" "$tmp/b.sh")
+check "parallel verify runs the commands at once and keeps each output whole" '[ $rc = 0 ] && [ "$(cat "$log")" = "$want" ] && [ "$(grep -c "^verify ok: sh " <<<"$out")" = 2 ]'
+verify_cfg true '    - "false"
+'; out=$("$team" verify f 2>&1); rc=$?
+check "one failure fails a parallel verify" '[ $rc != 0 ] && grep -q "^verify FAILED: false" <<<"$out" && [ "$(tail -1 "$log")" = "# result: failed" ] && [ "$(grep -c "^# ok: " "$log")" = 2 ]'
+verify_cfg false ""; out=$("$team" verify f 2>&1); rc=$?
+check "verify runs one command at a time by default" '[ $rc != 0 ] && grep -q "^verify FAILED: sh $tmp/a.sh" <<<"$out"'
+cp "$tmp/config.keep" .team/config.yaml
+
+# precheck rules
+clean=$("$team" precheck f --base main); rc=$?
+check "precheck passes a clean range" '[ $rc = 0 ] && grep -q "^precheck: 0 must, 0 look" <<<"$clean"'
+git switch -q main; echo main >shared.txt; git commit -qam "main moves"; git switch -q feat/f; echo mine >shared.txt
+echo rule >AGENTS.md; echo key >secret.txt; printf 'assert 1\nit.only("x")\nassert 9\n' >tests/a.test.js; git rm -q tests/old.test.js
+printf 'a\n<<<<<<< HEAD\nb\n' >c.txt; echo '{}' >package.json; head -c 1100000 /dev/zero | tr '\0' x >big.txt
+echo 'use it.only( to focus' >notes.md
+git add .; git commit -qm "wip: all"
+out=$("$team" precheck f --base main); rc=$?
+check "precheck exits 1 on must lines" '[ $rc = 1 ]'
+for l in "must: agent instructions changed: AGENTS.md" "must: possible secret: secret.txt:1" "must: conflict marker: c.txt:2" \
+  "look: deleted test file: tests/old.test.js" "look: fewer assertions: tests/a.test.js (-2 +1)" \
+  "look: skip or lint-off marker: tests/a.test.js:2:" "look: check config changed: package.json" \
+  "look: large file: big.txt" "look: conflicts with main: shared.txt"; do
+  check "precheck reports $l" 'grep -qF "$l" <<<"$out"'; done
+check "precheck reports wip commits" 'grep -q "^look: commit to squash: [0-9a-f]* wip: all" <<<"$out"'
+check "precheck ignores markers in docs" '! grep -q "notes.md" <<<"$out"'
+out=$("$team" precheck f --base HEAD)
+check "precheck names an empty range" 'grep -q "^must: no changes in the range" <<<"$out"'
+check "precheck refuses a bad base" '! "$team" precheck f --base nope 2>/dev/null'
+
+echo "1..$n"; [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -40,10 +40,12 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
       spec's tier (a launch or account failure); stop the failed Dispatch first.
   start [feature] <spec|role> [spec flags] [task flags] [dispatch flags]
       With a role: spec + task + dispatch in one step (spec removed if the Task is refused).
-  review [feature] --catalog A [--tier T] [--read-as V] [--selection T] [--constraint|--ref|--skill X]...
+  review [feature] --catalog A [--tier T] [--base REF] [--read-as V] [--selection T] [--constraint|--ref|--skill X]...
       After an "implemented" build: the review of base..HEAD on a new Reviewer (catalog is the
       Orchestrator's routing choice), the Builder's ticket and report as Ref; records the build
-      as processed in handoff.md.
+      as processed in handoff.md. Base is the last passed review's revision while it is still in
+      the branch, else the base branch (--base overrides); every build since then is included.
+      Runs precheck first and hands its log to the Reviewer (rereview too).
   fix [feature] [--cause C] [--round N] [--read-as V] [--selection T] [--constraint|--ref|--skill X]...
       After a "changes requested" review: fix round N (review round + 1) on the same Builder,
       same ticket, the review report as Ref; records the review as processed in handoff.md.
@@ -52,11 +54,18 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
   rereview [feature] [--read-as V] [--selection T] [--constraint|--ref|--skill X]...
       After a fix round: scoped re-review of round N on the same Reviewer, with the prior review
       and the fix report as Refs; records the fix as processed in handoff.md.
-  accept [feature] [--read-as V] [--material PATH]
-      After a "pass" review: run commands.verify in the workspace (log in logs/), record the
-      review as processed, set handoff Stage to Gate 2 pending and the board to in-review, and
+  precheck [feature] [--base REF]
+      Mechanical review checks of base...HEAD, logged as logs/precheck-<sha>.log. "must:" lines
+      (empty diff, conflict markers, AGENTS.md/CLAUDE.md changed, secrets) exit 1; "look:" lines
+      need judgment (deleted tests, fewer assertions, skip or lint-off markers, check config,
+      wip commits, large files, conflicts with the base branch). Lists the ticket criteria.
+  accept [feature] [--read-as V] [--material PATH] [--unreviewed REASON]
+      After a "pass" review: verify (as team verify --reuse: a green log at the same clean HEAD
+      counts), record the review as processed, set handoff Stage to Gate 2 pending and the board to in-review, and
       open the gate2 Orca gate with the review report as material (--material PATH: the delivery
-      document instead). Refused while a gate2 is open with other material.
+      document instead). Refused while a gate2 is open with other material, with uncommitted
+      changes, or when files changed since the reviewed Revision (--unreviewed records why that
+      is fine, for example a merge of the base branch).
   gate [feature] open <NAME> --material PATH [--question TEXT] [--task ID] [--options JSON]
   gate [feature] resolve <NAME|gate-id> --answer TEXT
   gate [feature] list
@@ -86,8 +95,8 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
       on no remote branch and not in target (ask the PO), wip commits with their live lines.
   verify [feature] [--reuse]
       Worker side: commands.verify in the workspace, logged as logs/verify-<sha>.log with the result
-      per command (serial: true waits for other verifies). --reuse keeps a green log at the same
-      clean HEAD. Uncommitted changes log as -dirty and do not count for submit.
+      per command (serial: true waits for other verifies; parallel: true runs the commands
+      at the same time). --reuse keeps a green log at the same clean HEAD. Uncommitted changes log as -dirty and do not count for submit.
   solo <feature> --role senior-backend|senior-frontend|qc --goal TEXT [--scope TEXT] [--branch B]
        [--base REF] [--worktree]
       PO-invoked session working its own Task: init (current checkout, switched off the base
@@ -97,7 +106,9 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
   submit <report> [--summary <text>] [--check] [--from <orca_session_id:...>]
       Worker side: check the prefilled report (FILL lines, verdict word first, Evidence, Reviewer
       Standards/Spec, Builder "implemented" on a clean tree, a green team verify log at HEAD for
-      implemented and pass), record Revision, then send worker_done
+      implemented and pass; Reviewer: every finding has a severity, every prior finding is marked,
+      pass has no open Must fix and changes requested has one; Builder fix: every Must fix is
+      answered under Findings), record Revision, then send worker_done
       (outcome failed only for blocked/failed). --check validates without sending.
       Senior roles: builder checks, then the Task is set completed (implemented) or failed
       (failed); partial and blocked keep it in progress for the next team solo. The report is
@@ -513,8 +524,12 @@ check_review_session() { # state role terminal: a Reviewer never runs in a Build
   [ "$n" = 0 ] || die "Reviewer terminal $3 is a Builder's session; the Reviewer needs its own session"
 }
 
-last_of_role() { # state role -> task id of the role's latest Task with a Dispatch
-  jq -r --arg r "$2" '[.tasks | to_entries[] | select(.value.role==$r and (.value.dispatches|length)>0) | .key] | last // empty' <<<"$1"
+# Tasks in Dispatch order (.n), not creation order: tickets are often all created up front and dispatched
+# one by one between review rounds. Dispatches recorded without .n sort first, in creation order.
+BY_DISPATCH='[.tasks | to_entries | to_entries[] | {i:.key, key:.value.key, value:.value.value}]
+  | sort_by([(.value.dispatches[-1].n // 0), .i])'
+last_of_role() { # state role -> task id of the role's latest dispatched Task
+  jq -r --arg r "$2" "$BY_DISPATCH"' | map(select(.value.role==$r and (.value.dispatches|length)>0) | .key) | last // empty' <<<"$1"
 }
 
 # ---------- commands ----------
@@ -640,11 +655,13 @@ cmd_spec() {
   local wpath wbranch run log peers verify serial skills
   wpath=$(jq -r .workspace.path <<<"$st"); wbranch=$(jq -r .workspace.branch <<<"$st")
   run=$(jq -r .run <<<"$st"); log=$(jq -r .routingLog <<<"$st")
-  peers=$(jq -r '[.tasks | to_entries[] | "\(.key) \(.value.role) dispatch:\(.value.dispatches[-1].id // "none")"] | join("; ")' <<<"$st")
+  peers=$(jq -r "$BY_DISPATCH"' | map(select(.value.dispatches|length>0))
+    | reduce .[] as $e ({}; .[$e.value.role] = "\($e.key) \($e.value.role) dispatch:\($e.value.dispatches[-1].id)")
+    | [.[]] | join("; ")' <<<"$st")
   verify=$(cfg '.commands.verify // [] | if type=="array" then join("; ") else tostring end')
   serial=$(cfg '.commands.serial // empty')
   skills="$SKILLS_DIR/team-$role/SKILL.md first"
-  case $role in reviewer) skills="$skills; $SKILLS_DIR/code-review/SKILL.md; $SKILLS_DIR/anti-ai/SKILL.md";; esac
+  [ "$role" != reviewer ] || [ "$kind" = re-review ] || skills="$skills; $SKILLS_DIR/code-review/SKILL.md; $SKILLS_DIR/anti-ai/SKILL.md"
   local x; for x in ${extra_s[@]+"${extra_s[@]}"}; do skills="$skills; $x"; done
   local constraints="Finish: the report at Output is prefilled; replace its FILL lines, then run \`$TEAM_BIN submit <Output path>\`. It checks the report and sends worker_done for you: do not send worker_done yourself. Worker communication: the Orchestrator via ask/reply. Browser: Orca via orca-cli only."
   constraints="$constraints$(cfg '[
@@ -793,9 +810,10 @@ cmd_dispatch() {
         model:(if $m=="" then null else $m end), effort:(if $e=="" then null else $e end)}' >>"$log"
   fi
   st=$(jq --arg t "$task_id" --arg d "$d" --arg term "$r_term" --arg a "$r_agent" \
-    '.tasks[$t].dispatches |= ((map(select(.id != $d))) + [{id:$d, terminal:$term, agent:$a}])' <<<"$st")
+    '(([.tasks[].dispatches[]?.n // 0] | max // 0) + 1) as $n
+     | .tasks[$t].dispatches |= ((map(select(.id != $d))) + [{id:$d, terminal:$term, agent:$a, n:$n}])' <<<"$st")
   save_state "$feature" "$st"
-  write_skeleton "$(report_of "$spec")" "$role" "$run" "$task_id" "$d" "$(jq -r .workspace.path <<<"$st")" "$(jq -r .workspace.branch <<<"$st")"
+  write_skeleton "$(report_of "$spec")" "$role" "$run" "$task_id" "$d" "$(jq -r .workspace.path <<<"$st")" "$(jq -r .workspace.branch <<<"$st")" "$spec"
   mark dispatch "$run" task "$task_id" dispatch "$d"
   jq -c --arg t "$task_id" '{task:$t, dispatch:.dispatchId, terminal, next}' <<<"$res"
 }
@@ -973,10 +991,58 @@ verdicts_of() {
   esac
 }
 
-# write_skeleton path role run task dispatch workspace branch: the report the worker fills in. A report
+# findings <review report>: "ID<tab>open|held|settled<tab>Must fix|Should fix|-" per finding line under
+# Standards and Spec. Reads "- P1 Must fix. ...", "- **SP-01 · Must fix · Not resolved.**", "- P1 (Must fix)
+# resolved at ...", "- P2 and P3 remain resolved". Status words count only next to the ID or severity, so
+# "P1 Must fix. The closed gate ..." stays open.
+findings() {
+  [ -f "$1" ] || return 0
+  LC_ALL=C awk '
+    function sev(t) { return t ~ /^must fix/ ? "Must fix" : t ~ /^should fix/ ? "Should fix" : "" }
+    function trim(t) { sub(/^[^a-z]+/, "", t); return t }
+    function status(t) {
+      if (t ~ /unresolved|not (yet )?resolved|partially|still open|remains? open|reopened/) return "open"
+      if (t ~ /on hold/) return "held"
+      if (t ~ /resolved|closed|withdrawn/) return "settled"
+      return "open"
+    }
+    /^## / { on = ($0 == "## Standards" || $0 == "## Spec"); next }
+    !on { next }
+    {
+      l = $0; sub(/^[-*]?[ \t]*(\*\*)?/, "", l); n = 0
+      while (match(l, /^(STD|SPEC|ST|SP|S|P)-?[0-9]+/)) {
+        ids[++n] = substr(l, 1, RLENGTH); l = substr(l, RLENGTH + 1)
+        if (l !~ /^(,| and|, and) *(STD|SPEC|ST|SP|S|P)-?[0-9]/) break
+        sub(/^(, and|,| and) */, "", l)
+      }
+      if (!n || l ~ /^[A-Za-z0-9_-]/) next
+      t = trim(tolower(l)); v = sev(t)
+      if (v != "") {               # severity first: a status may follow, unless a sentence starts there
+        t = substr(t, length(v) + 1)
+        if (t ~ /^\./) s = "open"
+        else { t = trim(t); s = (t ~ /^(remains? |now |still |partially |not |on |un|re)?(yet )?(resolved|closed|withdrawn|hold|opened|open)/) ? status(substr(t, 1, 24)) : "open" }
+      } else {                     # status first, severity may follow in the same sentence
+        t = substr(t, 1, 60); m = match(t, /(must|should) fix/)
+        if (m) { v = sev(substr(t, m)); t = substr(t, 1, m - 1) } else v = "-"
+        sub(/\.( |\*|$).*/, "", t); s = status(t)
+      }
+      for (i = 1; i <= n; i++) print ids[i] "\t" s "\t" v
+    }' "$1"
+}
+spec_kind() { spec_line "$1" Measurement | jq -r '.kind // empty' 2>/dev/null || true; }
+prior_review() { # fix or re-review spec -> the review report it answers (first Reviewer report in Refs)
+  local b; case $(spec_kind "$1") in fix|re-review) ;; *) return 0;; esac
+  b=$(spec_line "$1" Refs | grep -oE '[0-9]+-reviewer[^/; ]*\.md' | head -1 || true)
+  b="$(dirname "$(dirname "$1")")/reports/$b"; [ ! -f "$b" ] || echo "$b"
+}
+
+# write_skeleton path role run task dispatch workspace branch [spec]: the report the worker fills in; a
+# fix or re-review lists the prior findings to answer. A report
 # a worker already wrote at that path (an earlier Dispatch) is kept as <name>-<its dispatch>.md.
 write_skeleton() {
-  local path=$1 role=$2 v; v=$(verdicts_of "$role" | sed 's/|/, /g')
+  local path=$1 role=$2 v prior="" open=""; v=$(verdicts_of "$role" | sed 's/|/, /g')
+  [ -z "${8:-}" ] || prior=$(prior_review "$8")
+  [ -z "$prior" ] || open=$(findings "$prior" | awk -F'\t' '$2 != "settled"')
   mkdir -p "$(dirname "$path")"
   if report_written "$path"; then
     local old; old=$(spec_line "$path" Dispatch); old=${old:-previous}
@@ -1005,15 +1071,19 @@ write_skeleton() {
     case $role in
       reviewer)
         echo "## Standards"
-        echo "FILL: findings S1.. (Must fix or Should fix, file:line, impact, evidence; tags mechanical/recurring), or \"No findings.\" Re-review: each prior ID resolved or not."
+        skeleton_prior S "$open"
+        echo "FILL: one line per finding: \"- S1 Must fix. file:line, impact, evidence\" (or Should fix; tags mechanical/recurring), or \"No findings.\""
         echo "## Spec"
-        echo "FILL: findings P1.. quoting the violated ticket/spec line, or \"No findings.\"";;
+        skeleton_prior P "$open"
+        echo "FILL: one line per finding: \"- P1 Must fix. ...\" quoting the violated ticket/spec line, or \"No findings.\"";;
       qc)
         echo "## Findings"
         echo "FILL: Q1.. blockers first: area, severity, steps, expected/actual, evidence, cause file:line, proposed fix and test; suspects marked; or \"No findings.\""
         echo "## Human review"; echo "FILL: at most five diff spots where human judgment adds the most, each with the reason.";;
       builder|senior-*)
-        echo "## Findings"; echo "OPTIONAL: fix rounds: each finding ID with its fix commit or evidence-based rejection."
+        echo "## Findings"
+        if [ -n "$open" ]; then awk -F'\t' '$2 == "open" { print ($3 == "Should fix" ? "OPTIONAL: " : "FILL: ") $1 " " $3 ": fixed in <commit> with its test, or rejected with evidence" }' <<<"$open"
+        else echo "OPTIONAL: fix rounds: each finding ID with its fix commit or evidence-based rejection."; fi
         echo "## Changed paths"; echo "OPTIONAL: paths changed."
         echo "## Commit body"; echo "OPTIONAL: when committing or delivering.";;
       *)
@@ -1021,6 +1091,12 @@ write_skeleton() {
     esac
     echo "## Leftovers"; echo "OPTIONAL: open risks and human steps."
   } >"$path"
+}
+
+skeleton_prior() { # S|P findings-tsv: one line per prior finding of that axis (S*: Standards, SP*/P*: Spec)
+  [ -n "$2" ] || return 0
+  awk -F'\t' -v a="$1" '{ x = ($1 ~ /^S(T|TD)?-?[0-9]/) ? "S" : "P" }
+    x == a { print "FILL: - " $1 " " $3 ": resolved or not resolved, file:line, evidence" }' <<<"$2"
 }
 
 section() { awk -v h="## $2" '$0==h{f=1;next} f&&/^## /{exit} f' "$1"; }
@@ -1058,6 +1134,28 @@ cmd_submit() {
     local need="Standards Spec"; [ "$role" = reviewer ] || need=Findings
     for w in $need; do
       [ -n "$(section "$path" "$w" | tr -d '[:space:]')" ] || errs+=("## $w is missing or empty (write \"No findings.\" for a clean axis)"); done
+  fi
+
+  # Findings: what the next round reads by ID must be there and agree with the verdict.
+  local prior="" sp; sp="$(dirname "$(dirname "$path")")/specs/$(basename "$path")"
+  [ ! -f "$sp" ] || prior=$(prior_review "$sp")
+  if [ "$role" = reviewer ] && [[ "$ok" == pass || "$ok" == "changes requested" ]]; then
+    local fnd miss must; fnd=$(findings "$path")
+    miss=$(awk -F'\t' '$2 == "open" && $3 == "-" { print $1 }' <<<"$fnd" | paste -sd, -)
+    [ -z "$miss" ] || errs+=("findings without a severity: $miss (write \"- ${miss%%,*} Must fix. ...\" or Should fix; or resolved)")
+    must=$(awk -F'\t' '$2 == "open" && $3 == "Must fix" { print $1 }' <<<"$fnd" | paste -sd, -)
+    [ "$ok" != pass ] || [ -z "$must" ] || errs+=("verdict pass with open Must fix findings: $must")
+    [ "$ok" != "changes requested" ] || [ -n "$must" ] \
+      || errs+=("verdict changes requested without an open Must fix finding under Standards or Spec (\"- S1 Must fix. ...\"); Should fix alone is a pass")
+    if [ -n "$prior" ]; then
+      miss=$(awk -F'\t' 'NR == FNR { seen[$1] = 1; next } $2 != "settled" && !($1 in seen) { print $1 }' <(echo "$fnd") <(findings "$prior") | paste -sd, -)
+      [ -z "$miss" ] || errs+=("prior findings not marked: $miss (one line each: \"- ${miss%%,*} resolved. file:line\" or \"not resolved\"; from $prior)")
+    fi
+  elif [ "$role:$ok" = builder:implemented ] && [ -n "$prior" ]; then
+    local id fsec; fsec=$(section "$path" Findings); miss=""
+    for id in $(findings "$prior" | awk -F'\t' '$2 == "open" && $3 == "Must fix" { print $1 }'); do
+      grep -qwF -- "$id" <<<"$fsec" || miss="$miss${miss:+,}$id"; done
+    [ -z "$miss" ] || errs+=("Must fix findings not answered under ## Findings: $miss (fix commit, or rejection with evidence; from $prior)")
   fi
 
   local rev=""
@@ -1218,7 +1316,7 @@ cmd_retry() {
 
 # ---------- review rounds ----------
 
-task_index() { jq -r --arg t "$2" '[.tasks | keys_unsorted[]] | index($t)' <<<"$1"; }
+task_index() { jq -r --arg t "$2" "$BY_DISPATCH"' | map(.key) | index($t)' <<<"$1"; }
 report_of() { spec_line "$1" Output | sed -E 's/[; (].*//'; }
 spec_round() { spec_line "$1" Measurement | jq -r '.round // 0' 2>/dev/null || echo 0; }
 work_args() { # spec -> the --ticket or --goal/--scope flags that spec was written with, one per line
@@ -1273,31 +1371,152 @@ npm_cache_env() {
 }
 
 # run_verify dir log: commands.verify in dir, all output to log; prints one line per command.
+# commands.parallel: true runs them at the same time, each into its own file, so the log keeps each
+# command's output whole and in config order.
 run_verify() {
-  local dir=$1 log=$2 c ok=0 n=0 nc
+  local dir=$1 log=$2 c ok=0 n=0 nc i rc par="" cmds=() pids=()
   nc=$(npm_cache_env "$dir" || true); [ -z "$nc" ] || { export npm_config_cache=$nc; echo "verify: default npm cache not writable, using $nc"; }
   : >"$log"
-  while IFS= read -r c; do
-    [ -n "$c" ] || continue; n=$((n+1))
+  while IFS= read -r c; do [ -z "$c" ] || cmds+=("$c"); done < <(cfg '.commands.verify // [] | if type=="array" then .[] else . end')
+  n=${#cmds[@]}
+  if [ "$(cfg '.commands.parallel // false')" = true ]; then
+    par=$(mktemp -d "${TMPDIR:-/tmp}/team-verify.XXXXXX")
+    for ((i = 0; i < n; i++)); do (cd "$dir" && sh -c "${cmds[i]}") >"$par/$i" 2>&1 & pids+=($!); done
+  fi
+  for ((i = 0; i < n; i++)); do
+    c=${cmds[i]}; rc=0
     echo "\$ $c" >>"$log"
-    if (cd "$dir" && sh -c "$c") >>"$log" 2>&1; then echo "verify ok: $c"; echo "# ok: $c" >>"$log"
+    if [ -n "$par" ]; then wait "${pids[i]}" || rc=$?; cat "$par/$i" >>"$log"
+    else (cd "$dir" && sh -c "$c") >>"$log" 2>&1 || rc=$?; fi
+    if [ $rc = 0 ]; then echo "verify ok: $c"; echo "# ok: $c" >>"$log"
     else echo "verify FAILED: $c (log $log)"; echo "# FAILED: $c" >>"$log"; ok=1; fi
-  done < <(cfg '.commands.verify // [] | if type=="array" then .[] else . end')
+  done
+  [ -z "$par" ] || rm -rf "$par"
   [ $n -gt 0 ] || echo "verify: commands.verify is empty; nothing run"
   if [ $ok = 0 ]; then echo "# result: ok" >>"$log"; else echo "# result: failed" >>"$log"; fi
   return $ok
 }
 base_of() { jq -r '.workspace.base // empty' <<<"$1" | grep . || cfg '.branches.base // "main"'; }
 
+# pass_reviews state -> "order<tab>revision" of reviews that passed, oldest first
+pass_reviews() {
+  local t spec r
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    spec=$(jq -r --arg t "$t" '.tasks[$t].spec' <<<"$1")
+    [ -f "$spec" ] || continue
+    case $(spec_kind "$spec") in review|re-review) ;; *) continue;; esac
+    r=$(report_of "$spec")
+    [[ "$(report_verdict "$r" | tr '[:upper:]' '[:lower:]')" == pass* ]] || continue
+    printf '%s\t%s\n' "$(task_index "$1" "$t")" "$(spec_line "$r" Revision | cut -d' ' -f1)"
+  done < <(jq -r "$BY_DISPATCH"' | .[] | select(.value.role=="reviewer" and (.value.dispatches|length)>0) | .key' <<<"$1")
+}
+# review_base state -> what the next review starts from: the last passed revision still in the branch, so
+# a ticket-by-ticket Run does not review earlier tickets again; else the base branch.
+review_base() {
+  local ws rev; ws=$(jq -r .workspace.path <<<"$1"); rev=$(pass_reviews "$1" | tail -1 | cut -f2)
+  if [ -n "$rev" ] && git -C "$ws" cat-file -e "$rev^{commit}" 2>/dev/null && git -C "$ws" merge-base --is-ancestor "$rev" HEAD
+  then git -C "$ws" rev-parse --short "$rev"; else base_of "$1"; fi
+}
+# builds_since_pass state -> "report<tab>ticket" of the first builds dispatched after the last passed review
+builds_since_pass() {
+  local t spec r last; last=$(pass_reviews "$1" | tail -1 | cut -f1)
+  while IFS= read -r t; do
+    [ -n "$t" ] && [ "$(task_index "$1" "$t")" -gt "${last:--1}" ] || continue
+    spec=$(jq -r --arg t "$t" '.tasks[$t].spec' <<<"$1")
+    [ -f "$spec" ] && [ "$(spec_kind "$spec")" = build ] || continue
+    r=$(report_of "$spec"); report_written "$r" || continue
+    printf '%s\t%s\n' "$r" "$(spec_line "$spec" Ticket)"
+  done < <(jq -r "$BY_DISPATCH"' | .[] | select(.value.role=="builder" and (.value.dispatches|length)>0) | .key' <<<"$1")
+}
+
+TEST_RE='(^|/)(tests?|__tests__|spec|e2e)/|[._-](test|spec)\.[A-Za-z]+$|(^|/)test_[^/]*\.py$|_test\.(go|py|rb)$'
+CHECK_CFG_RE='(^|/)(package\.json|Makefile|tsconfig[^/]*\.json|biome\.jsonc?|\.?eslint[^/]*|\.prettier[^/]*|(vitest|vite|jest|playwright|knip)\.config\.[a-z]+|pyproject\.toml|\.gitleaks[^/]*|\.pre-commit-config\.yaml|lefthook\.ya?ml)$|(^|/)(\.github/workflows|\.husky)/'
+LOOSE_RE='(^|[^A-Za-z_])(it|test|describe|suite|t)\.(only|skip|todo|Skip)[(.]|(^|[^A-Za-z_])(xit|xdescribe|fdescribe|fit)\(|(skip|only|todo): *true|eslint-disable|@ts-(ignore|nocheck|expect-error)|NOSONAR|biome-ignore|# *type: *ignore|# *noqa|pytest\.mark\.(skip|xfail)|@(Disabled|Ignore)|#\[ignore|--no-verify'
+precheck_log() { echo "$(feature_dir "$1")/logs/precheck-$(git -C "$2" rev-parse --short=12 HEAD).log"; }
+
+# precheck_range workspace base branch-base: the mechanical part of a review. "must:" lines are Must fix by
+# rule, "look:" lines need judgment. Read-only.
+precheck_range() {
+  local ws=$1 base=$2 branch=$3 mb names tests f n o m x
+  g() { git -C "$ws" -c core.quotePath=false "$@"; }
+  listed() { sed -E "s/^/$1: $2: /" | head -20; } # kind label < one item per line
+  mb=$(g merge-base "$base" HEAD) || { echo "must: no merge base between $base and HEAD"; return 0; }
+  names=$(g diff --name-only "$mb" HEAD)
+  echo "range: $base...$(g rev-parse --short HEAD), $(g rev-list --count "$mb..HEAD") commit(s),$(g diff --shortstat "$mb" HEAD)"
+  [ -n "$names" ] || { echo "must: no changes in the range"; return 0; }
+
+  # added lines as file:line:text, once for both line checks
+  local added; added=$(g diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$mb" HEAD | LC_ALL=C awk '
+    /^diff --git / { hdr = 1; next }
+    hdr && /^\+\+\+ / { f = substr($0, 7); next }
+    /^@@ / { hdr = 0; split($3, a, ","); l = substr(a[1], 2) + 0; next }
+    !hdr && /^\+/ { print f ":" l ":" substr($0, 2, 160); l++ }')
+  LC_ALL=C grep -E '^[^:]+:[0-9]+:(<<<<<<<|>>>>>>>) ' <<<"$added" | cut -d: -f1,2 | listed must "conflict marker"
+  grep -E '(^|/)(AGENTS|CLAUDE)\.md$' <<<"$names" | listed must "agent instructions changed"
+  if command -v gitleaks >/dev/null; then
+    n=0; x=$(cd "$ws" && gitleaks git --no-banner --redact --no-color -v --exit-code 9 --log-opts="$mb..HEAD" . 2>&1) || n=$?
+    case $n in
+      0) ;;
+      9) awk '/^File:/ { f = $2 } /^Line:/ { print f ":" $2 }' <<<"$x" | sort -u | listed must "possible secret";;
+      *) echo "look: gitleaks could not run (exit $n)";;
+    esac
+  else echo "skip: gitleaks not installed, no secret scan"; fi
+
+  tests=$(grep -E "$TEST_RE" <<<"$names" || true)
+  g diff --diff-filter=D --name-only "$mb" HEAD | grep -E "$TEST_RE" | listed look "deleted test file"
+  while IFS= read -r f; do
+    [ -n "$f" ] && g cat-file -e "HEAD:$f" 2>/dev/null || continue
+    read -r o m < <(g diff -U0 "$mb" HEAD -- "$f" | LC_ALL=C awk '
+      /^(---|\+\+\+) / { next }
+      /assert|expect *\(|[^a-z]check "|should[.(]/ { if (/^-/) o++; else if (/^\+/) m++ } END { print o + 0, m + 0 }')
+    [ "$o" -le "$m" ] || echo "look: fewer assertions: $f (-$o +$m)"
+  done <<<"$tests"
+  LC_ALL=C grep -vE '^[^:]+\.(md|html):' <<<"$added" | LC_ALL=C grep -E "^[^:]+:[0-9]+.*($LOOSE_RE)" \
+    | cut -c1-140 | listed look "skip or lint-off marker"
+  grep -E "$CHECK_CFG_RE" <<<"$names" | listed look "check config changed"
+  g log --format='%h %s' "$mb..HEAD" | grep -iE '^[0-9a-f]+ (wip|fixup!|squash!|tmp|temp)([^a-z]|$)' | listed look "commit to squash"
+  while IFS= read -r f; do
+    n=$(g cat-file -s "HEAD:$f" 2>/dev/null || echo 0); [ "$n" -le 1048576 ] || echo "look: large file: $f ($((n / 1024)) KB)"
+  done <<<"$names"
+  n=$(g diff --check "$mb" HEAD | grep -cE '^[^+].*:[0-9]+: (trailing|space before|new blank)' || true)
+  [ "$n" = 0 ] || echo "look: whitespace: $n line(s), git diff --check $base...HEAD"
+  if g rev-parse -q --verify "$branch^{commit}" >/dev/null; then
+    n=0; x=$(g merge-tree --write-tree --name-only --no-messages "$branch" HEAD 2>/dev/null) || n=$?
+    [ "$n" != 1 ] || sed 1d <<<"$x" | grep . | listed look "conflicts with $(sed 's/[/&]/\\&/g' <<<"$branch")"
+  fi
+  return 0
+}
+
+cmd_precheck() {
+  local feature=$1; shift
+  local base=""
+  while [ $# -gt 0 ]; do case $1 in --base) base=$2; shift 2;; *) die "precheck: unknown $1";; esac; done
+  local st ws log b tk dirty; st=$(load_state "$feature"); ws=$(jq -r .workspace.path <<<"$st")
+  [ -n "$base" ] || base=$(review_base "$st")
+  git -C "$ws" rev-parse -q --verify "$base^{commit}" >/dev/null || die "precheck: base $base is not a commit in $ws"
+  log=$(precheck_log "$feature" "$ws"); mkdir -p "$(dirname "$log")"
+  dirty=$(git -C "$ws" status --porcelain | cut -c4- | paste -sd, -)
+  {
+    [ -z "$dirty" ] || echo "look: uncommitted, not in this check: $dirty"
+    (set +eo pipefail; precheck_range "$ws" "$base" "$(base_of "$st")")
+    b=$(last_of_role "$st" builder)
+    [ -z "$b" ] || { tk=$(spec_line "$(jq -r --arg t "$b" '.tasks[$t].spec' <<<"$st")" Ticket)
+      [ -z "$tk" ] || [ ! -f "$tk" ] || grep -E '^[[:space:]]*[-*] \[[ xX]\] ' "$tk" | sed -E 's/^[[:space:]]*[-*] \[[ xX]\] /criterion: /' || true; }
+  } >"$log"
+  cat "$log"; echo "precheck: $(grep -c '^must:' "$log" || true) must, $(grep -c '^look:' "$log" || true) look, log $log"
+  ! grep -q '^must:' "$log"
+}
+
 cmd_review() {
   local feature=$1; shift
-  local read_as="" sel="" sargs=()
+  local read_as="" sel="" base="" sargs=()
   while [ $# -gt 0 ]; do case $1 in
-    --read-as) read_as=$2; shift 2;; --selection) sel=$2; shift 2;;
+    --read-as) read_as=$2; shift 2;; --selection) sel=$2; shift 2;; --base) base=$2; shift 2;;
     --catalog|--tier|--constraint|--ref|--skill) sargs+=("$1" "$2"); shift 2;;
     *) die "review: unknown $1";; esac; done
   [[ " ${sargs[*]-} " == *" --catalog "* ]] || die "review: --catalog required (a catalog entry of a tier above the Builder's)"
-  local st b spec kind report verdict head base
+  local st b spec kind report verdict head ws
   st=$(load_state "$feature"); b=$(last_of_role "$st" builder)
   [ -n "$b" ] || die "review: no dispatched builder Task in run.json"
   spec=$(jq -r --arg t "$b" '.tasks[$t].spec' <<<"$st")
@@ -1305,24 +1524,45 @@ cmd_review() {
   [ "$kind" != fix ] || die "review: Builder Task $b is a fix; use team rereview"
   b=$(round_source "$feature" builder reviewer)
   report=$(round_report "$spec" builder); verdict=$(read_verdict "$report" implemented "$read_as" "review: build $b")
-  head=$(git -C "$(jq -r .workspace.path <<<"$st")" rev-parse --short HEAD); base=$(base_of "$st")
+  ws=$(jq -r .workspace.path <<<"$st"); head=$(git -C "$ws" rev-parse --short HEAD)
+  [ -n "$base" ] || base=$(review_base "$st")
+  git -C "$ws" rev-parse -q --verify "$base^{commit}" >/dev/null || die "review: base $base is not a commit in $ws"
+  local also=() more="" r tk
+  while IFS=$'\t' read -r r tk; do
+    [ -n "$r" ] && [ "$r" != "$report" ] || continue
+    also+=(--ref "$r"); [ -z "$tk" ] || { also+=(--ref "$tk"); more="$more${more:+, }$(basename "$tk")"; }
+  done < <(builds_since_pass "$st")
+  cmd_precheck "$feature" --base "$base" >&2 || true
   local work=(); while IFS= read -r l; do work+=("$l"); done < <(work_args "$spec")
   local alias; alias=$(printf '%s\n' "${sargs[@]}" | grep -A1 -x -- --catalog | tail -1)
   cmd_start "$feature" reviewer "${work[@]}" --selection "${sel:-Reviewer: $alias}" --ref "$report" \
-    --constraint "Review $base...$head (git diff $base...HEAD). Builder report: $report. Read-only: no edits, no commits." \
+    --ref "$(precheck_log "$feature" "$ws")" ${also[@]+"${also[@]}"} \
+    --constraint "Review $base...$head (git diff $base...HEAD). Builder report: $report.${more:+ Also in this range, review them too: $more (Refs).} Precheck log in Refs: judge its must/look lines, do not redo those checks. Read-only: no edits, no commits." \
     "${sargs[@]}"
   processed "$feature" "$b" "$report" "$verdict" "review"
 }
 
 cmd_accept() {
   local feature=$1; shift
-  local read_as="" material=""
-  while [ $# -gt 0 ]; do case $1 in --read-as) read_as=$2; shift 2;; --material) material=$2; shift 2;; *) die "accept: unknown $1";; esac; done
-  local st rv spec report verdict fdir
+  local read_as="" material="" unrev=""
+  while [ $# -gt 0 ]; do case $1 in --read-as) read_as=$2; shift 2;; --material) material=$2; shift 2;;
+    --unreviewed) unrev=$2; shift 2;; *) die "accept: unknown $1";; esac; done
+  local st rv spec report verdict fdir ws rev dirty delta note=""
   rv=$(round_source "$feature" reviewer builder); st=$(load_state "$feature"); fdir=$(feature_dir "$feature")
   spec=$(jq -r --arg t "$rv" '.tasks[$t].spec' <<<"$st")
   report=$(round_report "$spec" reviewer); verdict=$(read_verdict "$report" pass "$read_as" "accept: review $rv")
-  run_verify "$(jq -r .workspace.path <<<"$st")" "$fdir/logs/accept-verify.log" \
+  # What the PO accepts must be what the Reviewer read.
+  ws=$(jq -r .workspace.path <<<"$st"); rev=$(spec_line "$report" Revision | cut -d' ' -f1)
+  dirty=$(git -C "$ws" status --porcelain | cut -c4- | paste -sd, -)
+  [ -z "$dirty" ] || die "accept: uncommitted changes in $ws ($dirty); commit and review them, or remove them"
+  if [ -n "$rev" ] && git -C "$ws" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    delta=$(git -C "$ws" diff --name-only "$rev" HEAD | paste -sd, -)
+    if [ -n "$delta" ]; then
+      [ -n "$unrev" ] || die "accept: changed since the reviewed ${rev:0:9}: ${delta:0:300}. Send it to the Reviewer, or pass --unreviewed \"<why it needs no review>\""
+      note="; unreviewed since ${rev:0:9}: $unrev"
+    fi
+  else echo "team: accept: $report has no usable Revision; not checked that HEAD is what was reviewed" >&2; fi
+  cmd_verify "$feature" --reuse \
     || die "accept: verify failed at $(git -C "$(jq -r .workspace.path <<<"$st")" rev-parse --short HEAD); not at Gate 2"
   local og; og=$(jq -r --arg t "$rv" '[(.gates // [])[] | select(.name=="gate2" and .status=="open")] | last | if . then "\(.task)\t\(.material)" else empty end' <<<"$(load_state "$feature")")
   if [ -n "$og" ]; then
@@ -1332,7 +1572,7 @@ cmd_accept() {
     gate_open "$feature" gate2 "$rv" "${material:-$report}" "Gate 2: accept this delivery? Evidence, merge risks and leftovers are in the material" \
       || die "accept: Gate 2 not opened; nothing recorded, rerun team accept"
   fi
-  processed "$feature" "$rv" "$report" "$verdict" "Gate 2 (PO)"
+  processed "$feature" "$rv" "$report" "$verdict" "Gate 2 (PO)$note"
   perl -i -pe 's/^- Stage: .*/- Stage: Gate 2 pending (board in-review)./' "$fdir/handoff.md"
   cmd_board "$feature" in-review
 }
@@ -1411,9 +1651,8 @@ cmd_fix() {
   processed "$feature" "$rv" "$report" "$verdict" "fix r$n"
 }
 
-prior_findings() { # review report -> "P1 Must fix, S1 Should fix"
-  grep -oE '^([-*][[:space:]]*)?(\*\*)?[SP][0-9]+(\*\*)?[^A-Za-z]*(Must fix|Should fix)' "$1" 2>/dev/null \
-    | sed -E 's/^([-*][[:space:]]*)?(\*\*)?([SP][0-9]+).*(Must fix|Should fix)$/\3 \4/' | paste -sd, - | sed 's/,/, /g' || true
+prior_findings() { # review report -> its unsettled findings: "P1 Must fix, S1 Should fix"
+  findings "$1" | awk -F'\t' '$2 != "settled" { print $1 ($3 == "-" ? "" : " " $3) }' | paste -sd, - | sed 's/,/, /g'
 }
 fix_range() { # workspace reviewed-sha base -> how to see the fix
   local ws=$1 r=$2 base=$3
@@ -1439,10 +1678,11 @@ cmd_rereview() {
   prior=$(report_of "$(jq -r --arg t "$(last_of_role "$st" reviewer)" '.tasks[$t].spec' <<<"$st")")
   local ws ids range; ws=$(jq -r .workspace.path <<<"$st"); head=$(git -C "$ws" rev-parse --short HEAD)
   ids=$(prior_findings "$prior"); range=$(fix_range "$ws" "$(spec_line "$prior" Revision | cut -d' ' -f1)" "$(base_of "$st")")
+  cmd_precheck "$feature" >&2 || true
   local work=(); while IFS= read -r l; do work+=("$l"); done < <(work_args "$spec")
   cmd_start "$feature" reviewer --kind re-review --round "$n" --reuse reviewer "${work[@]}" \
-    --selection "${sel:-same Reviewer, scoped re-review round $n}" --ref "$prior" --ref "$report" \
-    --constraint "Scoped re-review round $n at $head. Prior findings: ${ids:-none listed}; mark each resolved or not with file:line. Fix delta: $range. New findings only for problems the fix introduced; run team verify --reuse first." \
+    --selection "${sel:-same Reviewer, scoped re-review round $n}" --ref "$prior" --ref "$report" --ref "$(precheck_log "$feature" "$ws")" \
+    --constraint "Scoped re-review round $n at $head. Prior findings: ${ids:-none listed}; mark each resolved or not with file:line. Fix delta: $range. New findings only for problems the fix introduced; judge the precheck log's must/look lines (Refs); run team verify --reuse first." \
     ${extra[@]+"${extra[@]}"}
   processed "$feature" "$b" "$report" "$verdict" "re-review r$n"
 }
@@ -1572,7 +1812,7 @@ need node; load_cfg
 case $cmd in
   init) cmd_init "$@";;
   solo) cmd_solo "$@";;
-  spec|task|dispatch|start|review|fix|rereview|accept|gate|status|board|read|close|verify|retry|pr-preflight)
+  spec|task|dispatch|start|review|fix|rereview|accept|gate|status|board|read|close|verify|retry|precheck|pr-preflight)
     if [ -n "${1:-}" ] && [ -f "$(state_file "$1")" ]; then feature=$1; shift; else feature=$(infer_feature); fi
     "cmd_${cmd//-/_}" "$feature" "$@";;
   *) usage >&2; exit 2;;
