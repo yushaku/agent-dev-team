@@ -1,13 +1,13 @@
 // A PO-invoked session (skills/qc) is its own worker: the same Run, spec, Task and prefilled report as a dispatched
 // one, and a Dispatch to its own terminal, so the dashboard shows it in progress. team submit finishes it.
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { skillsDir } from '../config/env.ts';
 import { array, object, text, unknown } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
 import { identity } from '../orca/identity.ts';
-import { writeSkeleton } from '../report/skeleton.ts';
+import { rebind, writeSkeleton } from '../report/skeleton.ts';
 import { mainCheckout } from '../state/repo.ts';
 import { type Facts, runInfo, tasksOf, withTask } from '../state/run.ts';
 import { featureDir, hasState, readState, updateState } from '../state/store.ts';
@@ -15,7 +15,7 @@ import { ignore } from '../workspace/links.ts';
 import type { Context } from './context.ts';
 import { ensureRun } from './init.impl.ts';
 import { mark, note, say } from './output.ts';
-import { factsIn, written } from './rounds.impl.ts';
+import { factsIn } from './rounds.impl.ts';
 import type { SoloFlags } from './solo.spec.ts';
 import { nextNumber, refuseFill } from './spec.impl.ts';
 
@@ -81,11 +81,12 @@ function createTask(dir: string, info: Info, goal: string, scope: string) {
   return { id, spec, output: facts.output };
 }
 
-/** Dispatches the Task to this session's own terminal; '' without one. */
+/** Dispatches the Task to this session's own terminal; without one the Task runs on no Dispatch, and '' is returned. */
 function dispatchToSelf(dir: string, run: string, id: string) {
   const { terminal } = identity();
   if (!terminal) {
     note('team: no Orca terminal in this session; the Task stays ready on the dashboard until team submit');
+    updateState(dir, (state) => withTask(state, id, { self: undefined }));
     return '';
   }
   const receipt = object(orcaCall(['orchestration', 'dispatch', '--task', id, '--to', terminal, '--run', run]));
@@ -141,9 +142,12 @@ export function runSolo(this: Context, flags: SoloFlags, feature: string) {
     task = createTask(dir, info, goal, scope || `set by the ${ROLE} session within the Goal`);
   }
   dispatch ||= dispatchToSelf(dir, info.run, task.id);
-  const about = { run: info.run, task: task.id, dispatch: dispatch || 'none', workspace: info.path, branch: info.branch };
-  if (!written(task.output)) {
+  dispatch ||= 'none';
+  const about = { run: info.run, task: task.id, dispatch, workspace: info.path, branch: info.branch };
+  if (!unfinished || !existsSync(task.output)) {
     writeSkeleton({ path: task.output, role: ROLE, ...about });
+  } else {
+    rebind(task.output, dispatch);
   }
   say(JSON.stringify({ feature, ...about, spec: task.spec, report: task.output }, null, 2));
 }

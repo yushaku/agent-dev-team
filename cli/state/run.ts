@@ -22,9 +22,9 @@ export type Facts = {
 };
 /**
  * The Tasks a round Task works on, stored when team creates it: a review its builds, a fix the review it answers,
- * a re-review both. `dispatch` is the Builder Dispatch a review or re-review checks.
+ * a re-review both. `dispatches` are the Builder Dispatches a review or re-review checks.
  */
-export type Links = { builds?: string[]; review?: string; fix?: string; dispatch?: string };
+export type Links = { builds?: string[]; review?: string; fix?: string; dispatches?: string[] };
 type Work = Pick<Facts, 'ticket' | 'goal' | 'scope'>;
 /** `tier` is set only on the Dispatch that started its worker: a later one on that terminal runs the same model. */
 type Dispatch = Record<string, unknown> & { id: string; terminal?: string; n?: number; tier?: string; catalog?: string };
@@ -134,6 +134,9 @@ export function linksFor(tasks: [string, Task][], kind: string, work: Work): Lin
   return { ...(fix ? { fix } : {}), ...(answered ? { review: answered } : {}) };
 }
 
+/** Whether a round with `links` checks the Dispatch the Builder Task runs on now: after a retry, the new one is unreviewed. */
+export const covers = ({ dispatches = [] }: Links, task: Task) => dispatches.includes(task.dispatches.at(-1)?.id ?? '');
+
 /** The links of a round Task or spec: the named ones, else found by its work. */
 export const linksOf = (tasks: [string, Task][], facts: Facts) => facts.links ?? linksFor(tasks, facts.kind, facts);
 
@@ -149,9 +152,13 @@ export function bindLinks(tasks: [string, Task][], facts: Facts): Links | undefi
   if (what && !needed) {
     throw new Refusal(`task: ${what} (dispatched, same ticket or goal and scope)`);
   }
-  const checked = links.builds?.[0] ?? links.fix;
-  const dispatch = facts.kind === 'fix' ? undefined : tasks.find(([id]) => id === checked)?.[1].dispatches.at(-1)?.id;
-  return what ? { ...links, ...(dispatch ? { dispatch } : {}) } : facts.links;
+  const fix = facts.kind === 'review' && links.builds?.find((id) => factsAt(tasks, id)?.kind === 'fix');
+  if (fix) {
+    throw new Refusal(`task: Builder Task ${fix} is a fix; use team rereview (by hand: --kind re-review --round N), which keeps the findings it answers`);
+  }
+  const checked = new Set([...(links.builds ?? []), links.fix]);
+  const dispatches = tasks.filter(([id]) => checked.has(id)).flatMap(([, task]) => task.dispatches.at(-1)?.id ?? []);
+  return what ? { ...links, ...(dispatches.length > 0 ? { dispatches } : {}) } : facts.links;
 }
 
 /** Whose worker `--reuse role` means: for a round, the Reviewer of the review answered or the Builder it checked. */
@@ -164,9 +171,8 @@ export function reuseFrom(tasks: [string, Task][], role: string, links: Links | 
 const isLinks = (value: unknown): value is Links | undefined => {
   const l = object(value);
   const id = (v: unknown) => v === undefined || typeof v === 'string';
-  return (
-    value === undefined || (isRecord(value) && id(l.review) && id(l.fix) && id(l.dispatch) && (l.builds === undefined || array(string)(l.builds) !== undefined))
-  );
+  const ids = (v: unknown) => v === undefined || array(string)(v) !== undefined;
+  return value === undefined || (isRecord(value) && id(l.review) && id(l.fix) && ids(l.builds) && ids(l.dispatches));
 };
 
 const nullable = (value: unknown) => value === null || typeof value === 'string';

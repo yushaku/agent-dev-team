@@ -28,11 +28,12 @@ function run() {
   const at = scratchRun();
   appendFileSync(join(at.repo, '.git/info/exclude'), '.team\n');
   const file = join(at.feature, 'run.json');
+  const record = (id: string, role: string, kind: string) => ({ [id]: { ...taskRecord(role, kind), output: join(at.feature, 'reports', `${id}.md`) } });
   const tasks = {
-    [REVIEW]: taskRecord('reviewer', 'review'),
-    [BUILD]: taskRecord('builder', 'build'),
-    [QC]: taskRecord('qc', 'qc'),
-    [SUPPORT]: taskRecord(SUPPORT_ROLE, 'other'),
+    ...record(REVIEW, 'reviewer', 'review'),
+    ...record(BUILD, 'builder', 'build'),
+    ...record(QC, 'qc', 'qc'),
+    ...record(SUPPORT, SUPPORT_ROLE, 'other'),
   };
   writeFileSync(file, JSON.stringify({ ...at.state(), tasks }));
   mkdirSync(join(at.feature, 'reports'));
@@ -240,7 +241,7 @@ test('a reason is stored as given, line breaks included, and shown on one line',
   });
 });
 
-test('a redispatched Task stays submitted: a late finding is refused', async () => {
+test('a redispatched Task takes findings and a report of its new Dispatch only', async () => {
   const at = run();
   await at.ok(['verify', 'x']);
   withFacts(at, REVIEW, 'reviewer', 'review');
@@ -250,8 +251,11 @@ test('a redispatched Task stays submitted: a late finding is refused', async () 
   writeFileSync(join(at.feature, 'run.json'), JSON.stringify(state));
   await at.submit(at.review());
   await at.ok(['dispatch', REVIEW]);
-  const late = await at.call(['finding', 'add', '--task', REVIEW, '--axis', 'spec', SEVERITY, 'must', LOCATION, 'a:1', 't']);
-  assert.match(late.stderr, /task_r is already submitted/);
+  const archived = join(at.feature, 'reports', `${REVIEW}-ctx_1.md`);
+  await at.refused([], archived, /task_r-ctx_1\.md is not the report of task_r/);
+  await at.refused([], at.review(), /Dispatch ctx_1 of task_r was replaced by ctx_\d+/);
+  assert.equal(await at.add('must'), 'P1');
+  assert.equal(at.stored(REVIEW).verdict, undefined);
 });
 
 test('a gate opened while a real submit runs keeps both writes', async () => {

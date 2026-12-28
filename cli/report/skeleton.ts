@@ -91,6 +91,12 @@ function body({ role, kind, findings = [] }: Skeleton) {
   }
 }
 
+/** Names `dispatch` in the header of an existing report; what the worker wrote stays. */
+export function rebind(path: string, dispatch: string) {
+  const [head = '', ...parts] = readFileSync(path, 'utf8').split('\n## ');
+  writeFileSync(path, [head.replace(/^Dispatch:.*$/m, `Dispatch: ${dispatch}`), ...parts].join('\n## '));
+}
+
 export function writeSkeleton(skeleton: Skeleton) {
   const { path, role, run, task, dispatch, workspace, branch } = skeleton;
   mkdirSync(dirname(path), { recursive: true });

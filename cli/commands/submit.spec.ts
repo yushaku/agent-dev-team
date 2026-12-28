@@ -16,6 +16,7 @@ export type SubmitFlags = {
 
 const refusals = [
   'no report path, a report that does not exist or is not the Task of its Role in run.json, unfilled FILL lines, an empty Evidence (QC: or Findings)',
+  'a report that is not the Output file of its Task (an archived one), or of a Dispatch that was replaced',
   'a ## Result that starts with a verdict word; a flag of another role; two verdict flags; a flag without a reason; --verdict missing or outside the list of the role',
   'Builder implemented: uncommitted changes, no green team verify at HEAD, an open Must fix; Reviewer pass: no green team verify at HEAD',
   'no --from and no Orca session here; --summary or a reason starting with FILL:',

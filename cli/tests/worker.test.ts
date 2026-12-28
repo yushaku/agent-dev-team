@@ -1,6 +1,6 @@
 // init, spec text, dispatch, status, read, retry, solo, submit's send, whoami and agents against a fake orca.
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { exec, flow, scratchRun, team, test } from './fixture.ts';
 
@@ -17,6 +17,7 @@ const SPACED = 'local settings';
 const IGNORED = '.team\nclaude\n';
 const work = ['--goal', 'g', '--scope', 's', SELECTION, 'x'];
 const builder = ['start', 'builder', '--catalog', 'w', ...work];
+const NO_STAGING = 'no staging';
 const PANE = { ORCA_PANE_KEY: 'pane-1', ORCA_TERMINAL_HANDLE: 'term_me' };
 
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -152,11 +153,21 @@ test('status joins Orca Tasks with stored verdicts and warns about what was not 
   writeFileSync(join(at.feature, HANDOFF), 'x\n'.repeat(45));
   const table = await at.call(['status'], tasksListed([build, 'completed']));
   assert.match(table.stdout, /01-builder\.md {2}implemented\n/);
-  assert.match(table.stdout, /^warn: handoff\.md has 45 lines/m);
+  assert.doesNotMatch(table.stdout, /handoff/);
   mkdirSync(join(at.repo, '.team/y'));
   writeFileSync(join(at.repo, '.team/y/run.json'), read(join(at.feature, 'run.json')));
   assert.match((await at.call(['status'])).stderr, /which feature/);
   assert.equal((await at.call(['status'], { TEAM_FEATURE: 'x' })).status, 0);
+});
+
+test('status warns about a failed round without a verdict, not about a Task that never had a worker', async () => {
+  const at = flow();
+  await at.ok(builder);
+  const failed = at.last().id;
+  const never = await at.ok(['task', await at.ok(['spec', ...builder.slice(1)])]);
+  const { stdout } = await at.call(['status'], tasksListed([failed, 'failed'], [never, 'failed']));
+  assert.match(stdout, /^warn: not processed: reports\/01-builder\.md \(no stored verdict/m);
+  assert.doesNotMatch(stdout, /^warn: .*02-builder/m);
 });
 
 test('read follows the cursor to the tail and shows only messages with text', async () => {
@@ -209,7 +220,7 @@ test('solo works a QC Task in this session and resumes it; submit closes it', as
   const listed = tasksListed([out.task, 'dispatched']);
   assert.match((await at.call(solo, { ...PANE, ...listed })).stderr, new RegExp(`resuming ${out.task}`));
   assert.equal(calls(at).match(/task-create/g)?.length, 1);
-  fill(out.report, 'no staging');
+  fill(out.report, NO_STAGING);
   writeFileSync(out.report, read(out.report).replaceAll(/^## Findings\n.*$/gm, '## Findings\nQ1'));
   await at.ok(['submit', out.report, '--verdict', 'blocked']);
   assert.equal(first(at, 'api').done, undefined);
@@ -221,6 +232,48 @@ test('solo works a QC Task in this session and resumes it; submit closes it', as
   const refused = await at.call(['solo', 'api', '--role', 'qc', '--goal', 'again'], { FAKE_FAIL: 'orchestration task-create' });
   assert.match(refused.stderr, /removed .*02-qc\.md/);
   assert.match(calls(at), /orchestration run-use --id run_1/);
+});
+
+/** `team solo` run again and again for one QC Task, in the session `env` describes. */
+function soloLogin() {
+  const at = scratchRun();
+  writeFileSync(join(at.repo, EXCLUDE), IGNORED);
+  const start = async (env: Record<string, string>) => {
+    const r = await at.call(['solo', 'api', '--role', 'qc', '--goal', 'login'], env);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout) as { task: string; report: string; dispatch: string };
+  };
+  return { at, start };
+}
+
+test('solo resumes a draft as the worker left it, on the Dispatch it now has', async () => {
+  const { at, start } = soloLogin();
+  const made = await start(PANE);
+  const draft = read(made.report).replace(/^FILL: coverage.*$/m, 'login: pass\nDispatch: quoted');
+  writeFileSync(made.report, draft);
+  await start({ ...PANE, ...tasksListed([made.task, 'dispatched']) });
+  assert.equal(read(made.report), draft);
+  const again = await start(PANE);
+  assert.notEqual(again.dispatch, made.dispatch);
+  assert.equal(read(made.report), draft.replace(made.dispatch, again.dispatch));
+  fill(made.report, NO_STAGING);
+  await at.ok(['submit', made.report, '--verdict', 'ship']);
+});
+
+test('solo resumed outside Orca drops the stopped Dispatch from the Task and the report alike', async () => {
+  const { at, start } = soloLogin();
+  const made = await start(PANE);
+  fill(made.report, NO_STAGING);
+  const draft = read(made.report);
+  assert.equal((await start({})).dispatch, 'none');
+  assert.equal(read(made.report), draft.replace(made.dispatch, 'none'));
+  const submit = ['submit', made.report, '--verdict', 'ship'];
+  writeFileSync(made.report, draft);
+  assert.match((await at.call(submit)).stderr, new RegExp(`Dispatch ${made.dispatch} of ${made.task} was replaced by none`));
+  rmSync(made.report);
+  await start({});
+  fill(made.report, NO_STAGING);
+  await at.ok(submit);
 });
 
 test('submit sends worker_done with the identity, outcome and report, and drops the skeleton', async () => {

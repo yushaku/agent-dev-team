@@ -171,7 +171,7 @@ export function scratchRun() {
 export const taskRecord = (role: string, kind: string) => ({
   spec: 's',
   role,
-  dispatches: [],
+  dispatches: [{ id: 'ctx_1' }],
   kind,
   round: null,
   cause: null,

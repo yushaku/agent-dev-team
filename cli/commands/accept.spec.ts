@@ -18,8 +18,7 @@ export const accept = buildCommand<AcceptFlags, [], Context>({
     fullDescription: help(
       [
         'After a review submitted as pass: verify (as team verify --reuse), open the gate2 Orca gate on the review',
-        'Task, record the review as processed in run.json, set the handoff Stage to Gate 2 pending and the board to',
-        'in-review.',
+        'Task, record the review as processed in run.json and set the board to in-review.',
         'Usage: team accept [feature] [--material PATH] [--unreviewed REASON]',
       ].join('\n'),
       [
@@ -27,7 +26,7 @@ export const accept = buildCommand<AcceptFlags, [], Context>({
         'uncommitted changes in the workspace',
         'without --unreviewed: files changed since the review target, or a review without a usable target',
         'an open gate2 of another Task or with other material than --material',
-        'a verify that fails, a gate Orca refuses (nothing is recorded)',
+        'a verify that fails, or that leaves uncommitted changes or another HEAD; a gate Orca refuses (nothing is recorded)',
         'a value starting with FILL:',
         ...stateRefusals,
       ],

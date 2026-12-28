@@ -1,6 +1,5 @@
 // Orca's Tasks of the Run joined with run.json: Dispatch, report path, stored verdict.
-import { existsSync, readFileSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, relative } from 'node:path';
 import { array, object, text, unknown } from '../config/json.ts';
 import { orcaCall } from '../orca/client.ts';
 import { factsOf, runInfo, type Task, tasksOf } from '../state/run.ts';
@@ -10,7 +9,6 @@ import { open } from './feature.ts';
 import { say } from './output.ts';
 import type { StatusFlags } from './status.spec.ts';
 
-const HANDOFF_LINES = 40;
 const roundKinds = ['build', 'fix', 'review', 're-review'];
 
 function rowOf(entry: unknown, tasks: Map<string, Task>) {
@@ -29,10 +27,13 @@ function rowOf(entry: unknown, tasks: Map<string, Task>) {
     report: facts?.output ?? '',
     verdict: stored || (finished ? 'missing' : '-'),
   };
-  // A failed Task without a verdict was cancelled: no round follows it.
-  const waits = status === 'completed' || (finished && stored !== '');
-  return { row, unprocessed: waits && facts !== undefined && roundKinds.includes(facts.kind) && !task?.processed };
+  // A Task that never had a worker has no report to wait for.
+  const ran = finished && task !== undefined && task.dispatches.length > 0;
+  return { row, unprocessed: ran && facts !== undefined && roundKinds.includes(facts.kind) && !task.processed };
 }
+
+const settle = (verdict: string) =>
+  verdict === 'missing' ? 'no stored verdict: team submit by its worker, or team retry' : 'team review, fix, rereview or accept records it';
 
 function table(rows: string[][]) {
   const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => (r[i] ?? '').length)));
@@ -52,14 +53,7 @@ export function runStatus(this: Context, { json }: StatusFlags) {
   const listed = array(unknown)(object(orcaCall(['orchestration', 'task-list', '--run', run])).tasks) ?? [];
   const all = listed.map((entry) => rowOf(entry, tasks));
   const rows = all.map(({ row }) => row);
-  const handoff = join(dir, 'handoff.md');
-  const length = existsSync(handoff) ? readFileSync(handoff, 'utf8').trimEnd().split('\n').length : 0;
-  const warnings = [
-    ...all
-      .filter(({ unprocessed }) => unprocessed)
-      .map(({ row }) => `not processed: ${relative(dir, row.report)} (team review, fix, rereview or accept records it)`),
-    ...(length > HANDOFF_LINES ? [`handoff.md has ${String(length)} lines; keep it under ${String(HANDOFF_LINES)}`] : []),
-  ];
+  const warnings = all.filter(({ unprocessed }) => unprocessed).map(({ row }) => `not processed: ${relative(dir, row.report)} (${settle(row.verdict)})`);
   if (json) {
     say(JSON.stringify({ feature, run, tasks: rows, warnings }, null, 2));
     return;

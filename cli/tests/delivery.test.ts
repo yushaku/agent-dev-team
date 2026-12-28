@@ -16,6 +16,7 @@ const MERGE = '--merge';
 const REMOVE = '--remove-worktree';
 const UNREVIEWED = '--unreviewed';
 const PASS = 'pass';
+const STAGE = '- Stage: review.\n';
 const MATERIAL = '--material';
 const SELECTION = '--selection';
 const RELEASE = 'release note only';
@@ -112,7 +113,7 @@ test('verify gives npm a writable cache only when the default one is not writabl
 test('accept opens Gate 2 only for a pass review of what is checked out, with a green verify', async () => {
   const at = flow();
   const handoff = join(at.feature, 'handoff.md');
-  writeFileSync(handoff, '- Stage: review.\n');
+  writeFileSync(handoff, STAGE);
   await at.built();
   await at.refused([ACCEPT], /no dispatched review Task/);
   const review = await at.reviewed('changes requested');
@@ -131,13 +132,13 @@ test('accept opens Gate 2 only for a pass review of what is checked out, with a 
   const down = await at.call([ACCEPT, UNREVIEWED, 'x'], { FAKE_FAIL: 'orchestration gate-create' });
   assert.equal(down.status, 1);
   assert.equal(at.state().gates, undefined);
-  assert.equal(read(handoff), '- Stage: review.\n');
+  assert.equal(read(handoff), STAGE);
   const material = join(at.feature, 'reports/delivery.md');
   assert.match(await at.ok([ACCEPT, MATERIAL, material, UNREVIEWED, RELEASE]), /^verify ok \(reused\): true$/m);
   const [gate] = at.state().gates as [{ name: string; status: string; material: string }];
   assert.deepEqual([gate.name, gate.status, gate.material], ['gate2', 'open', material]);
   assert.match(at.tasks().find(([id]) => id === review)?.[1].processed?.next ?? '', /^Gate 2 \(PO\); unreviewed since \w+: release note only$/);
-  assert.equal(read(handoff), '- Stage: Gate 2 pending (board in-review).\n');
+  assert.equal(read(handoff), STAGE);
   assert.match(read(at.vars.MARKER), /worktree set .*in-review/);
   await at.refused([ACCEPT, MATERIAL, 'other.md', UNREVIEWED, 'x'], /gate2 is open with material/);
   await at.refused(['gate', 'open', 'gate2', MATERIAL, 'm'], /already open/);
@@ -154,6 +155,24 @@ test('accept refuses a review with no target unless told why', async () => {
   writeFileSync(join(at.feature, 'run.json'), JSON.stringify(state));
   await at.refused([ACCEPT], /cannot tell which commit/);
   assert.match(await at.ok([ACCEPT, UNREVIEWED, 'read by hand']), /gate gate2 opened/);
+});
+
+test('accept refuses what verify itself changed: an untracked file or a new commit', async () => {
+  const at = flow();
+  await at.built();
+  const review = await at.reviewed(PASS);
+  const stopped = async (command: string, message: RegExp) => {
+    commands(at, [command]);
+    const r = await at.call([ACCEPT]);
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, message);
+    assert.equal(at.state().gates, undefined);
+    assert.equal(at.tasks().find(([id]) => id === review)?.[1].processed, undefined);
+    assert.doesNotMatch(read(at.vars.MARKER), /in-review/);
+  };
+  await stopped('touch from-verifier', /uncommitted changes in .*from-verifier/);
+  at.git('clean', '-qf');
+  await stopped('git commit -q --allow-empty -m during', /HEAD moved from \w+ to \w+ during verify/);
 });
 
 /** Feature `y` in a worktree of its own, with one commit. */

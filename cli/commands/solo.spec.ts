@@ -21,7 +21,7 @@ export const solo = buildCommand<SoloFlags, [string], Context>({
     fullDescription: help(
       [
         'For a session the PO started: init on the current checkout and branch, spec, Orca Task, Dispatch to this',
-        "terminal and prefilled report. A rerun resumes the role's open Task. team submit finishes it.",
+        "terminal and prefilled report. A rerun resumes the role's open Task and keeps its report. team submit finishes it.",
         'Usage: team solo <feature> --role qc --goal TEXT [--scope TEXT] [--base REF]',
       ].join('\n'),
       [

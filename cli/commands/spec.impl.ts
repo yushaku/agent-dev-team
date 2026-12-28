@@ -102,7 +102,7 @@ function routingOf(role: string, flags: SpecFlags, project: Project, tasks: [str
 }
 
 export function nextNumber(dir: string) {
-  const used = readdirSync(dir).flatMap((f) => /^(\d\d)-.*\.md$/.exec(f)?.[1] ?? []);
+  const used = readdirSync(dir).flatMap((f) => /^(\d{2,})-.*\.md$/.exec(f)?.[1] ?? []);
   return String(Math.max(0, ...used.map(Number)) + 1).padStart(2, '0');
 }
 

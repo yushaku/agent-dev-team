@@ -1,6 +1,5 @@
 // After a stored pass: verify, Gate 2 on the review Task, board in-review.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { relative } from 'node:path';
 import { verifyAtHead } from '../checks/verify.ts';
 import { Refusal } from '../config/refusal.ts';
 import { gateRecords } from '../state/gates.ts';
@@ -58,9 +57,9 @@ function gateIsOpen(dir: string, task: string, material: string | undefined) {
   return gate !== undefined;
 }
 
-export async function runAccept(this: Context, flags: AcceptFlags) {
-  refuseFill('accept', flags);
-  const { dir, info, order, project, review } = round(this.feature);
+/** What Gate 2 needs besides a green verify: a passed review of exactly what is checked out. */
+function reviewed(named: string | undefined, flags: AcceptFlags) {
+  const { dir, info, order, project, review } = round(named);
   if (!review) {
     throw new Refusal('accept: no dispatched review Task in run.json');
   }
@@ -72,19 +71,26 @@ export async function runAccept(this: Context, flags: AcceptFlags) {
   checkVerdict('accept: review', review, 'pass');
   const { output, target } = factsIn(review);
   const note = unreviewedNote(info.path, target, flags.unreviewed);
-  const opened = gateIsOpen(dir, id, flags.material);
-  if (!(await verifyAtHead(project, dir, info.path, true))) {
-    throw new Refusal(`accept: verify failed at ${shortOf(info.path, 'HEAD', 7)}; not at Gate 2`);
+  return { dir, path: info.path, project, id, output, note, opened: gateIsOpen(dir, id, flags.material), head: headOf(info.path) };
+}
+
+export async function runAccept(this: Context, flags: AcceptFlags) {
+  refuseFill('accept', flags);
+  const before = reviewed(this.feature, flags);
+  const { path } = before;
+  if (!(await verifyAtHead(before.project, before.dir, path, true))) {
+    throw new Refusal(`accept: verify failed at ${shortOf(path, before.head, 7)}; not at Gate 2`);
+  }
+  // Again: the commands of verify, or anyone while they ran, may have changed the checkout or the review.
+  const { dir, id, output, note, opened, head } = reviewed(this.feature, flags);
+  if (head !== before.head) {
+    throw new Refusal(`accept: HEAD moved from ${shortOf(path, before.head, 7)} to ${shortOf(path, head, 7)} during verify; run team accept again`);
   }
   if (!opened) {
     const question = 'Gate 2: accept this delivery? Evidence, merge risks and leftovers are in the material';
     openGate.call(this, { material: flags.material || output, task: id, question }, GATE);
   }
-  const processed = { report: relative(dir, output), revision: headOf(info.path), next: `Gate 2 (PO)${note}` };
+  const processed = { report: relative(dir, output), revision: head, next: `Gate 2 (PO)${note}` };
   updateState(dir, (state) => withTask(state, id, { processed }));
-  const handoff = join(dir, 'handoff.md');
-  if (existsSync(handoff)) {
-    writeFileSync(handoff, readFileSync(handoff, 'utf8').replaceAll(/^- Stage: .*$/gm, '- Stage: Gate 2 pending (board in-review).'));
-  }
   runBoard.call(this, {}, 'in-review');
 }

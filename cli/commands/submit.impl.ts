@@ -12,7 +12,7 @@ import { axisLines, bodyOf, rewrite, sections, written } from '../report/markdow
 import { givenVerdict, isRole, reviewerVerdict, type Role, rolesNamed, scoped, typedVerdict, unanswered, type VerdictFlags } from '../report/verdict.ts';
 import { dirtyOf, headOf } from '../state/repo.ts';
 import { factsOf, priorReviews, runInfo, tasksOf } from '../state/run.ts';
-import { hasState, readState, type State, updateState } from '../state/store.ts';
+import { hasState, readState, real, type State, updateState } from '../state/store.ts';
 import { note, say } from './output.ts';
 import { isFile, refuseFill } from './spec.impl.ts';
 import type { SubmitFlags } from './submit.spec.ts';
@@ -38,10 +38,21 @@ function readReport(named: string): Report {
   return { path, dir, content, role, task: header(content, 'Task'), dispatch: header(content, 'Dispatch') };
 }
 
-function recordOf(state: State, { task, role }: Report) {
+/** The Task of the report, which must be its Output file, filled in for the Dispatch the Task runs on now. */
+function recordOf(state: State, { path, task, role, dispatch }: Report) {
   const record = tasksOf(state).find(([id]) => id === task)?.[1];
   if (record?.role !== role) {
     throw new Refusal(`submit: ${task || 'the report (no Task: line)'} is not a ${role} Task in run.json`);
+  }
+  const output = factsOf(record, `tasks.${task}`)?.output ?? '';
+  // Real paths: a worker may name the report through the .team link of its worktree.
+  if (real(path) !== real(output)) {
+    throw new Refusal(`submit: ${path} is not the report of ${task}; that is ${output}`);
+  }
+  // `team solo` keeps its Dispatch in `self`, and has none outside an Orca terminal.
+  const active = record.dispatches.at(-1)?.id ?? (text(object(record.self).dispatch) || 'none');
+  if (dispatch !== active) {
+    throw new Refusal(`submit: Dispatch ${dispatch || '(no Dispatch: line)'} of ${task} was replaced by ${active}; only the report of ${active} counts`);
   }
   return record;
 }

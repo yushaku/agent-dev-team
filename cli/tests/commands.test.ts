@@ -193,6 +193,23 @@ test('a reused Reviewer is refused once a Builder runs on its tier', async () =>
   await at.refused([SPEC, REVIEWER, '--reuse', REVIEWER, ...work], NOT_ABOVE);
 });
 
+test('a Builder on a reused terminal counts at the tier that terminal was started on', async () => {
+  const at = scratchRun();
+  await at.ok([START, await spec(at, SUPPORT, 't')]);
+  const terminal = tasks(at)[0]?.dispatches[0]?.terminal ?? '';
+  await at.ok([START, await spec(at, BUILDER, 'both', '--tier', 'fast'), TERMINAL, terminal]);
+  await at.refused([SPEC, REVIEWER, '--catalog', 'w2', ...work], NOT_ABOVE);
+  await spec(at, REVIEWER, 't');
+});
+
+test('spec numbers go on past 99', async () => {
+  const at = scratchRun();
+  mkdirSync(join(at.feature, 'specs'));
+  writeFileSync(join(at.feature, 'specs/99-builder.md'), '');
+  assert.match(await spec(at, BUILDER, 'w'), /\/100-builder\.md$/);
+  assert.match(await spec(at, BUILDER, 'w'), /\/101-builder\.md$/);
+});
+
 test('a write that fails after the worker started names the Dispatch instead of asking for another', async () => {
   const at = scratchRun();
   const built = await spec(at, BUILDER, 'w');

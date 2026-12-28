@@ -13,6 +13,7 @@ export const taskFlags = {
 export const taskRefusals = [
   'a spec that is not a file or was not written by team spec',
   "a Reviewer whose tier is not above every Builder's",
+  'a first review whose last Builder Task of the same work is a fix (team rereview, or --kind re-review)',
   'no --title when the ticket file name gives none, a task-create Orca refuses',
 ];
 

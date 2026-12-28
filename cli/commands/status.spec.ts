@@ -13,8 +13,7 @@ export const status = buildCommand<StatusFlags, [], Context>({
     fullDescription: help(
       [
         'The Orca Tasks of the Run with their latest Dispatch, report path and stored verdict ("missing": finished',
-        'without one). Warns about a finished build, fix or review no round command processed, and a handoff.md over',
-        '40 lines.',
+        'without one). Warns about a completed or failed build, fix or review no round command processed.',
         'Usage: team status [feature] [--json]',
       ].join('\n'),
       ['a task list Orca refuses', ...stateRefusals],

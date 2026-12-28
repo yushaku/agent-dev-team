@@ -9,7 +9,7 @@ import { writeSkeleton } from '../report/skeleton.ts';
 import { scoped } from '../report/verdict.ts';
 import { headOf } from '../state/repo.ts';
 import { checkReviewTerminal, checkReviewTier } from '../state/rules.ts';
-import { type Facts, factsOf, type Links, priorReviews, reuseFrom, runInfo, type Task, tasksOf } from '../state/run.ts';
+import { covers, type Facts, factsOf, type Links, priorReviews, reuseFrom, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState, type State, updateState } from '../state/store.ts';
 import { claudeWriteCheck } from '../workspace/sandbox.ts';
 import type { Context } from './context.ts';
@@ -77,24 +77,26 @@ function workerArgs(run: string, id: string, routing: Routing, selector: string,
 }
 
 /**
- * A started round records the report it processes on that report's Task, from its stored link; here, so a
- * dispatch that recovers a refused worker-start records it too.
+ * A started round records the reports it processes on their Tasks, from its stored links; here, so a dispatch
+ * that recovers a refused worker-start records them too. A Builder Dispatch that replaced the one covered stays unprocessed.
  */
 function processed(state: State, { kind, round, links }: Facts, dir: string, workspace: string): State {
-  const [source, next] =
-    new Map([
-      ['review', [links?.builds?.[0], 'review']],
-      ['fix', [links?.review, `fix r${String(round)}`]],
-      ['re-review', [links?.fix, `re-review r${String(round)}`]],
+  const [sources, next] =
+    new Map<string, [(string | undefined)[], string]>([
+      ['review', [links?.builds ?? [], 'review']],
+      ['fix', [[links?.review], `fix r${String(round)}`]],
+      ['re-review', [[links?.fix], `re-review r${String(round)}`]],
     ]).get(kind) ?? [];
-  const all = object(state.tasks);
-  const record = source && Object.hasOwn(all, source) ? object(all[source]) : {};
-  const report = text(record.output);
-  if (!source || !record.verdict || !report) {
+  if (!sources) {
     return state;
   }
-  const entry = { report: relative(dir, report), revision: headOf(workspace), next };
-  return { ...state, tasks: { ...all, [source]: { ...record, processed: entry } } };
+  const revision = headOf(workspace);
+  const settled = (id: string, task: Task) => {
+    const report = text(task.output);
+    const checked = sources.includes(id) && (task.role !== 'builder' || covers(links ?? {}, task));
+    return checked && task.verdict && report ? { ...task, processed: { report: relative(dir, report), revision, next } } : task;
+  };
+  return { ...state, tasks: Object.fromEntries(tasksOf(state).map(([id, task]) => [id, settled(id, task)])) };
 }
 
 const logged = (file: string, dispatch: string) =>
@@ -157,8 +159,8 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
       const started = terminal ? {} : { tier: routing.tier };
       const sent = { id: dispatch, terminal: text(result.terminal) || terminal, agent, catalog: routing.catalog, n, ...started };
       const dispatches = [...task.dispatches.filter((d) => d.id !== dispatch), sent];
-      // A new worker starts without the verdict of the last one, and its report is not processed yet.
-      const { verdict: _verdict, reason: _reason, processed: _processed, ...rest } = task;
+      // A new worker starts without the verdict and submission of the last one, and its report is not processed yet.
+      const { submitted: _submitted, verdict: _verdict, reason: _reason, processed: _processed, ...rest } = task;
       const next_ = { ...latest, tasks: { ...object(latest.tasks), [id]: { ...rest, dispatches } } };
       return processed(next_, facts, dir, info.path);
     });

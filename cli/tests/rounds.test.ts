@@ -7,6 +7,7 @@ const SELECTION = '--selection';
 const IMPLEMENTED = 'implemented';
 const PASS = 'pass';
 const CHANGES = 'changes requested';
+const NOT_REACHABLE = 'not reachable';
 
 test('each round records the processed report on its Task and nothing in handoff.md', async () => {
   const at = flow();
@@ -52,7 +53,7 @@ test('a retro Task of the same work never ends the review chain', async () => {
   await at.finding(review);
   await at.ok(['start', 'reviewer', '--kind', 'other', '--catalog', 't', '--goal', GOAL, '--scope', SCOPE, SELECTION, 'retro']);
   await at.ok(['fix']);
-  await at.ok(['finding', 'answer', 'P1', '--reject', 'not reachable']);
+  await at.ok(['finding', 'answer', 'P1', '--reject', NOT_REACHABLE]);
   at.submitted(IMPLEMENTED);
   await at.ok(['rereview']);
   assert.match(at.specText(), /Prior findings: P1 Must fix;/);
@@ -224,7 +225,7 @@ test('P8: round links are bound when the Task is created, not when the spec is w
   const fix = await at.ok(['task', fixSpec]);
   await at.ok(['dispatch', 'x', fix]);
   assert.match(readFileSync(at.last().output, 'utf8'), /team finding answer P1/);
-  await at.ok(['finding', 'answer', 'P1', '--reject', 'not reachable']);
+  await at.ok(['finding', 'answer', 'P1', '--reject', NOT_REACHABLE]);
   at.submitted(IMPLEMENTED);
   await at.ok(['dispatch', 'x', await at.ok(['task', againSpec])]);
   assert.match(readFileSync(at.last().output, 'utf8'), /team finding verify P1/);
@@ -250,6 +251,51 @@ test('P9: a retried build or fix is reviewed again; each Dispatch only once', as
   await retried(fix, 'repair2');
   await at.ok(['rereview']);
   await at.refused(['rereview'], /already follows/);
+});
+
+test('a first review written by hand refuses a fix; a re-review of it keeps the prior Must fix', async () => {
+  const at = flow();
+  await at.built();
+  const review = await at.reviewed(CHANGES);
+  await at.finding(review);
+  await at.ok(['fix']);
+  await at.ok(['finding', 'answer', 'P1', '--reject', NOT_REACHABLE]);
+  const fix = at.submitted(IMPLEMENTED);
+  const byHand = ['reviewer', '--catalog', 't', '--goal', GOAL, '--scope', SCOPE, SELECTION, 'by hand'];
+  const isFix = new RegExp(`Builder Task ${fix} is a fix; use team rereview`);
+  await at.refused(['task', await at.ok(['spec', ...byHand])], isFix);
+  await at.refused(['start', ...byHand], isFix);
+  await at.ok(['start', ...byHand, '--kind', 're-review', '--round', '1']);
+  assert.match(readFileSync(at.last().output, 'utf8'), /team finding verify P1/);
+});
+
+test('a review of two builds records both reports as processed', async () => {
+  const at = flow();
+  const first = await at.built();
+  at.commit('two');
+  await at.ok(BUILD_ARGS);
+  const second = at.submitted(IMPLEMENTED);
+  await at.ok(REVIEW);
+  const next = (id: string) => at.tasks().find(([key]) => key === id)?.[1].processed?.next;
+  assert.deepEqual([next(first), next(second)], ['review', 'review']);
+});
+
+test('recovering a review marks the Builder Dispatches it covers, not one that replaced them since', async () => {
+  const at = flow();
+  const first = await at.built();
+  at.commit('two');
+  await at.ok(BUILD_ARGS);
+  const second = at.submitted(IMPLEMENTED);
+  assert.equal((await at.call(REVIEW, { FAKE_FAIL: 'orchestration worker-start' })).status, 1);
+  const review = at.last().id;
+  await at.ok(['dispatch', 'x', first]);
+  at.commit('repair');
+  at.submitted(IMPLEMENTED, first);
+  await at.ok(['dispatch', 'x', review]);
+  const next = () => [first, second].map((id) => at.tasks().find(([key]) => key === id)?.[1].processed?.next);
+  assert.deepEqual(next(), [undefined, 'review']);
+  await at.ok(REVIEW);
+  assert.deepEqual(next(), ['review', 'review']);
 });
 
 test('S1: review help names the three-dot range it dispatches', async () => {

@@ -9,7 +9,7 @@ import { type Finding, readFindings } from '../records/finding.ts';
 import { skeletonMark } from '../report/markdown.ts';
 import { scoped } from '../report/verdict.ts';
 import { commitOf, headOf, isAncestor, shortOf } from '../state/repo.ts';
-import { dispatched, type Facts, factsOf, isReview, type Links, priorReviews, runInfo, type Task, tasksOf } from '../state/run.ts';
+import { covers, dispatched, type Facts, factsOf, isReview, type Links, priorReviews, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { open } from './feature.ts';
@@ -50,7 +50,7 @@ export function factsIn([id, task]: Entry) {
 }
 
 /** Whether a worker wrote the report: it exists and is no prefilled one. */
-export const written = (path: string) =>
+const written = (path: string) =>
   existsSync(path) &&
   !readFileSync(path, 'utf8')
     .split('\n')
@@ -73,9 +73,6 @@ export function checkVerdict(what: string, entry: Entry, want: string) {
 
 /** The work a round continues: exactly what the earlier Task was written with, so the review chain holds. */
 const workOf = ({ ticket, goal, scope }: Facts) => (ticket ? { ticket } : { goal: goal ?? '', scope: scope ?? '' });
-
-/** A review covers one Dispatch of the Builder Task: after a retry, the new one is still unreviewed. */
-const sameDispatch = (l: Links, [, task]: Entry) => l.dispatch === task.dispatches.at(-1)?.id;
 
 /** Refuses when a dispatched Task already links to `source`: that round was started. */
 function checkNotFollowed(command: string, order: Entry[], source: Entry, links: (l: Links) => boolean) {
@@ -141,7 +138,7 @@ export function runReview(this: Context, flags: ReviewFlags) {
   if (facts.kind === 'fix') {
     throw new Refusal(`review: Builder Task ${builder[0]} is a fix; use team rereview`);
   }
-  checkNotFollowed('review', order, builder, (l) => (l.builds?.includes(builder[0]) ?? false) && sameDispatch(l, builder));
+  checkNotFollowed('review', order, builder, (l) => covers(l, builder[1]));
   checkVerdict('review: build', builder, 'implemented');
   const last = passed(order, info.path);
   const base = flags.base || last.base || at.base;
@@ -243,7 +240,7 @@ export function runRereview(this: Context, flags: RoundFlags) {
   if (facts.kind !== 'fix') {
     throw new Refusal(`rereview: Builder Task ${builder[0]} is ${facts.kind}, not a fix; a first review is team review`);
   }
-  checkNotFollowed('rereview', order, builder, (l) => l.fix === builder[0] && sameDispatch(l, builder));
+  checkNotFollowed('rereview', order, builder, (l) => covers(l, builder[1]));
   checkVerdict('rereview: fix', builder, 'implemented');
   const review = at.tasks.find(([id]) => id === facts.links?.review);
   if (!review) {
