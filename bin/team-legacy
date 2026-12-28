@@ -346,7 +346,7 @@ cmd_solo() {
   elif [ -z "$handle" ]; then
     echo "team: no Orca terminal in this session; the Task stays ready on the dashboard until team submit" >&2
   fi
-  report_written "$report" || TEAM_SELF="$TEAM_BIN" node "$(cd "$(dirname "$0")/.." && pwd -P)/orca-plugin/team/report/skeleton-cli.ts" \
+  report_written "$report" || TEAM_SELF="$TEAM_BIN" node "$(cd "$(dirname "$0")/.." && pwd -P)/cli/report/skeleton-cli.ts" \
     "$report" "$role" "$run" "$task_id" "${d:-none}" "$wpath" "$wbranch"
   jq -n --arg f "$feature" --arg r "$run" --arg t "$task_id" --arg d "${d:-none}" --arg p "$wpath" --arg b "$wbranch" \
     --arg s "$spec" --arg o "$report" '{feature:$f, run:$r, task:$t, dispatch:$d, workspace:$p, branch:$b, spec:$s, report:$o}'

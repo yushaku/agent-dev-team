@@ -1,13 +1,13 @@
 ---
 name: team-cli-dev
-description: "Use when changing the `team` CLI (orca-plugin/team, bin/team, bin/team-legacy)."
+description: "Use when changing the `team` CLI (cli/, bin/team, bin/team-legacy)."
 ---
 
 # team CLI development
 
 Read the module your ticket names and its `README.md`; learn other commands from `team <cmd> --help` or their `.spec.ts`, not their implementation.
 
-| Path (under `orca-plugin/team/`) | Holds |
+| Path (under `cli/`) | Holds |
 |---|---|
 | `main.ts` | argv routing |
 | `commands/` | Stricli app (`app.ts`); per command `<cmd>.spec.ts` (flags, help, refusals) and `<cmd>.impl.ts` (lazy loaded); `legacy.ts` for unported ones |
@@ -18,7 +18,7 @@ Read the module your ticket names and its `README.md`; learn other commands from
 | `config/` | environment, `.team/config.yaml` reader, model routing, `Refusal` |
 | `workspace/` | worktree links, Claude sandbox warning |
 | `agents/` | agent and model probes and checks |
-| `tests/` | `node:test` files, run by `orca plugin test orca-plugin` |
+| `tests/` | `node:test` files, run by `pnpm --dir cli test` |
 
 Unported commands live in `bin/team-legacy`; search it for `cmd_<name>`.
 

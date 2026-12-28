@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# team: entry of the TypeScript CLI (orca-plugin/team/main.ts). See `team --help`.
+# team: entry of the TypeScript CLI (cli/main.ts). See `team --help`.
 src=$0
 while [ -L "$src" ]; do
   dir=$(cd "$(dirname "$src")" && pwd -P); src=$(readlink "$src")
   case $src in /*) ;; *) src=$dir/$src;; esac
 done
 root=$(cd "$(dirname "$src")/.." && pwd -P)
-[ -f "$root/orca-plugin/node_modules/@stricli/core/package.json" ] || {
-  echo "team: dependencies missing; run: pnpm --dir $root/orca-plugin install" >&2; exit 1
+[ -f "$root/cli/node_modules/@stricli/core/package.json" ] || {
+  echo "team: dependencies missing; run: pnpm --dir $root/cli install" >&2; exit 1
 }
 # The path `team` was called by: Task specs name it, so workers run the same link.
-TEAM_SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" exec node "$root/orca-plugin/team/main.ts" "$@"
+TEAM_SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" exec node "$root/cli/main.ts" "$@"

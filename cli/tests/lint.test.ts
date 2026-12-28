@@ -1,0 +1,58 @@
+// The lint gate refuses imports that cross a module boundary or leave cli/.
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { test } from 'node:test';
+import { ESLint } from 'eslint';
+
+const RUN = 'state/run.ts';
+const LINKS = '../workspace/links.ts';
+const TABLE = '../agents/table.ts';
+const BOUNDARIES = 'boundaries/dependencies';
+
+void test('ESLint rejects imports across modules and out of the package', async (context) => {
+  const root = join(import.meta.dirname, '..');
+  const eslint = new ESLint({ cwd: root });
+  // A real file outside the repository, so only the package boundary can refuse it.
+  const outside = mkdtempSync(join(tmpdir(), 'team-lint-'));
+  context.after(() => {
+    rmSync(outside, { recursive: true });
+  });
+  writeFileSync(join(outside, 'other.ts'), '');
+  const probes = [
+    [RUN, LINKS, BOUNDARIES],
+    [RUN, TABLE, BOUNDARIES],
+    ['agents/check.ts', LINKS, BOUNDARIES],
+    ['workspace/links.ts', TABLE, BOUNDARIES],
+    [RUN, '../../orca-plugin/ledger/json.ts', 'import-x/no-restricted-paths'],
+    [RUN, relative(join(root, 'state'), join(outside, 'other.ts')), 'import-x/no-restricted-paths'],
+  ] as const;
+  await Promise.all(
+    probes.map(async ([filePath, from, rule]) => {
+      const [result] = await eslint.lintText(`export * from '${from}';`, { filePath });
+      assert.ok(result);
+      assert.ok(
+        result.messages.some((message) => message.ruleId === rule),
+        `${filePath}: expected ${rule}; got ${JSON.stringify(result.messages)}`,
+      );
+    }),
+  );
+});
+
+void test('ESLint accepts a declared package when node_modules is a symlink', async (context) => {
+  const root = join(import.meta.dirname, '..');
+  // The real path: macOS tmpdir is itself a link, and the rule compares paths.
+  const copy = realpathSync(mkdtempSync(join(tmpdir(), 'team-lint-linked-')));
+  context.after(() => {
+    rmSync(copy, { recursive: true });
+  });
+  for (const file of ['eslint.config.mjs', 'tsconfig.json', 'package.json']) {
+    copyFileSync(join(root, file), join(copy, file));
+  }
+  symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
+  writeFileSync(join(copy, 'main.ts'), "export * from '@stricli/core';\n");
+  const [result] = await new ESLint({ cwd: copy }).lintFiles(['main.ts']);
+  assert.ok(result);
+  assert.deepEqual(result.messages, []);
+});

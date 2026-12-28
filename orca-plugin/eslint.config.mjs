@@ -9,21 +9,8 @@ import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescrip
 import boundaries from 'eslint-plugin-boundaries';
 import unicorn from 'eslint-plugin-unicorn';
 
-const testFiles = ['**/*.test.*', 'tests/**', 'ledger/tests/**', 'team/tests/**', 'scripts/*.check.mjs'];
+const testFiles = ['**/*.test.*', 'tests/**', 'ledger/tests/**', 'scripts/*.check.mjs'];
 const toolingFiles = ['scripts/**', '*.config.mjs'];
-const teamCommand = 'team-command';
-const teamModule = 'team-module';
-const teamWorkspace = 'team-workspace';
-const teamAgents = 'team-agents';
-const teamRecords = 'team-records';
-const teamReport = 'team-report';
-const teamModules = [teamModule, teamWorkspace, teamAgents, teamRecords, teamReport];
-/** A module imports itself and the shared ones (state, orca, config), never another module. */
-const moduleImports = (category) => ({
-  from: { file: { categories: category } },
-  allow: { to: { file: { categories: [...new Set([category, teamModule, 'ledger'])] } } },
-});
-
 export default defineConfig(
   {
     ignores: ['.orca/**', 'node_modules/**', 'dashboard-web/vendor/**', 'ledger/tests/fixtures/**', 'ledger/tests/golden/**'],
@@ -43,13 +30,6 @@ export default defineConfig(
         { category: 'panel', pattern: 'dashboard-web/**' },
         { category: 'worker', pattern: 'src/**' },
         { category: 'ledger', pattern: 'ledger/**' },
-        { category: 'team-entry', pattern: 'team/main.ts' },
-        { category: teamCommand, pattern: 'team/commands/**' },
-        { category: teamModule, pattern: ['team/state/**', 'team/orca/**', 'team/config/**'] },
-        { category: teamWorkspace, pattern: 'team/workspace/**' },
-        { category: teamAgents, pattern: 'team/agents/**' },
-        { category: teamRecords, pattern: 'team/records/**' },
-        { category: teamReport, pattern: 'team/report/**' },
         { category: 'tooling', pattern: toolingFiles },
       ],
     },
@@ -81,15 +61,8 @@ export default defineConfig(
           policies: [
             {
               from: { file: { categories: 'test' } },
-              allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger', teamCommand, ...teamModules] } } },
+              allow: { to: { file: { categories: ['test', 'panel', 'worker', 'ledger'] } } },
             },
-            { from: { file: { categories: 'team-entry' } }, allow: { to: { file: { categories: [teamCommand, ...teamModules] } } } },
-            {
-              from: { file: { categories: teamCommand } },
-              allow: { to: { file: { categories: [teamCommand, ...teamModules, 'ledger'] } } },
-            },
-            // Modules never import commands. A new module (records, report, ...) is its own category.
-            ...teamModules.map((category) => moduleImports(category)),
             { from: { file: { categories: 'panel' } }, allow: { to: { file: { categories: 'panel' } } } },
             { from: { file: { categories: 'worker' } }, allow: { to: { file: { categories: ['worker', 'ledger'] } } } },
             { from: { file: { categories: 'ledger' } }, allow: { to: { file: { categories: 'ledger' } } } },
@@ -122,7 +95,7 @@ export default defineConfig(
     languageOptions: { globals: { ...globals.browser, orca: 'readonly' } },
   },
   {
-    files: ['ledger/config.ts', 'team/config/env.ts'],
+    files: ['ledger/config.ts'],
     rules: { 'no-restricted-properties': 'off' },
   },
   {
