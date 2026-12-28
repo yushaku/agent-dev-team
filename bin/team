@@ -110,10 +110,10 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
       Standards/Spec, Builder "implemented" on a clean tree, a green team verify log at HEAD for
       implemented and pass; Reviewer: every finding has a severity, every prior finding is marked,
       pass has no open Must fix and changes requested has one; Builder fix: every Must fix is
-      answered under Findings), record Revision, then send worker_done. A Reviewer's Revision is HEAD
+      answered under Findings), record Revision. A Reviewer's Revision is HEAD
       when the review was dispatched: if HEAD moved since, submit warns, and accept refuses until the
       new commits are reviewed or --unreviewed. A verify log of another commands.verify list does not
-      count; then send worker_done
+      count. Then send worker_done
       (outcome failed only for blocked/failed). --check validates without sending.
       Senior roles: builder checks, then the Task is set completed (implemented) or failed
       (failed); partial and blocked keep it in progress for the next team solo. The report is
