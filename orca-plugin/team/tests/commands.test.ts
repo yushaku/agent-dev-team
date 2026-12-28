@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { scratchRun } from './fixture.ts';
+import { scratchRun, taskRecord } from './fixture.ts';
 
 type At = ReturnType<typeof scratchRun>;
 type Task = { kind: string; refs: string[]; target: string | null; output: string; title: string; dispatches: { id: string; terminal: string }[] };
@@ -196,7 +196,13 @@ void test('hand edits of the Measurement, Refs, Review-Target and Output lines c
   const at = scratchRun();
   const reports = join(at.feature, 'reports');
   mkdirSync(reports);
-  writeFileSync(join(reports, PRIOR), '## Standards\n- S7 Must fix. a:1\n## Spec\nNo findings.\n');
+  writeFileSync(join(reports, PRIOR), '## Standards\n');
+  const open = { id: 'S7', task: 't', axis: 'standards', severity: 'must', location: 'a:1', text: 'x', status: 'open' };
+  mkdirSync(join(at.feature, 'findings'));
+  writeFileSync(join(at.feature, 'findings/S7.json'), JSON.stringify(open));
+  // The review Task the fix answers: the same work.
+  const review = { ...taskRecord('reviewer', 'review'), output: join(reports, PRIOR), goal: 'g', scope: 's' };
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ ...at.state(), tasks: { t: review } }));
   const file = spec(at, BUILDER, 'w', '--kind', 'fix', '--round', '1', '--ref', join(reports, PRIOR), '--target', 'HEAD');
   edit(file, (t) =>
     t
@@ -208,12 +214,12 @@ void test('hand edits of the Measurement, Refs, Review-Target and Output lines c
       .replace(/^Routing: .*$/m, 'Routing: {"tier":"top","catalog":"t","agent":"claude","model":null,"effort":null}'),
   );
   at.ok([START, file]);
-  const [task] = tasks(at);
+  const [, task] = tasks(at);
   assert.equal(task.kind, 'fix');
   assert.equal(task.title, 'builder: fix r1: g');
   assert.deepEqual(task.refs, [join(reports, PRIOR)]);
   assert.match(task.target ?? '', /^[0-9a-f]{40}$/);
-  assert.match(readFileSync(join(reports, '01-builder-r1.md'), 'utf8'), /^FILL: S7 Must fix: fixed/m);
+  assert.match(readFileSync(join(reports, '01-builder-r1.md'), 'utf8'), /^OPTIONAL: S7 must fix at a:1: team finding answer S7/m);
   assert.ok(!existsSync(join(at.repo, 'elsewhere.md')));
   assert.match(readFileSync(at.vars.MARKER, 'utf8'), /--agent codex --model m --effort low/);
   const sent = readFileSync(`${at.vars.MARKER}.spec`, 'utf8');

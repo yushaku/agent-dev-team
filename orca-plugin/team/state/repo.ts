@@ -19,6 +19,14 @@ export function commitOf(cwd: string, name: string) {
 
 /** The short branch name, 'HEAD' when detached. Not `--abbrev-ref`: a same-named tag turns that into `heads/<name>`. */
 export const branchOf = (cwd: string) => git('-C', cwd, 'rev-parse', '--symbolic-full-name', 'HEAD').replace(/^refs\/heads\//, '');
+export const headOf = (cwd: string) => git('-C', cwd, 'rev-parse', 'HEAD');
+export const shortOf = (cwd: string, rev: string, length = 12) => git('-C', cwd, 'rev-parse', `--short=${String(length)}`, rev);
+/** Paths with uncommitted changes. */
+export const dirtyOf = (cwd: string) =>
+  git('-C', cwd, 'status', '--porcelain')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.slice(3));
 export const toplevel = () => git('rev-parse', '--show-toplevel');
 
 /** The full sha of `rev` when it is a commit on `branch`, else ''. */

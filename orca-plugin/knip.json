@@ -16,6 +16,7 @@
     "ledger/api.ts",
     "ledger/ingest.ts",
     "team/main.ts",
+    "team/report/skeleton-cli.ts",
     "team/tests/*-child.ts"
   ],
   "project": ["src/**", "ledger/**", "team/**", "dashboard-web/js/**", "tests/**", "scripts/**", "*.config.mjs"],

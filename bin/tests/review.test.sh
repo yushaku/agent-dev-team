@@ -70,42 +70,47 @@ check "the first review starts at the base branch and gets the precheck log" 'gr
 check "precheck lists the ticket criteria" 'grep -q "^criterion: \[Builder\] behaviour 01$" "$F"/logs/precheck-$(git rev-parse --short=12 HEAD)-*.log'
 
 # findings and the verdict
+task_of() { jq -r --arg o "$1" '.tasks | to_entries[] | select(.value.output==$o) | .key' "$(dirname "$(dirname "$1")")/run.json"; }
+draft() { # role report prose: a report as the worker fills it, without a verdict
+  printf 'Role: %s\nRun: r\nTask: %s\nDispatch: d\nWorkspace: %s (branch b)\nRevision: x\n\n## Result\n%s\n## Evidence\nx\n' "$1" "$(task_of "$2")" "$repo" "$3" >"$2"; }
+submit() { "$team" submit "$@" --from orca_session_id:x >"$tmp/out" 2>"$tmp/err"; }
+verdict_of() { jq -r --arg t "$(task_of "$1")" '.tasks[$t].verdict // "none"' "$(dirname "$(dirname "$1")")/run.json"; }
+add() { "$team" finding f add --task "$(task_of "$P")" --axis "$1" --severity "$2" --location one.txt:1 "$3" >/dev/null; }
 P="$F/reports/03-reviewer.md"
-report "$P" "pass" "No findings." "- **SP-01 · Must fix · Broken.** one.txt:1"
-"$team" submit "$P" --check 2>"$tmp/err"; rc=$?; check "submit refuses pass with an open Must fix" '[ $rc -ne 0 ] && grep -q "pass with open Must fix findings: SP-01" "$tmp/err"'
-report "$P" "changes requested" "- S1 Should fix. x" "No findings."
-"$team" submit "$P" --check 2>"$tmp/err"; check "submit refuses changes requested for Should fix alone" 'grep -q "without an open Must fix" "$tmp/err"'
-report "$P" "changes requested" "- S1 naming. x" "- P1 Must fix. y"
-"$team" submit "$P" --check 2>"$tmp/err"; check "submit refuses a finding without a severity" 'grep -q "without a severity: S1" "$tmp/err"'
-report "$P" "changes requested" "- S1 Should fix. x
-- **S2 Must fix.** Closed files leak" "- **SP-01 · Must fix · Broken.** one.txt:1
-- SP-02 (Must fix) resolved at a:1"
-"$team" submit "$P" --check >/dev/null 2>"$tmp/err"; check "submit accepts a consistent report" '[ ! -s "$tmp/err" ]'
+draft reviewer "$P" "pass"
+submit "$P"; rc=$?; check "submit refuses a typed pass" '[ $rc -ne 0 ] && grep -q "starts with a verdict word" "$tmp/err" && [ "$(verdict_of "$P")" = none ]'
+"$team" finding f add --task "$(task_of "$P")" --axis spec --location one.txt:1 x >/dev/null 2>"$tmp/err"
+check "a finding needs a severity" 'grep -q -- "--severity must|should required" "$tmp/err"'
+add standards should naming; add standards must "Closed files leak"; add spec must Broken
+draft reviewer "$P" "main...HEAD"; submit "$P"
+check "submit computes changes requested and generates the findings" '[ "$(verdict_of "$P")" = "changes requested" ] && grep -qx "changes requested." "$P" && grep -qx -- "- S2 Must fix. one.txt:1: Closed files leak" "$P" && grep -qx -- "- P1 Must fix. one.txt:1: Broken" "$P"'
 
 "$team" fix f >/dev/null 2>"$tmp/err"
 B="$F/reports/04-builder-r1.md"
-check "fix picks the reviewed Task and prefills one line per open finding" 'grep -q "^FILL: SP-01 Must fix: fixed" "$B" && grep -q "^FILL: S2 Must fix" "$B" && grep -q "^OPTIONAL: S1 Should fix" "$B" && ! grep -q "SP-02" "$B"'
+check "fix picks the reviewed Task and names each open finding" 'grep -q "^OPTIONAL: P1 must .*team finding answer P1" "$B" && grep -q "^OPTIONAL: S2 must" "$B" && grep -q "^OPTIONAL: S1 should" "$B"'
 echo two >one.txt; git commit -qam "fix"; (cd "$repo" && "$team" verify f >/dev/null 2>&1)
-built "$B" "SP-01 fixed"
-"$team" submit "$B" --check 2>"$tmp/err"; check "submit refuses a fix that leaves a Must fix unanswered" 'grep -q "not answered under ## Findings: S2 " "$tmp/err"'
-built "$B" "SP-01 fixed
-S2 rejected: no handle is opened"
-check "submit accepts a fix that answers each Must fix" '"$team" submit "$B" --check >/dev/null 2>&1'
+"$team" finding f answer P1 --commit HEAD
+draft builder "$B" "fixed"; submit "$B" --check; rc=$?
+check "submit refuses a fix that leaves a Must fix unanswered" '[ $rc -ne 0 ] && grep -q "not answered: S2 " "$tmp/err"'
+"$team" finding f answer S2 --reject "no handle is opened"
+submit "$B"
+check "submit accepts a fix that answers each Must fix" 'grep -qx "implemented." "$B" && [ "$(verdict_of "$B")" = implemented ]'
 "$team" rereview f >/dev/null 2>"$tmp/err"
 RR="$F/reports/05-reviewer-r1.md"
-check "rereview hands over every ID format and prefills them per axis" 'grep -q "Prior findings: S1 Should fix, S2 Must fix, SP-01 Must fix; mark each" "$F/specs/05-reviewer-r1.md" && [ "$(section() { awk -v h="## $1" "\$0==h{f=1;next} f&&/^## /{exit} f" "$RR"; }; section Standards | grep -c "^FILL: - S")" = 2 ] && grep -q "^FILL: - SP-01 Must fix: resolved or not" "$RR"'
-report "$RR" "pass" "- S1 and S2 are resolved. a:1" "No findings."
-"$team" submit "$RR" --check 2>"$tmp/err"; check "submit refuses a re-review that skips a prior finding" 'grep -q "prior findings not marked: SP-01 " "$tmp/err"'
-report "$RR" "blocked" "No findings." "No findings."
-check "a blocked re-review need not mark the prior findings" '"$team" submit "$RR" --check >/dev/null 2>&1'
+check "rereview hands over every open ID and the answers to verify" 'grep -q "Prior findings: S1 Should fix, S2 Must fix, P1 Must fix; mark each" "$F/specs/05-reviewer-r1.md" && grep -q "^OPTIONAL: P1 must .*team finding verify P1" "$RR" && grep -q "^OPTIONAL: S2 must" "$RR"'
+"$team" finding f verify S2 resolved --evidence "a:1"
+draft reviewer "$RR" "delta"; submit "$RR"
+check "an unverified Must fix keeps a re-review at changes requested" '[ "$(verdict_of "$RR")" = "changes requested" ] && grep -q "^- P1 Must fix. one.txt:1: Broken (commit [0-9a-f]*; not verified)$" "$RR"'
+draft reviewer "$RR" "delta"; submit "$RR" --check --blocked "no access"
+check "a blocked re-review is a flag" 'grep -q "report ok: reviewer, blocked" "$tmp/out"'
 check "a re-review loads only the team-reviewer skill" 'grep -qx "Skills: /skills/team-reviewer/SKILL.md first" "$F/specs/05-reviewer-r1.md"'
 extra=$("$team" spec f reviewer --catalog t --kind re-review --round 1 --goal g --scope s --selection x --skill /x/SKILL.md)
 check "a re-review adds the --skill extras" 'grep -qx "Skills: /skills/team-reviewer/SKILL.md first; /x/SKILL.md" "$extra"'; rm "$extra"
 check "a first review loads code-review too" 'grep -q "^Skills: .*/skills/code-review/SKILL.md" "$R1"'
-report "$RR" "pass" "- S1 and S2 are resolved. a:1" "- SP-01 Must fix: resolved. one.txt:1"
-check "submit accepts a re-review that marks each" '"$team" submit "$RR" --check >/dev/null 2>&1'
+"$team" finding f verify P1 resolved --evidence "test passes"
+draft reviewer "$RR" "delta"; submit "$RR"
+check "submit passes a re-review once each Must fix is verified" '[ "$(verdict_of "$RR")" = pass ] && grep -qx "pass." "$RR"'
 passed=$(git rev-parse --short HEAD)
-
 # second ticket: the Task was created first but is dispatched last
 "$team" dispatch f "$t2" --catalog w >/dev/null 2>"$tmp/err"
 echo b >two.txt; git add .; git commit -qm "ticket 2"; built "$F/reports/02-builder.md"
@@ -234,18 +239,18 @@ P="$F/reports/05-reviewer-r1.md"; S5="$F/specs/05-reviewer-r1.md"; reviewed=$(gi
 FAKE_COMMIT_IN="$repo" "$team" rereview g >/dev/null 2>"$tmp/err"
 check "rereview names one target for the spec, the range and the precheck" '[ "$(git rev-parse HEAD)" != "$reviewed" ] && grep -qx "Review-Target: $reviewed" "$S5" && grep -q "Scoped re-review round 1 at ${reviewed:0:7}.*git diff [0-9a-f]*\.\.${reviewed:0:7}" "$S5" && grep -q "^range: main\.\.\.${reviewed:0:7}" "$(grep -o "$F/logs/precheck-[^; ]*\.log" "$S5" | head -1)"'
 "$team" verify g >/dev/null 2>&1
-review_report "$P" "pass" "- S1 resolved. one.txt:1"
-"$team" submit "$P" --check >/dev/null 2>"$tmp/err"
+draft reviewer "$P" "delta"; submit "$P"
 check "submit records the review target, not a later HEAD" 'grep -q "^Revision: $reviewed " "$P" && grep -q "this review.s target" "$tmp/err"'
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
 check "accept refuses commits made after the review target was named" '[ $rc -ne 0 ] && grep -q "changed since the reviewed ${reviewed:0:9}: moved.txt" "$tmp/err"'
 # no Review-Target in the spec
 cp "$S5" "$tmp/spec.keep"; cp "$P" "$tmp/report.keep"; sed -i.bak '/^Review-Target: /d' "$S5"; rm "$S5.bak"
-"$team" submit "$P" --check >/dev/null 2>"$tmp/err"
+cp "$F/run.json" "$tmp/run.keep"; jq --arg t "$(task_of "$P")" '.tasks[$t].target = null' "$tmp/run.keep" >"$F/run.json"
+draft reviewer "$P" "delta"; submit "$P"
 check "submit does not stamp HEAD on a review with no target" 'grep -q "^Revision: unknown" "$P"'
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
 check "accept refuses a review with no target" '[ $rc -ne 0 ] && grep -q "cannot tell which commit" "$tmp/err" && ! grep -q "Gate 2" "$F/handoff.md"'
-cp "$tmp/spec.keep" "$S5"; cp "$tmp/report.keep" "$P"
+cp "$tmp/spec.keep" "$S5"; cp "$tmp/report.keep" "$P"; cp "$tmp/run.keep" "$F/run.json"
 
 # ticket 02 is dispatched and reviewed
 git reset -q --hard "$reviewed"
@@ -260,9 +265,10 @@ out=$("$team" verify g --reuse 2>&1); rc=$?
 check "verify --reuse reruns when commands.verify changed" '[ $rc != 0 ] && grep -q "^verify FAILED: test -f nope" <<<"$out"'
 sed -i.bak '/test -f nope/d' .team/config.yaml; "$team" verify g >/dev/null 2>&1
 sed -i.bak 's|^    - "true"|    - "true"\n    - "test -f nope"|' .team/config.yaml; rm .team/config.yaml.bak
-P6="$F/reports/06-reviewer.md"; review_report "$P6" "pass" "No findings."
-"$team" submit "$P6" --check >/dev/null 2>"$tmp/err"; rc=$?
+P6="$F/reports/06-reviewer.md"; draft reviewer "$P6" "main...HEAD"
+submit "$P6" --check; rc=$?
 check "submit refuses a green log of another command list" '[ $rc -ne 0 ] && grep -q "needs a green verify" "$tmp/err"'
+review_report "$P6" "pass" "No findings."
 "$team" accept g >/dev/null 2>"$tmp/err"; rc=$?
 check "accept reruns verify for another command list" '[ $rc -ne 0 ] && grep -q "verify failed" "$tmp/err"'
 
@@ -273,21 +279,5 @@ check "spec --target HEAD stores the full commit" 'grep -qx "Review-Target: $at"
 before=$(ls "$F/specs" | wc -l)
 target_spec nope >/dev/null; rc=$?
 check "spec refuses a --target that is no commit" '[ $rc -ne 0 ] && grep -q "target nope is not a commit" "$tmp/err" && [ "$(ls "$F/specs" | wc -l)" = "$before" ]'
-
-# a finding in a table is refused, not guessed at
-T="$F/reports/98-reviewer.md"
-for row in '| P1 | Must fix | Work remains. | Open |' '| P1 | Must fix | Closed tickets vanish. | Open |' \
-  '| P1 | Must fix | Restore the list. | Resolved |' '| Must fix | **S2** | x |'; do
-  report "$T" pass "No findings." "| ID | Severity | Description | Status |
-|---|---|---|---|
-$row"
-  "$team" submit "$T" --check >/dev/null 2>"$tmp/err"; rc=$?
-  check "submit refuses a table finding: $row" '[ $rc -ne 0 ] && grep -q "one line per finding" "$tmp/err"'
-done
-report "$T" pass "| File | Lines |
-|---|---|
-| a.sh | 3 |" "No findings."
-"$team" submit "$T" --check >/dev/null 2>"$tmp/err"
-check "submit takes a table with no finding ID" '! grep -q "one line per finding" "$tmp/err"'
 
 echo "1..$n"; [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

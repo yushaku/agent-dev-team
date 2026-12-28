@@ -3,22 +3,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from 'node:path';
 import { object, parse } from '../../ledger/json.ts';
 import { Refusal } from '../config/refusal.ts';
+import { type Finding, statuses } from '../state/finding.ts';
 
 export const axes = { standards: 'S', spec: 'P' } as const;
 export const severities = ['must', 'should'];
-export const statuses = ['open', 'answered', 'resolved'] as const;
-
-export type Finding = {
-  id: string;
-  task: string;
-  axis: keyof typeof axes;
-  severity: string;
-  location: string;
-  text: string;
-  status: (typeof statuses)[number];
-  answer: { commit: string } | { rejected: string } | null;
-  evidence: string | null;
-};
+export { type Finding, statuses };
 
 const idShape = /^[SP][1-9]\d*$/;
 const folder = (dir: string) => join(dir, 'findings');

@@ -1,17 +1,19 @@
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { object, parse, text } from '../../ledger/json.ts';
 import { type Routing, routingFor } from '../config/catalog.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
+import { readFindings } from '../records/finding.ts';
+import { writeSkeleton } from '../report/skeleton.ts';
+import { scoped } from '../report/verdict.ts';
 import { checkReviewTerminal, checkReviewTier } from '../state/rules.ts';
-import { type Facts, factsOf, lastOfRole, runInfo, type Task, tasksOf } from '../state/run.ts';
+import { factsOf, lastOfRole, priorReviews, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState, updateState } from '../state/store.ts';
 import { claudeWriteCheck } from '../workspace/sandbox.ts';
 import type { Context } from './context.ts';
 import type { DispatchFlags } from './dispatch.spec.ts';
 import { open } from './feature.ts';
-import { legacySkeleton } from './legacy.ts';
 import { mark, say } from './output.ts';
 import { isFile } from './spec.impl.ts';
 
@@ -85,16 +87,6 @@ const logged = (file: string, dispatch: string) =>
       }
     });
 
-/** The review a fix or re-review answers: the first Reviewer report in the Task's Refs. */
-function priorReview(dir: string, facts: Facts) {
-  if (facts.kind !== 'fix' && facts.kind !== 're-review') {
-    return '';
-  }
-  const name = facts.refs.map((r) => basename(r)).find((r) => /^\d+-reviewer[^; ]*\.md$/.test(r));
-  const report = name ? join(dir, 'reports', name) : '';
-  return report && existsSync(report) ? report : '';
-}
-
 export function dispatchTask(named: string | undefined, ref: string, flags: DispatchFlags) {
   checkFlags(flags);
   const { dir, project } = open(named);
@@ -142,11 +134,20 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
       const started = terminal ? {} : { tier: routing.tier };
       const sent = { id: dispatch, terminal: text(result.terminal) || terminal, agent, n, ...started };
       const dispatches = [...task.dispatches.filter((d) => d.id !== dispatch), sent];
-      return { ...latest, tasks: { ...object(latest.tasks), [id]: { ...task, dispatches } } };
+      // A new worker starts without the verdict of the last one.
+      const { verdict: _verdict, reason: _reason, ...rest } = task;
+      return { ...latest, tasks: { ...object(latest.tasks), [id]: { ...rest, dispatches } } };
     });
   });
   recorded(dispatch, id, facts.output, () => {
-    legacySkeleton([facts.output, record.role, info.run, id, dispatch, info.path, info.branch, priorReview(dir, facts)]);
+    const about = { run: info.run, task: id, dispatch, workspace: info.path, branch: info.branch };
+    writeSkeleton({
+      path: facts.output,
+      role: record.role,
+      kind: facts.kind,
+      findings: scoped(readFindings(dir), id, priorReviews(tasksOf(readState(dir)), id)),
+      ...about,
+    });
   });
   mark('dispatch', info.run, { task: id, dispatch });
   say(JSON.stringify({ task: id, dispatch, terminal: result.terminal ?? null, next: result.next ?? null }));

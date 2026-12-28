@@ -48,6 +48,7 @@ const RUN_ORCA = [
   String.raw`  "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_1"}}';;`,
   '  "orchestration task-create") while [ $# -gt 0 ]; do [ "$1" = --spec-file ] && cp "$2" "$MARKER.spec"; shift; done',
   String.raw`    printf '{"ok":true,"result":{"taskId":"task_%s"}}' "$n";;`,
+  '  "orchestration gate-create") sleep "${FAKE_SLEEP:-0}"; echo \'{"ok":true,"result":{"gate":{"id":"gate_1"}}}\';;',
   '  "orchestration worker-start") term=term_$n; while [ $# -gt 0 ]; do [ "$1" = --terminal ] && term=$2; shift; done',
   String.raw`    printf '{"ok":true,"result":{"dispatchId":"ctx_%s","terminal":"%s"}}' "$n" "$term";;`,
   String.raw`  "agent installed") echo '{"ok":true,"result":{"agents":[{"id":"ghost","name":"Ghost"}]}}';;`,
@@ -106,6 +107,22 @@ export function scratchRun() {
   };
   return { ...at, vars, call, ok, refused };
 }
+
+/** The record `team task` stores, as far as the report commands read it. */
+export const taskRecord = (role: string, kind: string) => ({
+  spec: 's',
+  role,
+  dispatches: [],
+  kind,
+  round: null,
+  cause: null,
+  target: null,
+  routing: null,
+  refs: [],
+  output: 'o',
+  ticket: null,
+  goal: null,
+});
 
 const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
 function snapshot(at: ReturnType<typeof scratch>) {

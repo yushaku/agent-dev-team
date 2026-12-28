@@ -19,7 +19,6 @@ export const legacy = [
   { name: 'pr-preflight', summary: 'checks before a PR' },
   { name: 'verify', summary: 'run commands.verify and log it' },
   { name: 'solo', summary: 'PO-invoked session with its own Task' },
-  { name: 'submit', summary: 'check and send a worker report' },
   { name: 'whoami', summary: "this session's Orca identity" },
 ];
 
@@ -43,8 +42,8 @@ export function legacyOutput(argv: string[]) {
   return r.stdout;
 }
 
-/** The prefilled report of a new Dispatch: path, role, run, task, dispatch, workspace, branch, prior review. */
-export const legacySkeleton = (args: string[]) => legacyOutput(['skeleton', ...args]);
+/** Whether `log` is a green `team verify` of the commands.verify list of the config as it is now. */
+export const verifiedGreen = (cwd: string, log: string) => spawnSync(script, ['verify-ok', log], { cwd, env: childEnv() }).status === 0;
 
 /** Same argv, stdio and exit code; signals sent to `team` reach the script. */
 export function runLegacy(argv: string[]) {

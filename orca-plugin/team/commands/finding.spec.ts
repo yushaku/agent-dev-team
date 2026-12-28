@@ -8,19 +8,21 @@ export type AnswerFlags = { readonly commit?: string; readonly reject?: string }
 export type VerifyFlags = { readonly evidence: string };
 export type ListFlags = { readonly task?: string; readonly status?: string };
 
-const addRefusals = ['add: no --task, --axis standards|spec, --severity must|should, --location <file:line> or text; a --task that is not a Reviewer Task'];
+const addRefusals = [
+  'add: no --task, --axis standards|spec, --severity must|should, --location <file:line> or text; a --task that is not a review or re-review Task, or is already submitted',
+];
 const answerRefusals = [
   'answer: an unknown ID, a finding that is not open, not exactly one of --commit and --reject, empty evidence, a commit not in the branch',
 ];
 const verifyRefusals = ['verify: an unknown ID, a finding that is not answered, no resolved|open, empty --evidence'];
-const listRefusals = ['list: an unknown --status, a --task that is not a Reviewer Task'];
+const listRefusals = ['list: an unknown --status, a --task that is not a review or re-review Task'];
 const addExample = 'team finding add --task task_1 --axis spec --severity must --location src/a.ts:12 "export drops the header"';
 
 const add = buildCommand<AddFlags, [string], Context>({
   loader: async () => (await import('./finding.impl.ts')).addFinding,
   parameters: {
     flags: flags({
-      task: value('ID', 'the Reviewer Task that found it'),
+      task: value('ID', 'the review or re-review Task that found it'),
       axis: value('AXIS', 'standards (IDs S<n>) or spec (IDs P<n>)'),
       severity: value('LEVEL', 'must or should'),
       location: value('FILE:LINE', 'where it is'),
@@ -73,7 +75,7 @@ const verify = buildCommand<VerifyFlags, [string, string], Context>({
 
 const list = buildCommand<ListFlags, [], Context>({
   loader: async () => (await import('./finding.impl.ts')).listFindings,
-  parameters: { flags: flags({ task: optional('ID', 'findings of one Reviewer Task'), status: optional('STATUS', 'open, answered or resolved') }) },
+  parameters: { flags: flags({ task: optional('ID', 'findings of one review or re-review Task'), status: optional('STATUS', 'open, answered or resolved') }) },
   docs: {
     brief: 'ID, status, severity, Task, location and text of each finding',
     fullDescription: help(

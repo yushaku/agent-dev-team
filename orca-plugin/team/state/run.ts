@@ -67,6 +67,30 @@ export function dispatched(tasks: [string, Task][]) {
 
 export const lastOfRole = (tasks: [string, Task][], role: string) => dispatched(tasks).findLast(([, t]) => t.role === role);
 
+/** The work a Task is for: its ticket, else its goal and scope. */
+const workOf = ({ ticket, goal, scope }: Facts) => ((ticket ?? goal) ? JSON.stringify([ticket, ticket ? null : [goal, scope]]) : undefined);
+
+/** The review Tasks a fix or re-review `id` answers: the earlier ones of the same work, back to its first review. Refs never count. */
+export function priorReviews(tasks: [string, Task][], id: string) {
+  const at = tasks.findIndex(([key]) => key === id);
+  const own = factsOf(tasks[at]?.[1], `tasks.${id}`);
+  const found = new Set<string>();
+  const work = own && (own.kind === 'fix' || own.kind === 're-review') ? workOf(own) : undefined;
+  if (!work) {
+    return found;
+  }
+  for (const [key, task] of tasks.slice(0, at).toReversed()) {
+    const facts = task.role === 'reviewer' ? factsOf(task, `tasks.${key}`) : undefined;
+    if (facts && workOf(facts) === work) {
+      found.add(key);
+      if (facts.kind !== 're-review') {
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 const nullable = (value: unknown) => value === null || typeof value === 'string';
 
 function isRouting(value: unknown): value is Routing | null {

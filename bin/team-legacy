@@ -81,18 +81,6 @@ checkout, else the only feature in .team/, else $TEAM_FEATURE.
       PO-invoked session working its own Task: init on the current checkout and branch (the
       default B), spec, Orca Task, Dispatch to this terminal (dashboard: in progress), prefilled
       report. Rerun resumes the role's open Task.
-  submit <report> [--summary <text>] [--check] [--from <orca_session_id:...>]
-      Worker side: check the prefilled report (FILL lines, verdict word first, Evidence, Reviewer
-      Standards/Spec, Builder "implemented" on a clean tree, a green team verify log at HEAD for
-      implemented and pass; Reviewer: every finding has a severity, every prior finding is marked,
-      pass has no open Must fix and changes requested has one; Builder fix: every Must fix is
-      answered under Findings), record Revision. A Reviewer's Revision is the
-      Review-Target of its spec (HEAD when team review or rereview wrote it): if HEAD differs, submit
-      warns, and accept refuses until the new commits are reviewed or --unreviewed. A verify log of another commands.verify list does not
-      count. Then send worker_done
-      (outcome failed only for blocked/failed). --check validates without sending.
-      qc (team solo): the Task is set completed (ship, fix first, needs human); blocked keeps it in
-      progress for the next team solo. The report is recorded as processed in handoff.md.
   whoami
       This session's Orca identity (terminal handle, Orca session, agent), as init records it.
 
@@ -233,7 +221,6 @@ mark() {
 
 spec_line() { sed -nE "s/^$2:[[:space:]]*//p" "$1" | head -1; }
 
-abs_path() { (cd "$(dirname "$1")" && echo "$PWD/$(basename "$1")"); }
 
 # exclude_links <worktree>: hide the links init makes from git status. A ".team/" ignore line matches a
 # directory, not the symlink, and an untracked link would block `git worktree remove`.
@@ -359,23 +346,10 @@ cmd_solo() {
   elif [ -z "$handle" ]; then
     echo "team: no Orca terminal in this session; the Task stays ready on the dashboard until team submit" >&2
   fi
-  report_written "$report" || write_skeleton "$report" "$role" "$run" "$task_id" "${d:-none}" "$wpath" "$wbranch"
+  report_written "$report" || TEAM_SELF="$TEAM_BIN" node "$(cd "$(dirname "$0")/.." && pwd -P)/orca-plugin/team/report/skeleton-cli.ts" \
+    "$report" "$role" "$run" "$task_id" "${d:-none}" "$wpath" "$wbranch"
   jq -n --arg f "$feature" --arg r "$run" --arg t "$task_id" --arg d "${d:-none}" --arg p "$wpath" --arg b "$wbranch" \
     --arg s "$spec" --arg o "$report" '{feature:$f, run:$r, task:$t, dispatch:$d, workspace:$p, branch:$b, spec:$s, report:$o}'
-}
-
-# solo_finish path role run task verdict-word verdict-line summary: team submit's end for team solo roles.
-solo_finish() {
-  local path=$1 role=$2 run=$3 task=$4 ok=$5 verdict=$6 summary=$7 status fdir feature
-  # Orca refuses blocked while the self-Dispatch is active: partial and blocked keep the Task in progress.
-  case $ok in implemented|ship|"fix first"|"needs human") status=completed;; failed) status=failed;; *) status="in progress";; esac
-  fdir=$(dirname "$(dirname "$path")"); feature=$(basename "$fdir")
-  local body; body=${summary:-$(section "$path" Result | tr '\n' ' ' | sed -E 's/  +/ /g' | cut -c1-600)}
-  [ "$status" = "in progress" ] \
-    || orca_call orchestration task-update --id "$task" --run "$run" --status "$status" --result "$body Report: $path" >/dev/null
-  processed "$feature" "$task" "$(feature_dir "$feature")/reports/$(basename "$path")" "${verdict:0:80}" "PO"
-  [ "$status" = "in progress" ] || save_state "$feature" "$(jq --arg t "$task" --arg v "$ok" '.tasks[$t].done = $v' <<<"$(load_state "$feature")")"
-  echo "Task $task: $status ($role). Report: $path"
 }
 
 # whoami_json: this session's Orca identity from the runtime environment (pane key -> agent list).
@@ -399,15 +373,6 @@ whoami_line() {
 # ---------- worker reports ----------
 
 report_written() { [ -f "$1" ] && ! grep -q "^$SKELETON" "$1"; }
-verdicts_of() {
-  case $1 in
-    builder) echo "implemented|partial|blocked|failed";;
-    qc) echo "ship|fix first|needs human|blocked";;
-    reviewer) echo "pass|changes requested|blocked|inconclusive";;
-    support-engineer) echo "confirmed|not reproduced|needs clarification|blocked";;
-  esac
-}
-
 # findings <review report>: "ID<tab>open|held|settled<tab>Must fix|Should fix|-" per finding line under
 # Standards and Spec. Reads "- P1 Must fix. ...", "- **SP-01 · Must fix · Not resolved.**", "- P1 (Must fix)
 # resolved at ...", "- P2 and P3 remain resolved". Status words count only next to the ID or severity, so
@@ -449,192 +414,6 @@ findings() {
     }' "$1"
 }
 spec_kind() { spec_line "$1" Measurement | jq -r '.kind // empty' 2>/dev/null || true; }
-prior_review() { # fix or re-review spec -> the review report it answers (first Reviewer report in Refs)
-  local b; case $(spec_kind "$1") in fix|re-review) ;; *) return 0;; esac
-  b=$(spec_line "$1" Refs | grep -oE '[0-9]+-reviewer[^/; ]*\.md' | head -1 || true)
-  b="$(dirname "$(dirname "$1")")/reports/$b"; [ ! -f "$b" ] || echo "$b"
-}
-
-# write_skeleton path role run task dispatch workspace branch [prior review report]: the report the worker fills in; a
-# fix or re-review lists the prior findings to answer. A report
-# a worker already wrote at that path (an earlier Dispatch) is kept as <name>-<its dispatch>.md.
-write_skeleton() {
-  local path=$1 role=$2 v prior=${8:-} open=""; v=$(verdicts_of "$role" | sed 's/|/, /g')
-  [ -z "$prior" ] || open=$(findings "$prior" | awk -F'\t' '$2 != "settled"')
-  mkdir -p "$(dirname "$path")"
-  if report_written "$path"; then
-    local old; old=$(spec_line "$path" Dispatch); old=${old:-previous}
-    mv "$path" "${path%.md}-$old.md"; echo "kept earlier report: ${path%.md}-$old.md" >&2
-  fi
-  {
-    echo "$SKELETON: replace every FILL line; delete OPTIONAL lines you do not use; then run: $TEAM_BIN submit $path -->"
-    echo "Role: $role"; echo "Run: $3"; echo "Task: $4"; echo "Dispatch: $5"
-    echo "Workspace: $6 (branch $7)"
-    echo "Revision: set by team submit"
-    echo
-    echo "## Result"
-    case $role in
-      builder) echo "FILL: verdict word first ($v), then the behavior delivered and criteria left unmet.";;
-      reviewer) echo "FILL: verdict word first ($v), then the reviewed base...HEAD.";;
-      qc) echo "FILL: verdict word first ($v), then the tested base...HEAD and the build it ran on.";;
-      *) echo "FILL: verdict word first ($v), then the answer to the investigation question.";;
-    esac
-    echo "## Evidence"
-    case $role in
-      builder) echo "FILL: each acceptance criterion with its check and result; failing-before and passing-after output; the team verify lines (run it after the final commit); other raw logs under logs/.";;
-      reviewer) echo "FILL: team verify --reuse lines; acceptance evidence inspected; targeted checks run.";;
-      qc) echo "FILL: coverage: each area applies or skip (with files or reason); each check pass, fail or not checked, with its evidence.";;
-      *) echo "FILL: requirements summary (at most 10 lines); reproduction and impact; confirmed cause or labelled hypotheses; affected path:line.";;
-    esac
-    case $role in
-      reviewer)
-        echo "## Standards"
-        skeleton_prior S "$open"
-        echo "FILL: one line per finding: \"- S1 Must fix. file:line, impact, evidence\" (or Should fix; tags mechanical/recurring), or \"No findings.\""
-        echo "## Spec"
-        skeleton_prior P "$open"
-        echo "FILL: one line per finding: \"- P1 Must fix. ...\" quoting the violated ticket/spec line, or \"No findings.\"";;
-      qc)
-        echo "## Findings"
-        echo "FILL: Q1.. blockers first: area, severity, steps, expected/actual, evidence, cause file:line, proposed fix and test; suspects marked; or \"No findings.\""
-        echo "## Human review"; echo "FILL: at most five diff spots where human judgment adds the most, each with the reason.";;
-      builder)
-        echo "## Findings"
-        if [ -n "$open" ]; then awk -F'\t' '$2 == "open" { print ($3 == "Should fix" ? "OPTIONAL: " : "FILL: ") $1 " " $3 ": fixed in <commit> with its test, or rejected with evidence" }' <<<"$open"
-        else echo "OPTIONAL: fix rounds: each finding ID with its fix commit or evidence-based rejection."; fi
-        echo "## Changed paths"; echo "OPTIONAL: paths changed."
-        echo "## Commit body"; echo "OPTIONAL: when committing or delivering.";;
-      *)
-        echo "## Findings"; echo "OPTIONAL: proposed next step and effort drivers; ticket replies add a client-language draft and a PO translation.";;
-    esac
-    echo "## Leftovers"; echo "OPTIONAL: open risks and human steps."
-  } >"$path"
-}
-
-skeleton_prior() { # S|P findings-tsv: one line per prior finding of that axis (S*: Standards, SP*/P*: Spec)
-  [ -n "$2" ] || return 0
-  awk -F'\t' -v a="$1" '{ x = ($1 ~ /^S(T|TD)?-?[0-9]/) ? "S" : "P" }
-    x == a { print "FILL: - " $1 " " $3 ": resolved or not resolved, file:line, evidence" }' <<<"$2"
-}
-
-section() { awk -v h="## $2" '$0==h{f=1;next} f&&/^## /{exit} f' "$1"; }
-
-# team submit <report> [--summary text] [--check] [--from id]: run by the worker. Checks the report,
-# records Revision, drops unused OPTIONAL sections, then sends worker_done with the outcome the
-# verdict implies. --check stops before sending (also for PO-invoked roles without a Task).
-cmd_submit() {
-  local path="" summary="" check=0 from=""
-  while [ $# -gt 0 ]; do case $1 in
-    --summary) summary=$2; shift 2;; --check) check=1; shift;; --from) from=$2; shift 2;;
-    -*) die "submit: unknown $1";; *) [ -z "$path" ] || die "submit: one report path"; path=$1; shift;; esac; done
-  [ -n "$path" ] || die "submit: <report path> required (the spec's Output)"
-  [ -f "$path" ] || die "submit: $path not found"
-  path=$(abs_path "$path")
-  local role run task dispatch ws errs=()
-  role=$(spec_line "$path" Role); run=$(spec_line "$path" Run); task=$(spec_line "$path" Task)
-  dispatch=$(spec_line "$path" Dispatch); ws=$(spec_line "$path" Workspace | sed -E 's/ \(branch .*//')
-  case $role in builder|reviewer|support-engineer|qc) ;; *) die "submit: Role: must be builder, reviewer, support-engineer, ${SOLO//|/ or }";; esac
-  [ $check = 1 ] || { [ -n "$run" ] && [ -n "$task" ] && [ -n "$dispatch" ]; } \
-    || die "submit: Run, Task and Dispatch lines are required to send worker_done (--check validates only)"
-
-  local fills; fills=$(grep -n "^$FILL" "$path" | cut -d: -f1 | paste -sd, - || true)
-  [ -z "$fills" ] || errs+=("unfilled FILL lines: $fills")
-  local verdict word ok=""; verdict=$(section "$path" Result | awk 'NF{print;exit}')
-  word=$(verdicts_of "$role")
-  shopt -s nocasematch
-  local w; IFS='|' read -ra ws_ <<<"$word"
-  for w in "${ws_[@]}"; do [[ "$verdict" =~ ^$w($|[.:,;[:space:]]) ]] && ok=$w; done
-  shopt -u nocasematch
-  [ -n "$ok" ] || errs+=("## Result must start with the verdict word ($(sed 's/|/, /g' <<<"$word")), found: \"${verdict:0:60}\"")
-  [ -n "$(section "$path" Evidence | grep -v '^OPTIONAL:' | tr -d '[:space:]')" ] || errs+=("## Evidence is empty")
-  if [ "$role" = reviewer ] || [ "$role" = qc ]; then
-    local need="Standards Spec"; [ "$role" = reviewer ] || need=Findings
-    for w in $need; do
-      [ -n "$(section "$path" "$w" | tr -d '[:space:]')" ] || errs+=("## $w is missing or empty (write \"No findings.\" for a clean axis)"); done
-  fi
-
-  # Findings: what the next round reads by ID must be there and agree with the verdict.
-  local prior="" sp; sp="$(dirname "$(dirname "$path")")/specs/$(basename "$path")"
-  [ ! -f "$sp" ] || prior=$(prior_review "$sp")
-  if [ "$role" = reviewer ]; then # findings() reads lines; a table would hide a finding from it
-    local rows; rows=$({ section "$path" Standards; section "$path" Spec; } | grep -E '^[[:space:]]*\|' \
-      | grep -oE '(^|[^A-Za-z0-9_-])(STD|SPEC|ST|SP|S|P)-?[0-9]+' | sed -E 's/^[^A-Z]//' | paste -sd, - || true)
-    [ -z "$rows" ] || errs+=("findings in a table: $rows (write one line per finding: \"- ${rows%%,*} Must fix. ...\")")
-  fi
-  if [ "$role" = reviewer ] && [[ "$ok" == pass || "$ok" == "changes requested" ]]; then
-    local fnd miss must; fnd=$(findings "$path")
-    miss=$(awk -F'\t' '$2 == "open" && $3 == "-" { print $1 }' <<<"$fnd" | paste -sd, -)
-    [ -z "$miss" ] || errs+=("findings without a severity: $miss (write \"- ${miss%%,*} Must fix. ...\" or Should fix; or resolved)")
-    must=$(awk -F'\t' '$2 == "open" && $3 == "Must fix" { print $1 }' <<<"$fnd" | paste -sd, -)
-    [ "$ok" != pass ] || [ -z "$must" ] || errs+=("verdict pass with open Must fix findings: $must")
-    [ "$ok" != "changes requested" ] || [ -n "$must" ] \
-      || errs+=("verdict changes requested without an open Must fix finding under Standards or Spec (\"- S1 Must fix. ...\"); Should fix alone is a pass")
-    if [ -n "$prior" ]; then
-      miss=$(awk -F'\t' 'NR == FNR { seen[$1] = 1; next } $2 != "settled" && !($1 in seen) { print $1 }' <(echo "$fnd") <(findings "$prior") | paste -sd, -)
-      [ -z "$miss" ] || errs+=("prior findings not marked: $miss (one line each: \"- ${miss%%,*} resolved. file:line\" or \"not resolved\"; from $prior)")
-    fi
-  elif [ "$role:$ok" = builder:implemented ] && [ -n "$prior" ]; then
-    local id fsec; fsec=$(section "$path" Findings); miss=""
-    for id in $(findings "$prior" | awk -F'\t' '$2 == "open" && $3 == "Must fix" { print $1 }'); do
-      grep -qwF -- "$id" <<<"$fsec" || miss="$miss${miss:+,}$id"; done
-    [ -z "$miss" ] || errs+=("Must fix findings not answered under ## Findings: $miss (fix commit, or rejection with evidence; from $prior)")
-  fi
-
-  local rev="" target=""
-  [ "$role" != reviewer ] || [ ! -f "$sp" ] || target=$(spec_line "$sp" Review-Target)
-  if [ -n "$ws" ] && git -C "$ws" rev-parse --git-dir >/dev/null 2>&1; then
-    local head dirty; head=$(git -C "$ws" rev-parse HEAD); dirty=$(git -C "$ws" status --porcelain | cut -c4- | paste -sd, - || true)
-    rev="$head ${dirty:+(uncommitted: $dirty)}"; rev=${rev% }; [ -n "$dirty" ] || rev="$head (clean)"
-    [ "$role:$ok" != builder:implemented ] || [ -z "$dirty" ] \
-      || errs+=("verdict implemented with uncommitted changes in $ws: $dirty (commit them, or report partial)")
-    if [ "$role:$ok" = builder:implemented ] || [ "$role:$ok" = reviewer:pass ]; then
-      local vlog re=""; vlog=$(verify_log "$(dirname "$(dirname "$path")")" "$ws"); [ $role = builder ] || re=" --reuse"
-      (cd "$ws" && load_cfg && verify_ok "$vlog") || errs+=("verdict $ok needs a green verify at HEAD: run team verify$re (no ok $vlog)")
-    fi
-    if [ "$role" = reviewer ] && [ -z "$target" ]; then rev="unknown (no Review-Target in the spec)"
-    elif [ -n "$target" ] && [ "$target" != "$head" ]; then
-      rev="$target (reviewed; HEAD is now ${head:0:9})"
-      echo "team: submit: HEAD is ${head:0:9}, this review's target is ${target:0:9}; the report covers the target only" >&2
-    fi
-  else
-    rev="not applicable (no git workspace)"
-  fi
-  if [ ${#errs[@]} -gt 0 ]; then
-    printf 'team: submit: %s\n' "${errs[@]}" >&2; die "submit: fix $path and run it again"
-  fi
-
-  # Record the revision, drop the skeleton marker, OPTIONAL hints and the sections they leave empty.
-  local tmpf; tmpf=$(mktemp "$path.XXXXXX")
-  awk -v rev="$rev" -v sk="$SKELETON" '
-    index($0, sk) == 1 { next }
-    /^Revision:/ { lines[++n] = "Revision: " rev; next }
-    /^OPTIONAL:/ { next }
-    { lines[++n] = $0 }
-    END {
-      for (i = 1; i <= n; i++) {
-        if (lines[i] ~ /^## /) { j = i + 1; empty = 1
-          while (j <= n && lines[j] !~ /^## /) { if (lines[j] ~ /[^[:space:]]/) empty = 0; j++ }
-          if (empty) { i = j - 1; continue } }
-        print lines[i]
-      }
-    }' "$path" >"$tmpf" && cat "$tmpf" >"$path" && rm -f "$tmpf"
-  echo "report ok: $role, $ok, $rev"
-  [ $check = 0 ] || return 0
-  if [[ "$role" =~ ^($SOLO)$ ]]; then solo_finish "$path" "$role" "$run" "$task" "$ok" "$verdict" "$summary"; return; fi
-
-  local outcome=succeeded; case $ok in blocked|failed) outcome=failed;; esac
-  if [ -z "$from" ]; then
-    from=$(whoami_json | jq -r '.session // empty'); [ -z "$from" ] || from="orca_session_id:$from"
-  fi
-  [ -n "$from" ] || die "submit: no Orca session found here; pass --from <the orca_session_id from your preamble>"
-  local body; body=${summary:-$(section "$path" Result | tr '\n' ' ' | sed -E 's/  +/ /g' | cut -c1-600)}
-  local res; res=$(orca_call orchestration send --from "$from" --type worker_done \
-    --subject "$role: ${verdict:0:80}" --body "$body Report: $path" \
-    --task-id "$task" --dispatch-id "$dispatch" --outcome "$outcome" --report-path "$path")
-  echo "worker_done sent ($outcome): $(jq -c . <<<"$res" | cut -c1-200)"
-  echo "Done: return to an idle prompt."
-}
-
 # ---------- worker checks ----------
 
 verify_cmds() { cfg '.commands.verify // [] | if type=="array" then .[] else . end'; }
@@ -1210,7 +989,7 @@ cmd_close() {
 
 need jq; need git
 cmd=${1:-help}; shift || true
-case $cmd in help|-h|--help) usage; exit 0;; whoami) need jq; whoami_json; exit 0;; skeleton) write_skeleton "$@"; exit;; submit) need jq; cmd_submit "$@"; exit;; esac
+case $cmd in help|-h|--help) usage; exit 0;; whoami) need jq; whoami_json; exit 0;; verify-ok) load_cfg; verify_ok "$1"; exit;; esac
 git rev-parse --git-dir >/dev/null 2>&1 || die "not inside a git repo"
 need node; load_cfg
 case $cmd in

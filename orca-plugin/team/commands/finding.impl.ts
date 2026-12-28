@@ -20,6 +20,7 @@ function checkReviewTask(action: string, state: State, task: string) {
   if (record?.role !== 'reviewer' || !reviewKinds.has(factsOf(record, `tasks.${task}`)?.kind ?? '')) {
     throw new Refusal(`finding ${action}: ${task} is not a review Task in run.json`);
   }
+  return record;
 }
 
 export function addFinding(this: Context, { task, axis, severity, location }: AddFlags, text: string) {
@@ -41,7 +42,9 @@ export function addFinding(this: Context, { task, axis, severity, location }: Ad
     throw new Refusal(`finding add: ${missing.text}`);
   }
   withLock(dir, () => {
-    checkReviewTask('add', readState(dir), task);
+    if (checkReviewTask('add', readState(dir), task).submitted !== undefined) {
+      throw new Refusal(`finding add: ${task} is already submitted`);
+    }
     const id = nextId(dir, axis);
     writeFinding(dir, { id, task, axis, severity, location, text, status: 'open', answer: null, evidence: null });
     say(id);

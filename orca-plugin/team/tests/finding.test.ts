@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { scratchRun } from './fixture.ts';
+import { scratchRun, taskRecord } from './fixture.ts';
 
 const FINDING = 'finding';
 const TASK = '--task';
@@ -21,25 +21,11 @@ const EVIDENCE = '--evidence';
 function reviewed() {
   const at = scratchRun();
   const file = join(at.feature, 'run.json');
-  const task = (role: string, kind: string) => ({
-    spec: 's',
-    role,
-    dispatches: [],
-    kind,
-    round: null,
-    cause: null,
-    target: null,
-    routing: null,
-    refs: [],
-    output: 'o',
-    ticket: null,
-    goal: null,
-  });
   const tasks = {
-    [BUILD]: task('builder', 'build'),
-    [REVIEW]: task('reviewer', 'review'),
-    [RE_REVIEW]: task('reviewer', 're-review'),
-    [RETRO]: task('reviewer', 'other'),
+    [BUILD]: taskRecord('builder', 'build'),
+    [REVIEW]: taskRecord('reviewer', 'review'),
+    [RE_REVIEW]: taskRecord('reviewer', 're-review'),
+    [RETRO]: taskRecord('reviewer', 'other'),
   };
   writeFileSync(file, JSON.stringify({ ...at.state(), tasks }));
   const dir = join(at.feature, 'findings');

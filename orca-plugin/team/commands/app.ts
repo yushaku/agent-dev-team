@@ -30,6 +30,8 @@ import { init } from './init.spec.ts';
 import { legacy } from './legacy.ts';
 import { specMissing } from './spec.rules.ts';
 import { spec } from './spec.spec.ts';
+import { submitMissing } from './submit.rules.ts';
+import { submit } from './submit.spec.ts';
 import { startMissing } from './start.rules.ts';
 import { start } from './start.spec.ts';
 import { taskMissing } from './task.rules.ts';
@@ -61,6 +63,7 @@ const ported: Partial<Record<string, Ported>> = {
   dispatch: command(dispatch, dispatchMissing),
   start: command(start, startMissing),
   board: command(board, boardMissing),
+  submit: command(submit, submitMissing, { feature: false, toggles: ['--check'] }),
   gate: { route: gate, actions: gateActions, missing: gateMissing, feature: true },
   finding: { route: finding, actions: findingActions, missing: findingMissing, feature: true },
   agents: command(agents, {}, { feature: false, toggles: ['--json', '--check'] }),
