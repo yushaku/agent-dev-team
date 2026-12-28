@@ -63,5 +63,6 @@ The PO picks. A picked item becomes a ticket in a new Run (team repo or project)
 - One Builder, one Reviewer. Add a Support Engineer for read-only investigation, parallel Builders in child worktrees only for independent tickets.
 - Models: catalog and tiers from config (`team agents --check`).
 - Two failed fix rounds: ask the PO (`team fix` refuses round 3 until `--round 3`).
+- A fix round only answers existing findings; a new idea becomes a later ticket.
 - You read reports, config and `.team/` artifacts; workers read code and full logs.
 - Need Orca beyond `team` (browser, DEV terminal, relocating coordination): load `orca-cli`.
