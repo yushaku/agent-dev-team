@@ -12,7 +12,7 @@ import { commitOf, headOf, isAncestor, shortOf } from '../state/repo.ts';
 import { covers, dispatched, type Facts, factsOf, isReview, type Links, priorReviews, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
-import { open } from './feature.ts';
+import { openRun } from './feature.ts';
 import type { FixFlags } from './fix.spec.ts';
 import type { ReviewFlags, RoundFlags } from './review.spec.ts';
 import { refuseFill } from './spec.impl.ts';
@@ -23,7 +23,7 @@ type Entry = [string, Task];
 
 /** The feature with its last build or fix and its last review. */
 export function round(named: string | undefined) {
-  const { dir, project } = open(named);
+  const { dir, project } = openRun(named);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);

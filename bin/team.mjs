@@ -787,6 +787,34 @@ var init_project = __esm({
   }
 });
 
+// orca/run.ts
+function bindRun(run3) {
+  if (!run3) {
+    throw new Refusal("run.json: no run; fix the file, nothing was changed");
+  }
+  const current = text(object(orcaCall(["orchestration", "run-current"])).runId);
+  if (current === run3) {
+    return;
+  }
+  const bound = current || "none";
+  try {
+    orcaCall(["orchestration", "run-use", "--id", run3]);
+  } catch (error) {
+    throw new Refusal(`${error.message}
+team: run-use refused: this session's Run is ${bound}, run.json's Run is ${run3}; nothing changed`);
+  }
+  process.stderr.write(`team: bound this session to Run ${run3} (was ${bound})
+`);
+}
+var init_run2 = __esm({
+  "orca/run.ts"() {
+    "use strict";
+    init_json();
+    init_refusal();
+    init_client();
+  }
+});
+
 // commands/feature.ts
 function open(named2) {
   const project2 = readProject(teamDir());
@@ -796,11 +824,18 @@ function open(named2) {
   }
   return { feature, dir: featureDir(feature), project: project2 };
 }
+function openRun(named2) {
+  const found = open(named2);
+  bindRun(text(readState(found.dir).run));
+  return found;
+}
 var init_feature = __esm({
   "commands/feature.ts"() {
     "use strict";
     init_project();
     init_refusal();
+    init_json();
+    init_run2();
     init_store();
   }
 });
@@ -953,7 +988,13 @@ function createGate(dir, flags2, name, material) {
   if (name === "gate2" && before.closed) {
     throw new Refusal("gate open: the Run is closed; there is no delivery left to decide");
   }
-  const planning2 = gateTask(before, flags2.task) ? "" : planningTask(dir, name);
+  const named2 = gateTask(before, flags2.task);
+  checkNotOpen(gateRecords(before), name);
+  if (!named2) {
+    planningTasks(before);
+  }
+  bindRun(text(before.run));
+  const planning2 = named2 ? "" : planningTask(dir, name);
   let done = "";
   updateState(dir, (state) => {
     const task2 = planning2 || gateTask(state, flags2.task);
@@ -967,6 +1008,22 @@ function createGate(dir, flags2, name, material) {
   });
   say(done);
 }
+function gateToResolve(state, key2, answer2) {
+  const gates = gateRecords(state);
+  const carriers = planningTasks(state);
+  const matches = gates.filter((g) => g.name === key2 || g.id === key2);
+  const pending = matches.findLast((g) => g.status === "open");
+  const gate2 = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
+  if (!gate2) {
+    throw new Refusal(`gate resolve: no open gate ${key2} in run.json (team gate list)`);
+  }
+  if (!pending && gate2.answer !== answer2) {
+    throw new Refusal(
+      `gate resolve: ${key2} is already resolved with ${JSON.stringify(gate2.answer)}; that answer stands. Pass it again to finish completing ${gate2.task}`
+    );
+  }
+  return { gates, carriers, gate: gate2, pending };
+}
 function resolveGate({ answer: answer2 }, key2) {
   const dir = open(this.feature).dir;
   if (!key2) {
@@ -976,25 +1033,16 @@ function resolveGate({ answer: answer2 }, key2) {
   if (!answer2) {
     throw new Refusal(`gate resolve: ${gateMissing.resolve.answer}`);
   }
+  const before = readState(dir);
+  gateToResolve(before, key2, answer2);
+  bindRun(text(before.run));
   let id = "";
   let planning2 = "";
   updateState(dir, (state) => {
-    const gates = gateRecords(state);
-    const carriers = planningTasks(state);
-    const matches = gates.filter((g) => g.name === key2 || g.id === key2);
-    const pending = matches.findLast((g) => g.status === "open");
-    const gate2 = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
-    if (!gate2) {
-      throw new Refusal(`gate resolve: no open gate ${key2} in run.json (team gate list)`);
-    }
+    const { gates, carriers, gate: gate2, pending } = gateToResolve(state, key2, answer2);
     id = gate2.id;
     planning2 = carriers.includes(gate2.task) ? gate2.task : "";
     if (!pending) {
-      if (gate2.answer !== answer2) {
-        throw new Refusal(
-          `gate resolve: ${key2} is already resolved with ${JSON.stringify(gate2.answer)}; that answer stands. Pass it again to finish completing ${gate2.task}`
-        );
-      }
       return state;
     }
     orcaCall(["orchestration", "gate-resolve", "--id", id, "--resolution", answer2]);
@@ -1018,6 +1066,7 @@ var init_gate_impl = __esm({
     init_json();
     init_refusal();
     init_client();
+    init_run2();
     init_gates();
     init_lock();
     init_run();
@@ -1968,6 +2017,7 @@ team: dispatch: receipt has no dispatchId`);
   return dispatch2;
 }
 function runDispatch(flags2, ref2) {
+  openRun(this.feature);
   dispatchTask(this.feature, ref2, flags2);
 }
 var Launched, logged;
@@ -2071,6 +2121,7 @@ function createTask(named2, given, { title, deps }) {
   return id;
 }
 function runTask(flags2, spec2) {
+  openRun(this.feature);
   say(createTask(this.feature, spec2, flags2));
 }
 var init_task_impl = __esm({
@@ -2111,8 +2162,8 @@ function checkSession(dir, target, { terminal, reuse: reuse2 }, given) {
   checkReviewTerminal(tasks, role, reuse2 ? reuseTerminal(tasks, reuse2, given ?? (facts && linksOf(tasks, facts))) : terminal ?? "");
 }
 function runStart(flags2, target, links) {
-  const { dir, feature } = open(this.feature);
   refuseFill("start", flags2);
+  const { dir, feature } = openRun(this.feature);
   checkSession(dir, target, flags2, links);
   const { title, deps, terminal, ...spec2 } = flags2;
   const found = specPath(dir, target);
@@ -2176,7 +2227,7 @@ __export(rounds_impl_exports, {
 import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
 import { basename as basename3 } from "node:path";
 function round(named2) {
-  const { dir, project: project2 } = open(named2);
+  const { dir, project: project2 } = openRun(named2);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
@@ -3064,7 +3115,7 @@ async function closeRun(feature, dir, project2, flags2) {
   updateState(dir, (latest) => ({ ...latest, closed }));
 }
 async function runClose(flags2) {
-  const { feature, dir, project: project2 } = open(this.feature);
+  const { feature, dir, project: project2 } = openRun(this.feature);
   const held = deliveryLock(dir);
   try {
     await closeRun(feature, dir, project2, flags2);
@@ -3271,6 +3322,7 @@ import { join as join15 } from "node:path";
 function reuse(main2, dir, project2) {
   const state = readState(dir);
   note(`team: reusing ${join15(dir, "run.json")}`);
+  bindRun(text(state.run));
   mark("init", text(state.run));
   const workspace = text(object(state.workspace).path);
   if (workspace && workspace !== main2 && existsSync15(workspace)) {
@@ -3373,6 +3425,7 @@ var init_init_impl = __esm({
     init_refusal();
     init_client();
     init_identity();
+    init_run2();
     init_repo();
     init_store();
     init_links();
@@ -3546,7 +3599,7 @@ function runRetry(flags2, ref2) {
   if (!reason) {
     throw new Refusal("retry: --reason required (the error the worker hit), or --fresh to start over in a new session");
   }
-  const { dir, feature, project: project2 } = open(this.feature);
+  const { dir, feature, project: project2 } = openRun(this.feature);
   const state = readState(dir);
   const tasks = tasksOf(state);
   const { id, task: task2, dispatch: dispatch2 } = dispatchOf(tasks, "retry", ref2);
@@ -3599,13 +3652,6 @@ __export(solo_impl_exports, {
 });
 import { existsSync as existsSync16, mkdirSync as mkdirSync8, rmSync as rmSync3, writeFileSync as writeFileSync9 } from "node:fs";
 import { join as join17 } from "node:path";
-function takeRun(run3) {
-  try {
-    orcaCall(["orchestration", "run-use", "--id", run3]);
-  } catch {
-    note("team: run-use refused; task-create works only if this session already coordinates the Run");
-  }
-}
 function createTask2(dir, info, goal, scope) {
   const specs = join17(dir, "specs");
   mkdirSync8(specs, { recursive: true });
@@ -3690,15 +3736,14 @@ function runSolo(flags2, feature) {
   if (!goal) {
     throw new Refusal("solo: --goal required");
   }
+  if (hasState(feature)) {
+    openRun(feature);
+  }
   ignore(mainCheckout(), ".team");
-  const existed = hasState(feature);
   ensureRun({ objective: goal, base: flags2.base, here: true }, feature, ROLE);
   const dir = featureDir(feature);
   const state = readState(dir);
   const info = runInfo(state);
-  if (existed) {
-    takeRun(info.run);
-  }
   const unfinished2 = tasksOf(state).findLast(([, task3]) => task3.role === ROLE && !task3.done);
   let task2;
   let dispatch2 = "";
@@ -3735,6 +3780,7 @@ var init_solo_impl = __esm({
     init_run();
     init_store();
     init_links();
+    init_feature();
     init_init_impl();
     init_output();
     init_rounds_impl();
@@ -3884,7 +3930,7 @@ function table2(rows3) {
   );
 }
 function runStatus({ json: json2 }) {
-  const { dir, feature } = open(this.feature);
+  const { dir, feature } = openRun(this.feature);
   const state = readState(dir);
   const { run: run3, path, branch } = runInfo(state);
   const tasks = new Map(tasksOf(state));
@@ -6411,6 +6457,7 @@ var positional = (placeholder, brief) => ({ kind: "tuple", parameters: [{ parse:
 var help2 = (summary, refusals2, example) => [summary, "", "Refused:", ...refusals2.map((r) => `  - ${r}`), "", "Example:", `  ${example}`].join("\n");
 var parseRefusal = "an unknown flag or argument, a flag given twice, a value given to a flag that takes none";
 var stateRefusals = ["no run.json for the feature or a malformed record in it, a config.yaml outside the YAML subset", parseRefusal];
+var runRefusal = "another Run bound to this session (team binds run.json's Run and says so) that Orca refuses to replace";
 
 // commands/accept.spec.ts
 var accept = buildCommand({
@@ -6436,6 +6483,7 @@ var accept = buildCommand({
         "an open gate2 of another Task or with other material than --material",
         "a verify that fails, or that leaves uncommitted changes or another HEAD; a gate Orca refuses (nothing is recorded)",
         "a value starting with FILL:",
+        runRefusal,
         ...stateRefusals
       ],
       "team accept csv --material .team/csv/reports/delivery.md"
@@ -6511,6 +6559,7 @@ var close = buildCommand({
         "--merge while another Run of the repo is not closed",
         "--merge when the main checkout is not on the base branch or has uncommitted changes",
         "a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed",
+        runRefusal,
         ...stateRefusals
       ],
       "team close csv --remove-worktree"
@@ -6545,7 +6594,7 @@ var dispatch = buildCommand({
     brief: "start the worker",
     fullDescription: help2(
       "Start a worker (--keep-open) on the feature workspace or a kept terminal, append routing.jsonl, record\nthe Dispatch and prefill the report.\nUsage: team dispatch [feature] <task-id|spec> [flags]",
-      [...dispatchRefusals, ...stateRefusals],
+      [...dispatchRefusals, runRefusal, ...stateRefusals],
       "team dispatch csv task_1234"
     )
   }
@@ -6666,7 +6715,7 @@ var open2 = buildCommand({
   },
   docs: {
     brief: "create the gate on a Task, material path in its question",
-    fullDescription: help2("Create the gate on a Task, material path in its question.", [...openRefusals, ...stateRefusals], openExample)
+    fullDescription: help2("Create the gate on a Task, material path in its question.", [...openRefusals, runRefusal, ...stateRefusals], openExample)
   }
 });
 var resolve2 = buildCommand({
@@ -6679,7 +6728,7 @@ var resolve2 = buildCommand({
     brief: "pass the PO's answer and close the latest open gate of that name",
     fullDescription: help2(
       "Pass the PO's answer and close the latest open gate of that name.",
-      [...resolveRefusals, ...stateRefusals],
+      [...resolveRefusals, runRefusal, ...stateRefusals],
       "team gate resolve gate1 --answer approved"
     )
   }
@@ -6699,7 +6748,7 @@ var gate = buildRouteMap({
     brief: "PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself)",
     fullDescription: help2(
       "PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself).\nUsage: team gate [feature] <open|resolve|list> ...",
-      [...openRefusals, ...resolveRefusals, "no action or an unknown action", ...stateRefusals],
+      [...openRefusals, ...resolveRefusals, "no action or an unknown action", runRefusal, ...stateRefusals],
       openExample
     )
   }
@@ -6777,6 +6826,7 @@ var review = buildCommand({
         "a build whose stored verdict is not implemented",
         "a --base that is no commit",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       "team review csv --catalog codex-top"
@@ -6802,6 +6852,7 @@ var fix = buildCommand({
         "a review whose stored verdict is not changes requested",
         "a --round that is not the next one; round 3 or later without --round N (after the PO approves it)",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       "team fix csv"
@@ -6834,6 +6885,7 @@ var init = buildCommand({
       [
         'no <feature> or one starting with "-", no --objective, not inside a git repo',
         "a worktree or run-create receipt without a path or Run id, a config.yaml outside the YAML subset",
+        runRefusal,
         parseRefusal
       ],
       'team init csv --objective "CSV export"'
@@ -6917,6 +6969,7 @@ var rereview = buildCommand({
         "no dispatched Builder Task, the last one is no fix, or it already has its review",
         "a fix whose stored verdict is not implemented, or that answers no review",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       "team rereview csv"
@@ -6948,6 +7001,7 @@ var retry = buildCommand({
         "no <task-id|role>, or one without a Dispatch in run.json",
         "a completed Task (a new round is team fix, rereview or start)",
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals
       ],
       'team retry csv builder --reason "insufficient balance" --catalog codex-work'
@@ -6982,6 +7036,7 @@ var solo = buildCommand({
         'no <feature> or one starting with "-", a --role other than qc, no --goal, a value starting with FILL:',
         "not inside a git repo, a config.yaml outside the YAML subset, a malformed run.json",
         "a task-create Orca refuses (its spec is removed), a receipt without an id",
+        runRefusal,
         parseRefusal
       ],
       'team solo login --role qc --goal "QC fix/login"'
@@ -7006,7 +7061,7 @@ var status = buildCommand({
         "without one). Warns about a completed or failed build, fix or review no round command processed (a new build records a passed review).",
         "Usage: team status [feature] [--json]"
       ].join("\n"),
-      ["a task list Orca refuses", ...stateRefusals],
+      ["a task list Orca refuses", runRefusal, ...stateRefusals],
       "team status csv"
     )
   }
@@ -7069,7 +7124,7 @@ var task = buildCommand({
     brief: "create the Orca Task",
     fullDescription: help2(
       "Create the Orca Task from what team spec generated (edits to the file are dropped) and record the Task facts in run.json. Prints the Task id.\nUsage: team task [feature] <spec> [flags]",
-      [...taskRefusals, ...stateRefusals],
+      [...taskRefusals, runRefusal, ...stateRefusals],
       "team task csv .team/csv/specs/01-builder.md"
     )
   }
@@ -7086,7 +7141,7 @@ var start3 = buildCommand({
     brief: "spec + task + dispatch",
     fullDescription: help2(
       "spec, task and dispatch in one step; a spec that start wrote is removed when the Task is refused.\nUsage: team start [feature] <spec|role> [spec, task and dispatch flags]",
-      ["spec flags other than --reuse with an existing spec file", ...specRefusals, ...taskRefusals, ...dispatchRefusals, ...stateRefusals],
+      ["spec flags other than --reuse with an existing spec file", ...specRefusals, ...taskRefusals, ...dispatchRefusals, runRefusal, ...stateRefusals],
       'team start csv builder --catalog claude-work --ticket .team/csv/issues/01-export.md --selection "bounded port"'
     )
   }

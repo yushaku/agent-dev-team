@@ -1,7 +1,7 @@
 // `team status`: flags, help and refusals. The implementation is status.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, stateRefusals, toggle } from './help.ts';
+import { flags, help, stateRefusals, toggle, runRefusal } from './help.ts';
 
 export type StatusFlags = { readonly json?: boolean };
 
@@ -18,7 +18,7 @@ export const status = buildCommand<StatusFlags, [], Context>({
         'without one). Warns about a completed or failed build, fix or review no round command processed (a new build records a passed review).',
         'Usage: team status [feature] [--json]',
       ].join('\n'),
-      ['a task list Orca refuses', ...stateRefusals],
+      ['a task list Orca refuses', runRefusal, ...stateRefusals],
       'team status csv',
     ),
   },

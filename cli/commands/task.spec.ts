@@ -1,7 +1,7 @@
 // `team task`: flags, help and refusals. The implementation is task.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, optional, positional, stateRefusals } from './help.ts';
+import { flags, help, optional, positional, stateRefusals, runRefusal } from './help.ts';
 
 export type TaskFlags = { readonly title?: string; readonly deps?: string };
 
@@ -24,7 +24,7 @@ export const task = buildCommand<TaskFlags, [string], Context>({
     brief: 'create the Orca Task',
     fullDescription: help(
       'Create the Orca Task from what team spec generated (edits to the file are dropped) and record the Task facts in run.json. Prints the Task id.\nUsage: team task [feature] <spec> [flags]',
-      [...taskRefusals, ...stateRefusals],
+      [...taskRefusals, runRefusal, ...stateRefusals],
       'team task csv .team/csv/specs/01-builder.md',
     ),
   },

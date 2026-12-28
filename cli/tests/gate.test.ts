@@ -74,7 +74,7 @@ test('a task that is not a record in run.json is refused before Orca', async () 
 test('a Task whose record is not an object is refused before Orca, named or by default', async () => {
   const at = scratch();
   await each([null, 'x', 1, true, []], async (record) => {
-    writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ workspace: { path: at.repo }, tasks: { task_1: {}, task_2: record } }));
+    writeFileSync(join(at.feature, 'run.json'), JSON.stringify({ run: 'run_1', workspace: { path: at.repo }, tasks: { task_1: {}, task_2: record } }));
     await each([['--task', 'task_2'], []], async (selection) => {
       const r = await run(at, GATE, 'open', 'g', ...selection, MATERIAL, 'a');
       assert.equal(r.status, 1, `${JSON.stringify(record)} ${selection.join(' ')}`);
@@ -98,7 +98,7 @@ test('malformed gate records are refused before Orca and the file is kept', asyn
   const at = scratch();
   const file = join(at.feature, 'run.json');
   await each([{ oldGate: { status: 'open' } }, 'x', null, [{ status: 'open' }], [null]], async (bad) => {
-    const before = JSON.stringify({ workspace: { path: at.repo }, tasks: { task_1: {} }, gates: bad });
+    const before = JSON.stringify({ run: 'run_1', workspace: { path: at.repo }, tasks: { task_1: {} }, gates: bad });
     writeFileSync(file, before);
     await each([['open', 'sample', MATERIAL, 'spec.md'], ['resolve', 'sample', '--answer', 'y'], ['list']], async (args) => {
       const r = await run(at, GATE, ...args);

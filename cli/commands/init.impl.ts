@@ -5,6 +5,7 @@ import { type Project, readProject } from '../config/project.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
 import { identity } from '../orca/identity.ts';
+import { bindRun } from '../orca/run.ts';
 import { branchOf, mainCheckout, toplevel } from '../state/repo.ts';
 import { createState, featureDir, hasState, readState, type State, teamDir } from '../state/store.ts';
 import { linkWorktree } from '../workspace/links.ts';
@@ -21,6 +22,7 @@ const usesClaude = (project: Project) => Object.values(project.catalog).some((en
 function reuse(main: string, dir: string, project: Project) {
   const state = readState(dir);
   note(`team: reusing ${join(dir, 'run.json')}`);
+  bindRun(text(state.run));
   mark('init', text(state.run));
   const workspace = text(object(state.workspace).path);
   if (workspace && workspace !== main && existsSync(workspace)) {

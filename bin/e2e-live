@@ -139,7 +139,9 @@ t=$(printf %q "$team")
 cat <<X
 
 Scratch repo ready: $dir
-Run these as the Orchestrator, one at a time; wait for each worker's worker_done before the next step.
+Run these from a separate Orca terminal or session, not your Orchestrator's own: team binds the session that runs
+them to the scratch Run.
+Run them as the scratch Run's Orchestrator, one at a time; wait for each worker's worker_done before the next step.
 
 cd $(printf %q "$dir")
 $t init strings --objective "Add slugify and truncate to src/strings.js"

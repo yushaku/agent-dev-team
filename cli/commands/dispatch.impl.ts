@@ -14,7 +14,7 @@ import { readState, type State, updateState } from '../state/store.ts';
 import { claudeWriteCheck } from '../workspace/sandbox.ts';
 import type { Context } from './context.ts';
 import type { DispatchFlags } from './dispatch.spec.ts';
-import { open } from './feature.ts';
+import { open, openRun } from './feature.ts';
 import { mark, say } from './output.ts';
 import { specPath } from './spec.impl.ts';
 
@@ -184,5 +184,6 @@ export function dispatchTask(named: string | undefined, ref: string, flags: Disp
 }
 
 export function runDispatch(this: Context, flags: DispatchFlags, ref: string) {
+  openRun(this.feature);
   dispatchTask(this.feature, ref, flags);
 }

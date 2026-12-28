@@ -2,7 +2,7 @@
 import { buildCommand, buildRouteMap } from '@stricli/core';
 import type { Context } from './context.ts';
 import { gateNameRule } from './gate.rules.ts';
-import { flags, help, optional, positional, stateRefusals, value } from './help.ts';
+import { flags, help, optional, positional, stateRefusals, value, runRefusal } from './help.ts';
 
 export type OpenFlags = { readonly material: string; readonly question?: string; readonly task?: string; readonly options?: string };
 export type ResolveFlags = { readonly answer: string };
@@ -28,7 +28,7 @@ const open = buildCommand<OpenFlags, [string], Context>({
   },
   docs: {
     brief: 'create the gate on a Task, material path in its question',
-    fullDescription: help('Create the gate on a Task, material path in its question.', [...openRefusals, ...stateRefusals], openExample),
+    fullDescription: help('Create the gate on a Task, material path in its question.', [...openRefusals, runRefusal, ...stateRefusals], openExample),
   },
 });
 
@@ -42,7 +42,7 @@ const resolve = buildCommand<ResolveFlags, [string], Context>({
     brief: "pass the PO's answer and close the latest open gate of that name",
     fullDescription: help(
       "Pass the PO's answer and close the latest open gate of that name.",
-      [...resolveRefusals, ...stateRefusals],
+      [...resolveRefusals, runRefusal, ...stateRefusals],
       'team gate resolve gate1 --answer approved',
     ),
   },
@@ -65,7 +65,7 @@ export const gate = buildRouteMap({
     brief: 'PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself)',
     fullDescription: help(
       'PO gates as Orca decision gates: open, resolve, list (accept opens gate2 itself).\nUsage: team gate [feature] <open|resolve|list> ...',
-      [...openRefusals, ...resolveRefusals, 'no action or an unknown action', ...stateRefusals],
+      [...openRefusals, ...resolveRefusals, 'no action or an unknown action', runRefusal, ...stateRefusals],
       openExample,
     ),
   },

@@ -7,7 +7,7 @@ import { checkReviewTier } from '../state/rules.ts';
 import { bindLinks, type Facts, factsOf, runInfo, specsOf, tasksOf } from '../state/run.ts';
 import { readState, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
-import { open } from './feature.ts';
+import { open, openRun } from './feature.ts';
 import { mark, say } from './output.ts';
 import { specPath } from './spec.impl.ts';
 import { shortTitle } from './task.rules.ts';
@@ -60,5 +60,6 @@ export function createTask(named: string | undefined, given: string, { title, de
 }
 
 export function runTask(this: Context, flags: TaskFlags, spec: string) {
+  openRun(this.feature);
   say(createTask(this.feature, spec, flags));
 }

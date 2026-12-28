@@ -1,7 +1,7 @@
 // `team dispatch`: flags, help and refusals. The implementation is dispatch.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, optional, positional, stateRefusals } from './help.ts';
+import { flags, help, optional, positional, stateRefusals, runRefusal } from './help.ts';
 
 export type DispatchFlags = { readonly terminal?: string; readonly reuse?: string; readonly catalog?: string };
 
@@ -30,7 +30,7 @@ export const dispatch = buildCommand<DispatchFlags, [string], Context>({
     brief: 'start the worker',
     fullDescription: help(
       'Start a worker (--keep-open) on the feature workspace or a kept terminal, append routing.jsonl, record\nthe Dispatch and prefill the report.\nUsage: team dispatch [feature] <task-id|spec> [flags]',
-      [...dispatchRefusals, ...stateRefusals],
+      [...dispatchRefusals, runRefusal, ...stateRefusals],
       'team dispatch csv task_1234',
     ),
   },

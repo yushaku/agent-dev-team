@@ -6,7 +6,7 @@ import { factsOf, type Links, linksOf, specsOf, tasksOf } from '../state/run.ts'
 import { readState, updateState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { checkFlags, dispatchTask, Launched, reuseTerminal } from './dispatch.impl.ts';
-import { open } from './feature.ts';
+import { openRun } from './feature.ts';
 import { note } from './output.ts';
 import { isFile, refuseFill, specPath, writeSpec } from './spec.impl.ts';
 import type { StartFlags } from './start.spec.ts';
@@ -31,8 +31,8 @@ function checkSession(dir: string, target: string, { terminal, reuse }: StartFla
 }
 
 export function runStart(this: Context, flags: StartFlags, target: string, links?: Links) {
-  const { dir, feature } = open(this.feature);
   refuseFill('start', flags);
+  const { dir, feature } = openRun(this.feature);
   checkSession(dir, target, flags, links);
   const { title, deps, terminal, ...spec } = flags;
   const found = specPath(dir, target);

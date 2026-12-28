@@ -229,7 +229,7 @@ test('solo works a QC Task in this session and resumes it; submit closes it', as
   assert.match(await at.ok(['submit', out.report, '--verdict', 'ship']), /: completed \(qc\)/);
   assert.equal(first(at, 'api').done, 'ship');
   assert.match(calls(at), /task-update --id \S+ --run run_1 --status completed --result ship\./);
-  const refused = await at.call(['solo', 'api', '--role', 'qc', '--goal', 'again'], { FAKE_FAIL: 'orchestration task-create' });
+  const refused = await at.call(['solo', 'api', '--role', 'qc', '--goal', 'again'], { FAKE_FAIL: 'orchestration task-create', FAKE_CURRENT: 'run_other' });
   assert.match(refused.stderr, /removed .*02-qc\.md/);
   assert.match(calls(at), /orchestration run-use --id run_1/);
 });

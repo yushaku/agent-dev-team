@@ -2,6 +2,7 @@
 import { object, text } from '../config/json.ts';
 import { Refusal } from '../config/refusal.ts';
 import { orcaCall } from '../orca/client.ts';
+import { bindRun } from '../orca/run.ts';
 import { type Gate, gateRecords, planningTasks } from '../state/gates.ts';
 import { deliveryLock } from '../state/lock.ts';
 import { runInfo } from '../state/run.ts';
@@ -103,7 +104,14 @@ function createGate(dir: string, flags: OpenFlags, name: string, material: strin
   if (name === 'gate2' && before.closed) {
     throw new Refusal('gate open: the Run is closed; there is no delivery left to decide');
   }
-  const planning = gateTask(before, flags.task) ? '' : planningTask(dir, name);
+  // Every local refusal before the session is bound to the Run.
+  const named = gateTask(before, flags.task);
+  checkNotOpen(gateRecords(before), name);
+  if (!named) {
+    planningTasks(before);
+  }
+  bindRun(text(before.run));
+  const planning = named ? '' : planningTask(dir, name);
   // Under the lock from the check to the write, so two opens of one name cannot both reach Orca.
   let done = '';
   updateState(dir, (state) => {
@@ -119,6 +127,25 @@ function createGate(dir: string, flags: OpenFlags, name: string, material: strin
   say(done);
 }
 
+/** The open gate `key` to resolve, or the resolved one whose planning Task is still to be completed. */
+function gateToResolve(state: State, key: string, answer: string) {
+  const gates = gateRecords(state);
+  const carriers = planningTasks(state);
+  const matches = gates.filter((g) => g.name === key || g.id === key);
+  const pending = matches.findLast((g) => g.status === 'open');
+  // Resolved, but its planning Task not completed (task-update failed): finish that, the decision is not sent again.
+  const gate = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
+  if (!gate) {
+    throw new Refusal(`gate resolve: no open gate ${key} in run.json (team gate list)`);
+  }
+  if (!pending && gate.answer !== answer) {
+    throw new Refusal(
+      `gate resolve: ${key} is already resolved with ${JSON.stringify(gate.answer)}; that answer stands. Pass it again to finish completing ${gate.task}`,
+    );
+  }
+  return { gates, carriers, gate, pending };
+}
+
 export function resolveGate(this: Context, { answer }: ResolveFlags, key: string) {
   const dir = open(this.feature).dir;
   if (!key) {
@@ -128,26 +155,16 @@ export function resolveGate(this: Context, { answer }: ResolveFlags, key: string
   if (!answer) {
     throw new Refusal(`gate resolve: ${gateMissing.resolve.answer}`);
   }
+  const before = readState(dir);
+  gateToResolve(before, key, answer);
+  bindRun(text(before.run));
   let id = '';
   let planning = '';
   updateState(dir, (state) => {
-    const gates = gateRecords(state);
-    const carriers = planningTasks(state);
-    const matches = gates.filter((g) => g.name === key || g.id === key);
-    const pending = matches.findLast((g) => g.status === 'open');
-    // Resolved, but its planning Task not completed (task-update failed): finish that, the decision is not sent again.
-    const gate = pending ?? matches.findLast((g) => carriers.includes(g.task) && !g.completed);
-    if (!gate) {
-      throw new Refusal(`gate resolve: no open gate ${key} in run.json (team gate list)`);
-    }
+    const { gates, carriers, gate, pending } = gateToResolve(state, key, answer);
     id = gate.id;
     planning = carriers.includes(gate.task) ? gate.task : '';
     if (!pending) {
-      if (gate.answer !== answer) {
-        throw new Refusal(
-          `gate resolve: ${key} is already resolved with ${JSON.stringify(gate.answer)}; that answer stands. Pass it again to finish completing ${gate.task}`,
-        );
-      }
       return state;
     }
     orcaCall(['orchestration', 'gate-resolve', '--id', id, '--resolution', answer]);

@@ -16,7 +16,7 @@ import { hideLinks } from '../workspace/links.ts';
 import { tryBoard } from './board.impl.ts';
 import type { CloseFlags } from './close.spec.ts';
 import type { Context } from './context.ts';
-import { open } from './feature.ts';
+import { openRun } from './feature.ts';
 import { say } from './output.ts';
 
 type Checkouts = { main: string; path: string; branch: string; base: string };
@@ -218,7 +218,7 @@ async function closeRun(feature: string, dir: string, project: Project, flags: C
 }
 
 export async function runClose(this: Context, flags: CloseFlags) {
-  const { feature, dir, project } = open(this.feature);
+  const { feature, dir, project } = openRun(this.feature);
   const held = deliveryLock(dir);
   try {
     await closeRun(feature, dir, project, flags);

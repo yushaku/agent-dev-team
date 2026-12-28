@@ -1,7 +1,7 @@
 // `team review`: flags, help and refusals. The implementation is rounds.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, optional, stateRefusals, value } from './help.ts';
+import { flags, help, optional, stateRefusals, value, runRefusal } from './help.ts';
 import { dispatchRefusals } from './dispatch.spec.ts';
 import { specFlags } from './spec.spec.ts';
 
@@ -39,6 +39,7 @@ export const review = buildCommand<ReviewFlags, [], Context>({
         'a build whose stored verdict is not implemented',
         'a --base that is no commit',
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals,
       ],
       'team review csv --catalog codex-top',

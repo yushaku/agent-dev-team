@@ -48,8 +48,12 @@ function fakeOrca(lines: string[]) {
   return file;
 }
 
+/** The session is bound to run_1 unless a test names another Run; only then is the check logged. */
+const BOUND = 'if [ "$1 $2" = "orchestration run-current" ] && [ -z "$FAKE_CURRENT" ]; then echo \'{"ok":true,"result":{"runId":"run_1"}}\'; exit 0; fi';
+
 const gateOrca = fakeOrca([
   '#!/bin/sh',
+  BOUND,
   'echo "$*" >>"$MARKER"',
   'sleep "${FAKE_SLEEP:-0}"',
   'n=$(grep -c . "$MARKER")',
@@ -68,19 +72,22 @@ export function scratch() {
     TEAM_ORCA_BIN: gateOrca,
     TEAM_FEATURE: '',
     MARKER: join(root, 'called'),
+    FAKE_CURRENT: '',
   };
   execFileSync('git', ['init', '-q', '-b', 'main', repo], { env: vars });
-  writeFileSync(join(feature, 'run.json'), JSON.stringify({ workspace: { path: repo }, tasks: { task_1: {} } }));
+  writeFileSync(join(feature, 'run.json'), JSON.stringify({ run: 'run_1', workspace: { path: repo }, tasks: { task_1: {} } }));
   return { repo, feature, vars, state: () => JSON.parse(readFileSync(join(feature, 'run.json'), 'utf8')) as Record<string, unknown> };
 }
 
 const runOrca = fakeOrca([
   '#!/bin/sh',
+  BOUND,
   'echo "$*" >>"$MARKER"',
   'n=$(grep -c . "$MARKER")',
   'if [ "$1 $2" = "$FAKE_FAIL" ]; then echo \'{"ok":false,"error":{"code":"refused"}}\'; exit 1; fi',
   'if [ "$1 $2" = "$FAKE_EMPTY" ]; then echo \'{"ok":true,"result":{}}\'; exit 0; fi',
   'case "$1 $2" in',
+  String.raw`  "orchestration run-current") printf '{"ok":true,"result":{"runId":"%s"}}' "$FAKE_CURRENT";;`,
   String.raw`  "orchestration run-create") echo '{"ok":true,"result":{"runId":"run_1"}}';;`,
   // A commit landing while the Task is being created.
   '  "orchestration task-create") [ -z "$FAKE_COMMIT_IN" ] || (cd "$FAKE_COMMIT_IN" && git commit -qm during --allow-empty)',
@@ -141,6 +148,7 @@ export function scratchRun() {
     FAKE_EMPTY: '',
     FAKE_DELETE_BRANCH: '',
     FAKE_LOCK_REF: '',
+    FAKE_CURRENT: '',
     CLAUDE_CONFIG_DIR: join(at.repo, 'claude'),
   };
   for (const args of [

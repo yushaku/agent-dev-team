@@ -37,6 +37,7 @@ sed -n '/^cd /,$p' "$tmp/out" >"$tmp/steps"
 missing=""; for s in "init strings" "gate strings open gate1" "gate strings resolve gate1" "start strings builder" "review strings --catalog haiku" "fix strings" "rereview strings" "accept strings" "gate strings resolve gate2" "close strings --merge --remove-worktree --delete-branch" "retry strings builder" "solo qc-main --role qc" "submit .team/qc-main/reports/01-qc.md --verdict"; do grep -qF "$t $s" "$tmp/steps" || missing="$missing [$s]"; done
 check "prints every Orchestrator step, dispatching none:$missing" '[ -z "$missing" ] && ! grep -q "^orchestration" "$FAKE_LOG"'
 check "every step is valid bash and runs this checkout team" 'bash -n "$tmp/steps" && [ -z "$(grep -v "^#\|^cd " "$tmp/steps" | grep -vF "$t ")" ]'
+check "says to run the smoke outside the Orchestrator session" 'grep -q "separate Orca terminal or session, not your Orchestrator" "$tmp/out"'
 check "gate answers and the merge are PO steps" '[ "$(grep -B1 -E " gate strings resolve | close strings " "$tmp/steps" | grep -c "^# PO step")" = 3 ] && ! grep -qE -- "--answer .?(approved|accepted)" "$tmp/steps"'
 
 echo junk >"$repo/junk.txt"; git -C "$repo" branch feat/old

@@ -10,7 +10,7 @@ import { dispatchOf, factsOf, runInfo, tasksOf } from '../state/run.ts';
 import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
 import { dispatchTask, Launched } from './dispatch.impl.ts';
-import { open } from './feature.ts';
+import { openRun } from './feature.ts';
 import { note, say } from './output.ts';
 import type { RetryFlags } from './retry.spec.ts';
 import { refuseFill } from './spec.impl.ts';
@@ -21,7 +21,7 @@ export function runRetry(this: Context, flags: RetryFlags, ref: string) {
   if (!reason) {
     throw new Refusal('retry: --reason required (the error the worker hit), or --fresh to start over in a new session');
   }
-  const { dir, feature, project } = open(this.feature);
+  const { dir, feature, project } = openRun(this.feature);
   const state = readState(dir);
   const tasks = tasksOf(state);
   const { id, task, dispatch } = dispatchOf(tasks, 'retry', ref);

@@ -6,7 +6,7 @@ import { planningTasks } from '../state/gates.ts';
 import { factsOf, runInfo, type Task, tasksOf } from '../state/run.ts';
 import { readState } from '../state/store.ts';
 import type { Context } from './context.ts';
-import { open } from './feature.ts';
+import { openRun } from './feature.ts';
 import { say } from './output.ts';
 import { stageOf } from './status.stage.ts';
 import type { StatusFlags } from './status.spec.ts';
@@ -48,7 +48,7 @@ function table(rows: string[][]) {
 }
 
 export function runStatus(this: Context, { json }: StatusFlags) {
-  const { dir, feature } = open(this.feature);
+  const { dir, feature } = openRun(this.feature);
   const state = readState(dir);
   const { run, path, branch } = runInfo(state);
   const tasks = new Map(tasksOf(state));

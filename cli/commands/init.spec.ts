@@ -1,7 +1,7 @@
 // `team init`: flags, help and refusals. The implementation is init.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, optional, parseRefusal, positional, toggle, value } from './help.ts';
+import { flags, help, optional, parseRefusal, positional, toggle, value, runRefusal } from './help.ts';
 
 export type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string; readonly here?: boolean };
 
@@ -26,6 +26,7 @@ export const init = buildCommand<InitFlags, [string], Context>({
       [
         'no <feature> or one starting with "-", no --objective, not inside a git repo',
         'a worktree or run-create receipt without a path or Run id, a config.yaml outside the YAML subset',
+        runRefusal,
         parseRefusal,
       ],
       'team init csv --objective "CSV export"',

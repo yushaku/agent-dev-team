@@ -2,7 +2,7 @@
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
 import { dispatchRefusals } from './dispatch.spec.ts';
-import { flags, help, stateRefusals } from './help.ts';
+import { flags, help, stateRefusals, runRefusal } from './help.ts';
 import { type RoundFlags, roundFlags } from './review.spec.ts';
 import { specFlags } from './spec.spec.ts';
 
@@ -26,6 +26,7 @@ export const fix = buildCommand<FixFlags, [], Context>({
         'a review whose stored verdict is not changes requested',
         'a --round that is not the next one; round 3 or later without --round N (after the PO approves it)',
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals,
       ],
       'team fix csv',

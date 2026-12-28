@@ -1,7 +1,7 @@
 // `team close`: flags, help and refusals. The implementation is close.impl.ts.
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
-import { flags, help, stateRefusals, toggle } from './help.ts';
+import { flags, help, stateRefusals, toggle, runRefusal } from './help.ts';
 
 export type CloseFlags = {
   readonly merge?: boolean;
@@ -36,6 +36,7 @@ export const close = buildCommand<CloseFlags, [], Context>({
         '--merge while another Run of the repo is not closed',
         '--merge when the main checkout is not on the base branch or has uncommitted changes',
         'a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed',
+        runRefusal,
         ...stateRefusals,
       ],
       'team close csv --remove-worktree',

@@ -2,7 +2,7 @@
 import { buildCommand } from '@stricli/core';
 import type { Context } from './context.ts';
 import { dispatchRefusals } from './dispatch.spec.ts';
-import { flags, help, stateRefusals } from './help.ts';
+import { flags, help, stateRefusals, runRefusal } from './help.ts';
 import { type RoundFlags, roundFlags } from './review.spec.ts';
 
 export const rereview = buildCommand<RoundFlags, [], Context>({
@@ -20,6 +20,7 @@ export const rereview = buildCommand<RoundFlags, [], Context>({
         'no dispatched Builder Task, the last one is no fix, or it already has its review',
         'a fix whose stored verdict is not implemented, or that answers no review',
         ...dispatchRefusals,
+        runRefusal,
         ...stateRefusals,
       ],
       'team rereview csv',

@@ -13,6 +13,7 @@ import { type Facts, runInfo, tasksOf, withTask } from '../state/run.ts';
 import { featureDir, hasState, readState, updateState } from '../state/store.ts';
 import { ignore } from '../workspace/links.ts';
 import type { Context } from './context.ts';
+import { openRun } from './feature.ts';
 import { ensureRun } from './init.impl.ts';
 import { mark, note, say } from './output.ts';
 import { factsIn } from './rounds.impl.ts';
@@ -22,14 +23,6 @@ import { shortTitle } from './task.rules.ts';
 
 const ROLE = 'qc';
 type Info = ReturnType<typeof runInfo>;
-
-function takeRun(run: string) {
-  try {
-    orcaCall(['orchestration', 'run-use', '--id', run]);
-  } catch {
-    note('team: run-use refused; task-create works only if this session already coordinates the Run');
-  }
-}
 
 function createTask(dir: string, info: Info, goal: string, scope: string) {
   const specs = join(dir, 'specs');
@@ -119,16 +112,14 @@ export function runSolo(this: Context, flags: SoloFlags, feature: string) {
   if (!goal) {
     throw new Refusal('solo: --goal required');
   }
+  if (hasState(feature)) {
+    openRun(feature); // a refused bind must leave .git/info/exclude as it was
+  }
   ignore(mainCheckout(), '.team'); // a repo without init-team does not ignore it yet
-  const existed = hasState(feature);
   ensureRun({ objective: goal, base: flags.base, here: true }, feature, ROLE);
   const dir = featureDir(feature);
   const state = readState(dir);
   const info = runInfo(state);
-  if (existed) {
-    // A new session must coordinate the Run before task-create; a live coordinator keeps it.
-    takeRun(info.run);
-  }
   const unfinished = tasksOf(state).findLast(([, task]) => task.role === ROLE && !task.done);
   let task: { id: string; spec: string; output: string };
   let dispatch = '';
