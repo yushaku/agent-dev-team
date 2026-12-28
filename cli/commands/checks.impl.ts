@@ -21,7 +21,7 @@ export async function runVerify(this: Context, { reuse = false }: CheckFlags) {
 }
 
 export function runPrecheck(this: Context, flags: PrecheckFlags) {
-  const { base, dir, info, order, tasks } = round(this.feature);
+  const { base, dir, info, order, tasks } = round(this.feature, open);
   const [id = '', builder] = lastOfRole(tasks, 'builder') ?? [];
   const { must, text } = precheck({
     workspace: info.path,

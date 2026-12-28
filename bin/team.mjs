@@ -2258,8 +2258,8 @@ __export(rounds_impl_exports, {
 });
 import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
 import { basename as basename3 } from "node:path";
-function round(named2) {
-  const { dir, project: project2 } = openRun(named2);
+function round(named2, opener = openRun) {
+  const { dir, project: project2 } = opener(named2);
   const state = readState(dir);
   const info = runInfo(state);
   const tasks = tasksOf(state);
@@ -3532,7 +3532,7 @@ async function runVerify2({ reuse: reuse2 = false }) {
   }
 }
 function runPrecheck(flags2) {
-  const { base, dir, info, order, tasks } = round(this.feature);
+  const { base, dir, info, order, tasks } = round(this.feature, open);
   const [id = "", builder] = lastOfRole(tasks, "builder") ?? [];
   const { must, text: text2 } = precheck({
     workspace: info.path,

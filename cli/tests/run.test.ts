@@ -55,6 +55,19 @@ test('every command that acts on the Run refuses, before any change, when Orca w
   );
 });
 
+test("a worker's command never binds the session: it runs where Orca refuses run-use", async () => {
+  const at = flow();
+  await at.built();
+  const commandsOfWorker = [['precheck'], ['verify'], ['submit', 'none.md'], ['finding', 'list'], ['read', 'builder'], ['whoami']];
+  await each(commandsOfWorker, async (args) => {
+    const from = calls(at).length;
+    const r = await at.call(args, REFUSED);
+    assert.doesNotMatch(r.stderr, /run-use/, args.join(' '));
+    assert.doesNotMatch(calls(at).slice(from), /run-use/, args.join(' '));
+  });
+  assert.equal((await at.call(['precheck'], REFUSED)).status, 0);
+});
+
 test('a command binds the Run, says so once, then acts', async () => {
   const at = scratchRun();
   const r = await at.call(['status'], OTHER);
