@@ -46,58 +46,17 @@ git clone https://github.com/yushaku/agent-dev-team.git ~/.agents/teams
 
 Cloned elsewhere: `export AGENT_TEAM_HOME=/path/to/clone` in your shell profile.
 
-3. Install the pinned skills globally for Claude Code and Codex.
+3. Install the pinned skills, link the team's own skills (`init-team`, `orchestrator`, `team-*`, ...) for Claude Code (`~/.claude/skills`) and Codex (`~/.agents/skills`), put the `team` CLI on PATH (`~/.local/bin/team`) and check. Rerun it after a pull or after adding a skill.
 
 ```sh
-cd ~/.agents/teams
-jq -r '.skills | to_entries | group_by(.value.source)[]
-  | "npx -y skills add \(.[0].value.source) -g -y -a claude-code codex " + (map("-s " + .key) | join(" ")) + " </dev/null"' \
-  skills-lock.json | sh
+~/.agents/teams/bin/setup            # --opencode also links the OpenCode slash commands; --check only checks
 ```
 
-Every downloaded skill a worker skill or `skills/init-team/references/config-schema.md` names is pinned in `skills-lock.json` and never edited in place. Add one by running `npx skills add <repo> -s <name> -a claude-code -y` in a scratch git dir and copying its `skills-lock.json` entry here.
+It ends with `setup: ok`, or one `missing:` line per skill or CLI not in place. Add `~/.local/bin` to PATH if it asks.
 
-4. Link the team's own skills (`init-team`, `orchestrator`, `team-*`, `anti-ai`, `frappe-docs`, ...).
+The skills call the CLI as `team ...`, and the dashboard links an Orchestrator session to its Run only from a literal `team` call. Workers need no PATH entry: each Task spec names the CLI by absolute path, the link itself, so keep the link where it is once Tasks run.
 
-```sh
-cd ~/.agents/teams
-mkdir -p ~/.agents/skills ~/.claude/skills
-for d in skills/*/; do
-  n=$(basename "$d")
-  ln -sfn "$PWD/skills/$n" ~/.agents/skills/"$n"
-  ln -sfn "$PWD/skills/$n" ~/.claude/skills/"$n"
-done
-```
-
-Codex reads `~/.agents/skills` directly; Claude Code reads `~/.claude/skills`.
-
-OpenCode only, for `/qc`, `/senior-backend` and `/senior-frontend`: it hides user-invoked skills from its skill list, so the slash commands come from `opencode/commands/`. They work in the TUI; `opencode run` passes `/qc ...` to the model as plain text.
-
-```sh
-mkdir -p ~/.config/opencode/commands
-for f in opencode/commands/*.md; do ln -sfn "$PWD/$f" ~/.config/opencode/commands/; done
-```
-
-5. Put the `team` CLI on PATH. Required: the skills call it as `team ...` (`/init-team` runs `team agents`, the Orchestrator runs every step through it), and the dashboard links an Orchestrator session to its Run only from a literal `team` call. Any PATH directory works; `~/.local/bin` is one (add it to PATH in your shell profile if `echo $PATH` lacks it).
-
-```sh
-mkdir -p ~/.local/bin && ln -sfn ~/.agents/teams/bin/team ~/.local/bin/team
-```
-
-Workers need no PATH entry: each Task spec names the CLI by absolute path for `team verify` and `team submit`. That path is the link itself, so keep the link where it is once Tasks run.
-
-6. Check.
-
-```sh
-cd ~/.agents/teams
-for n in $(jq -r '.skills | keys[]' skills-lock.json) $(ls skills); do
-  test -e ~/.agents/skills/"$n"/SKILL.md || echo "missing: $n"
-done
-command -v team >/dev/null || echo "missing: team on PATH"
-echo "check done"
-```
-
-No `missing:` lines means every skill and the CLI are in place.
+Every downloaded skill a worker skill or `skills/init-team/references/config-schema.md` names is pinned in `skills-lock.json` and never edited in place. Add one by running `npx skills add <repo> -s <name> -a claude-code -y` in a scratch git dir and copying its `skills-lock.json` entry here. OpenCode hides user-invoked skills from its skill list, so `/qc`, `/senior-backend` and `/senior-frontend` come from `opencode/commands/` (TUI only; `opencode run` passes them as plain text).
 
 ## Quickstart
 
@@ -122,6 +81,8 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 ## Layout
 
 - `workflow.md`: short overview of the flow and what is fixed
+- `SCRIPTS.md`: which script or `team` command to run when; `bin/check-scripts-map` keeps it complete
+- `bin/setup`: install, link and check skills and the `team` CLI
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
 - `skills/senior-*/`: senior commands
 - `opencode/commands/`: OpenCode slash commands that load the user-invoked skills

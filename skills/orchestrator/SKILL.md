@@ -13,6 +13,7 @@ Take one objective from request to delivery. Plan with the PO using Matt Pocock'
 - **Matt skills for planning and building** (below). Load them by absolute path `$AGENT_SKILLS_DIR/<name>/SKILL.md` (default `~/.agents/skills`); several are `disable-model-invocation`.
 - **PO owns** scope and business rules, Gate 1 (spec + tickets), Gate 2 (delivery), merge, deploy and anything posted to clients. Silence is no approval.
 - **Independent review:** the Reviewer runs in its own session, on a tier above the Builder's (top when the Builder runs top). Any agent or provider; `team` enforces both.
+- **Scripts first:** before a mechanical step `team` does not cover, look it up in `$AGENT_TEAM_HOME/SCRIPTS.md` (default `~/.agents/teams`) and the project's own `SCRIPTS.md` when it has one. Note every step you still do by hand in `.team/<feature>/retro.md` as you go; the retro needs it.
 
 ## Matt skills
 
@@ -42,6 +43,19 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 | Worker failed to launch (CLI, auth, quota) | `team retry <role> --reason "<error>"` |
 
 5. **Deliver:** when the PO answers Gate 2, `team gate resolve gate2 --answer "<answer>"`, then `team close` (`--merge` only on an explicit PO request; `--remove-worktree` when done).
+6. **Retro** (before you end): when the Run had a hand-step note, a `team retry`, more than one fix round, a Gate 2 finding or a high-severity close issue, write `.team/<feature>/retro.md` (below) and send the PO its top items with the close message. Otherwise skip it and say so in the close message.
+
+## Retro
+
+Inputs: `node $AGENT_TEAM_HOME/orca-plugin/ledger/run-report.ts <run-id>`, `handoff.md` (`Processed`, `Retry` lines), `routing.jsonl`, `decisions.md` (`Gate 2 finding` lines), your hand-step notes, and the `retro.md` of earlier Runs in `.team/*/`.
+
+Write three short sections, each item with its evidence (file, line, count):
+
+- **Friction:** steps that were refused, retried, slow, or needed a PO nudge; fix rounds and their cause.
+- **Script candidates:** any command sequence, file edit or check you did by hand twice or more in this Run, or that an earlier `retro.md` already lists. Give what it does, how often it happened, and where it goes. Team-wide (works in any project): a `team` subcommand when it touches Run state, else `bin/<name>` in the team repo. Serves one project only: that project's repo, in the place its scripts already live (`package.json`, `Makefile`, `scripts/`), never the team repo. A candidate seen in two Runs goes first.
+- **Process changes:** a skill, config or gate change, with the cheapest form: a check or script before a rule in a skill.
+
+The PO picks. A picked item becomes a ticket in a new Run (team repo or project). A script built from it gets its row in the team repo's `SCRIPTS.md` (`bin/check-scripts-map` enforces it) or, for a project script, in the project's `SCRIPTS.md`, created with its first script and committed with it. For a deeper read (more than one fix round, a Gate 2 finding, a high-severity close issue) also dispatch the Run's Reviewer read-only with `--kind other` and the `retro` skill, output `reports/NN-reviewer-retro.md`.
 
 ## Defaults (change them when the job needs it)
 
