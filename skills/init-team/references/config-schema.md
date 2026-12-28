@@ -62,8 +62,8 @@ flow:
   max_concurrent_agents: 3
 docs:
   legacy: []                 # existing docs kept read-only
-  html: on                   # render docs/diagrams/*.html (docs-policy.md); off = markdown only
-  site: off                  # pages = GitHub Pages workflow (docs-policy.md)
+  html: on                   # render docs/diagrams/*.html; off = markdown only
+  site: off                  # pages = GitHub Pages workflow
   html_lang: null            # null = languages.po
 matt:                        # Matt Pocock skills (`grill-with-docs`, `to-spec`, `to-tickets`); `setup-matt-pocock-skills` is never run
   tracker: .team/<feature>/issues/   # ticket files, one per Orca Task; no status in them

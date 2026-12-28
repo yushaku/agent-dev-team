@@ -80,15 +80,12 @@ Role ids (Task title prefix, `models.roles`, dashboard): `builder`, `reviewer`, 
 
 ## Layout
 
-- `workflow.md`: short overview of the flow and what is fixed
-- `SCRIPTS.md`: which script or `team` command to run when; `bin/check-scripts-map` keeps it complete
 - `bin/setup`: install, link and check skills and the `team` CLI
 - `skills/team-*/`: worker skills (see "Workers and commands" above), one file each
 - `opencode/commands/`: OpenCode slash commands that load the user-invoked skills
 - `skills/qc/`: `/qc` command; `kit/skills-lock.json` pins its area skills, installed on first use into `kit/.agents/` (ignored), outside every agent's skill list
 - `skills/orchestrator/SKILL.md`: the Orchestrator skill; Orca commands come from the version-matched skills
 - `skills/init-team/references/config-schema.md`: project config schema and defaults; platform and model presets live beside it
-- `docs-policy.md`: glossary, ADR and doc ownership rules
 - `skills/`: skills the team wrote
 - `skills-lock.json`: the downloaded skills `bin/setup` installs
 - `bin/team`: the CLI for the mechanical steps: `/init-team` model discovery (`team agents`), and the Orchestrator's Run, worktree, Task spec, Task, Dispatch, review rounds, status and close; tests in `bin/tests/team.test.sh`

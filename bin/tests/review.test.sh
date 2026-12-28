@@ -203,13 +203,6 @@ done <<'X'
 1. P1 resolved. a:1|settled
 X
 
-# check-scripts-map wants whole entries
-mkdir -p "$tmp/map/bin"; cp "$(dirname "$team")/check-scripts-map" "$tmp/map/bin/"
-printf '#!/bin/sh\n' >"$tmp/map/bin/team"; : >"$tmp/map/bin/set"; chmod +x "$tmp/map/bin/"*
-echo '`bin/setup` `bin/check-scripts-map` `bin/team`' >"$tmp/map/SCRIPTS.md"
-out=$("$tmp/map/bin/check-scripts-map" 2>&1); rc=$?
-check "check-scripts-map does not take bin/setup as the entry of bin/set" '[ $rc = 1 ] && grep -qx "not in SCRIPTS.md: bin/set" <<<"$out"'
-
 # a second Run: review bound to its dispatched commit, precheck reuse, verify command list
 repo="$tmp/repo2"; mkdir -p "$repo/.team"; cd "$repo"
 git init -q -b main; git config user.email t@example.com; git config user.name T
