@@ -1,9 +1,9 @@
 // The lint gate refuses imports that cross a module boundary or leave cli/.
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { ESLint } from 'eslint';
 
 const RUN = 'state/run.ts';
@@ -40,7 +40,8 @@ void test('ESLint rejects imports across modules and out of the package', async 
   );
 });
 
-void test('ESLint accepts a declared package when node_modules is a symlink', async (context) => {
+/** An empty package with this one's lint setup, removed after the test. */
+function packageCopy(context: TestContext) {
   const root = join(import.meta.dirname, '..');
   // The real path: macOS tmpdir is itself a link, and the rule compares paths.
   const copy = realpathSync(mkdtempSync(join(tmpdir(), 'team-lint-linked-')));
@@ -51,6 +52,22 @@ void test('ESLint accepts a declared package when node_modules is a symlink', as
     copyFileSync(join(root, file), join(copy, file));
   }
   symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
+  return copy;
+}
+
+void test('ESLint rejects a file in a folder that has no module category', async (context) => {
+  const copy = packageCopy(context);
+  mkdirSync(join(copy, 'metrics'));
+  writeFileSync(join(copy, 'metrics/read.ts'), 'export const read = 1;\n');
+  const [result] = await new ESLint({ cwd: copy }).lintFiles(['metrics/read.ts']);
+  assert.deepEqual(
+    result.messages.map((message) => message.ruleId),
+    ['boundaries/no-unknown-files'],
+  );
+});
+
+void test('ESLint accepts a declared package when node_modules is a symlink', async (context) => {
+  const copy = packageCopy(context);
   writeFileSync(join(copy, 'main.ts'), "export * from '@stricli/core';\n");
   const [result] = await new ESLint({ cwd: copy }).lintFiles(['main.ts']);
   assert.ok(result);

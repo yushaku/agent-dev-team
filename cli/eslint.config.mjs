@@ -88,6 +88,8 @@ export default defineConfig(
         },
       ],
       'import-x/no-extraneous-dependencies': ['error', { devDependencies: [...testFiles, ...toolingFiles] }],
+      // A new folder needs a category above; without one the import rules below would not see its files.
+      'boundaries/no-unknown-files': 'error',
       'boundaries/dependencies': [
         'error',
         {
