@@ -59,7 +59,7 @@ const ticketBlocked: Policy<DispatchInput> = {
     }
     const done = new Set(state.tickets.filter((known) => landed(known, state.workspaces) && !absent(delivery, known.no)).map(({ no }) => no));
     const waitsFor = ticket.blockedBy.filter((no) => !done.has(no));
-    return input.role === builder && waitsFor.length > 0
+    return waitsFor.length > 0
       ? {
           message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(', ')}`,
           fix: 'finish those first (team next lists what to do)',

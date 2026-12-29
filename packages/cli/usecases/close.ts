@@ -2,8 +2,8 @@
 import { absent, worktreeOfTicket } from '../domain/integrate.ts';
 import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
-import type { Worktree } from '../domain/snapshot.ts';
-import { passed, unmerged } from '../domain/state.ts';
+import type { Delivery, Worktree } from '../domain/snapshot.ts';
+import { passed, type RunState, unmerged } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type CloseInput = { readonly removeWorktree: boolean };
@@ -35,12 +35,31 @@ const workerRunning: Policy<CloseInput> = {
   },
 };
 
+/** Why Git cannot say whether the branch has a passed ticket's work; undefined when it can. */
+function unverifiable(state: RunState, delivery: Delivery, no: string): string | undefined {
+  const work = delivery.tickets[no];
+  if (!work) {
+    return 'no report names the commit that passed';
+  }
+  return work.error ?? worktreeOfTicket(state, delivery, no)?.error;
+}
+
 const ticketNotIntegrated: Policy<CloseInput> = {
   id: 'ticket-not-integrated',
   severity: 'deny',
   check: ({ state, delivery }) => {
     if (state.closed || !delivery) {
       return;
+    }
+    const unverified = state.tickets
+      .filter((ticket) => passed(ticket))
+      .map(({ no }) => ({ no, why: delivery.head && unverifiable(state, delivery, no) }))
+      .find(({ why }) => why);
+    if (unverified) {
+      return {
+        message: `cannot verify that ticket ${unverified.no} is in ${delivery.branch}: ${unverified.why ?? ''}`,
+        fix: 'repair what it names, or check the branch yourself',
+      };
     }
     // Git, not only the record: the branch may have been moved back since.
     const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || (passed(ticket) && absent(delivery, ticket.no)));
@@ -79,12 +98,15 @@ function removalOf(worktrees: readonly Worktree[]): Removal | Refusal {
       fix: 'commit or discard them there, or close without --remove-worktree',
     };
   }
-  return present.length > 0
-    ? {
-        effects: present.map(({ path, reports }): Effect => ({ kind: 'orca.removeWorktree', path, discardUntracked: reports })),
-        notes: present.map(({ path }) => `removed ${path}`),
-      }
-    : { effects: [], notes: ['no ticket worktree to remove'] };
+  // What Git cannot read may hold work: it stays.
+  const kept = worktrees.filter(({ error }) => error).map(({ path }) => `kept ${path}: Git cannot read it`);
+  if (present.length === 0) {
+    return { effects: [], notes: kept.length > 0 ? kept : ['no ticket worktree to remove'] };
+  }
+  return {
+    effects: present.map(({ path, reports }): Effect => ({ kind: 'orca.removeWorktree', path, discardUntracked: reports })),
+    notes: [...present.map(({ path }) => `removed ${path}`), ...kept],
+  };
 }
 
 export const close: UseCase<CloseInput> = {

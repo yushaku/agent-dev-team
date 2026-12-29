@@ -37,6 +37,23 @@ async function worktreeOf(
   path: string,
   withChanges: boolean,
 ): Promise<Worktree> {
+  try {
+    return await readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges);
+  } catch (error) {
+    // One worktree must not stop the commands of the other tickets.
+    return { path, merged: false, isCurrent: false, changes: [], reports: false, error: oneLine(error) };
+  }
+}
+
+const oneLine = (error: unknown): string => (error as Error).message.replaceAll(/\s+/g, ' ').trim();
+
+async function readWorktree(
+  git: Git,
+  { mainCheckout, worktree }: Pick<Context, 'mainCheckout' | 'worktree'>,
+  tip: string | undefined,
+  path: string,
+  withChanges: boolean,
+): Promise<Worktree> {
   const head = await git.commit(path, 'HEAD');
   const lines = head && withChanges ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
@@ -56,7 +73,7 @@ async function workOf(
 ): Promise<[string, TicketWork][]> {
   const path = state.workspaces[ticket.no];
   const commit = passed(ticket) ? passedCommit(state, ticket.no) : worktrees.find((worktree) => worktree.path === path)?.head;
-  if (!path || !commit) {
+  if (!commit) {
     return [];
   }
   if (!tip) {
@@ -69,6 +86,6 @@ async function workOf(
     return [[ticket.no, { commit, merged, ...(base && { base }), ...(tree && { tree }) }]];
   } catch (error) {
     // One ticket's history must not stop the commands of the others.
-    return [[ticket.no, { commit, merged: false, error: (error as Error).message.replaceAll(/\s+/g, ' ').trim() }]];
+    return [[ticket.no, { commit, merged: false, error: oneLine(error) }]];
   }
 }

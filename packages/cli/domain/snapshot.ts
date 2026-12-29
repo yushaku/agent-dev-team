@@ -48,6 +48,8 @@ export type Worktree = {
   readonly changes: readonly string[];
   /** It has untracked `.team/` files. */
   readonly reports: boolean;
+  /** Why Git could not read it, on one line; `head` is then absent and the rest says nothing. */
+  readonly error?: string;
 };
 
 /** A dispatched ticket's commit against the feature branch: the one its checks passed, else its worktree's HEAD. */

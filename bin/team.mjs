@@ -10191,6 +10191,7 @@ var noFacts = (feature, checkRoles2) => ({
   gates: {},
   workspaces: {},
   tickets: [],
+  integrations: {},
   reports: [],
   overrides: []
 });
@@ -10237,7 +10238,8 @@ function apply(facts, event) {
     case "ticket.integrated": {
       const no = field(event, "ticket");
       const commit = field(event, "commit");
-      return { ...facts, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
+      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
@@ -10364,8 +10366,8 @@ var conflicting = (delivery, no) => {
 var dueTickets = (state, delivery) => (state.closed ? [] : state.tickets).filter(
   (ticket) => (unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no)) && !ticket.lost && !holderOf(state, ticket.no) && state.tickets.every((other) => state.workspaces[other.no] !== state.workspaces[ticket.no] || passed(other))
 );
-function integratedEvent({ feature, runId }, no, commit, head) {
-  const idemKey = `integrate:${feature}:${no}:${commit}`;
+function integratedEvent({ feature, runId, integrations }, no, commit, head) {
+  const idemKey = `integrate:${feature}:${no}:${String(integrations[no] ?? 0)}`;
   return { type: "ticket.integrated", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { ticket: no, commit, head } };
 }
 function integration(state, delivery, no) {
@@ -10418,12 +10420,26 @@ var workerRunning = {
     } : void 0;
   }
 };
+function unverifiable(state, delivery, no) {
+  const work = delivery.tickets[no];
+  if (!work) {
+    return "no report names the commit that passed";
+  }
+  return work.error ?? worktreeOfTicket(state, delivery, no)?.error;
+}
 var ticketNotIntegrated = {
   id: "ticket-not-integrated",
   severity: "deny",
   check: ({ state, delivery }) => {
     if (state.closed || !delivery) {
       return;
+    }
+    const unverified = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, why: delivery.head && unverifiable(state, delivery, no) })).find(({ why }) => why);
+    if (unverified) {
+      return {
+        message: `cannot verify that ticket ${unverified.no} is in ${delivery.branch}: ${unverified.why ?? ""}`,
+        fix: "repair what it names, or check the branch yourself"
+      };
     }
     const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no));
     if (missing) {
@@ -10449,10 +10465,14 @@ function removalOf(worktrees) {
       fix: "commit or discard them there, or close without --remove-worktree"
     };
   }
-  return present.length > 0 ? {
+  const kept = worktrees.filter(({ error }) => error).map(({ path }) => `kept ${path}: Git cannot read it`);
+  if (present.length === 0) {
+    return { effects: [], notes: kept.length > 0 ? kept : ["no ticket worktree to remove"] };
+  }
+  return {
     effects: present.map(({ path, reports }) => ({ kind: "orca.removeWorktree", path, discardUntracked: reports })),
-    notes: present.map(({ path }) => `removed ${path}`)
-  } : { effects: [], notes: ["no ticket worktree to remove"] };
+    notes: [...present.map(({ path }) => `removed ${path}`), ...kept]
+  };
 }
 var close = {
   name: "close",
@@ -10591,6 +10611,11 @@ function strayItems(state, delivery, { claim }) {
   return state.tickets.flatMap((ticket) => {
     const { no } = ticket;
     const work = delivery?.tickets[no];
+    const worktree = worktreeOfTicket(state, delivery, no);
+    if (worktree?.error) {
+      const line2 = `ticket ${no}: Git cannot read its worktree ${worktree.path} (${worktree.error}); repair it`;
+      return [{ kind: "judgement", line: line2, ticket: no }];
+    }
     if (!work || holderOf(state, no) || ticket.lost) {
       return [];
     }
@@ -10598,7 +10623,6 @@ function strayItems(state, delivery, { claim }) {
       const line2 = `ticket ${no}: Git cannot compare it with ${delivery.branch} (${work.error}); repair the history in ${state.workspaces[no]}`;
       return merging.has(no) ? [] : [{ kind: "judgement", line: line2, ticket: no }];
     }
-    const worktree = worktreeOfTicket(state, delivery, no);
     if (!passed(ticket) || !worktree?.head || worktree.merged || worktree.head === work.commit) {
       return [];
     }
@@ -10802,7 +10826,7 @@ var ticketBlocked = {
     }
     const done = new Set(state.tickets.filter((known) => landed(known, state.workspaces) && !absent(delivery, known.no)).map(({ no }) => no));
     const waitsFor = ticket.blockedBy.filter((no) => !done.has(no));
-    return input.role === builder && waitsFor.length > 0 ? {
+    return waitsFor.length > 0 ? {
       message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(", ")}`,
       fix: "finish those first (team next lists what to do)"
     } : void 0;
@@ -11303,6 +11327,14 @@ async function deliveryOf(git, context, events, state, changes) {
   return { branch, ...feature, worktrees, tickets: Object.fromEntries(tickets.flat()) };
 }
 async function worktreeOf2(git, { mainCheckout, worktree }, tip, path, withChanges) {
+  try {
+    return await readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges);
+  } catch (error) {
+    return { path, merged: false, isCurrent: false, changes: [], reports: false, error: oneLine(error) };
+  }
+}
+var oneLine = (error) => error.message.replaceAll(/\s+/g, " ").trim();
+async function readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges) {
   const head = await git.commit(path, "HEAD");
   const lines = head && withChanges ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
@@ -11313,7 +11345,7 @@ async function worktreeOf2(git, { mainCheckout, worktree }, tip, path, withChang
 async function workOf2(git, cwd, tip, state, ticket, worktrees) {
   const path = state.workspaces[ticket.no];
   const commit = passed(ticket) ? passedCommit(state, ticket.no) : worktrees.find((worktree) => worktree.path === path)?.head;
-  if (!path || !commit) {
+  if (!commit) {
     return [];
   }
   if (!tip) {
@@ -11325,7 +11357,7 @@ async function workOf2(git, cwd, tip, state, ticket, worktrees) {
     const tree = merged ? void 0 : await git.mergeTree(cwd, tip, commit);
     return [[ticket.no, { commit, merged, ...base && { base }, ...tree && { tree } }]];
   } catch (error) {
-    return [[ticket.no, { commit, merged: false, error: error.message.replaceAll(/\s+/g, " ").trim() }]];
+    return [[ticket.no, { commit, merged: false, error: oneLine(error) }]];
   }
 }
 

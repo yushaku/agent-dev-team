@@ -132,6 +132,12 @@ function strayItems(state: RunState, delivery: Delivery | undefined, { claim }: 
   return state.tickets.flatMap((ticket): Item[] => {
     const { no } = ticket;
     const work = delivery?.tickets[no];
+    const worktree = worktreeOfTicket(state, delivery, no);
+    // Also with a worker on it: nothing else says what is wrong with its worktree.
+    if (worktree?.error) {
+      const line = `ticket ${no}: Git cannot read its worktree ${worktree.path} (${worktree.error}); repair it`;
+      return [{ kind: 'judgement', line, ticket: no }];
+    }
     if (!work || holderOf(state, no) || ticket.lost) {
       return [];
     }
@@ -139,7 +145,6 @@ function strayItems(state: RunState, delivery: Delivery | undefined, { claim }: 
       const line = `ticket ${no}: Git cannot compare it with ${delivery.branch} (${work.error}); repair the history in ${state.workspaces[no]}`;
       return merging.has(no) ? [] : [{ kind: 'judgement', line, ticket: no }];
     }
-    const worktree = worktreeOfTicket(state, delivery, no);
     if (!passed(ticket) || !worktree?.head || worktree.merged || worktree.head === work.commit) {
       return [];
     }

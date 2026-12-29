@@ -9,12 +9,16 @@ import { onFeature, type Team } from './on-feature.ts';
 import { branch, commit, git, onRepo, type Repo } from './on-repo.ts';
 
 const removeFlag = '--remove-worktree';
+const gate = 'gate';
+const gate2 = 'gate2';
 
 const approveGate2 = async ({ team }: Team): Promise<void> => {
-  await team('gate', 'open', 'gate2', '--material', 'm.md');
-  await team('gate', 'resolve', 'gate2', '--approve', '--answer', 'ok');
+  await team(gate, 'open', gate2, '--material', 'm.md');
+  await team(gate, 'resolve', gate2, '--approve', '--answer', 'ok');
 };
 const closedType = 'run.closed';
+const reported = 'report.submitted';
+const overrideFlag = '--override';
 const closedEvents = async ({ record }: Team) => (await record()).filter(({ type }) => type === closedType);
 
 void test('nothing dispatched: the branch stays, the Run closes once', () =>
@@ -37,10 +41,10 @@ void test('denied before gate2 is approved; an abandoned Run closes with a reaso
     const denied = await run.team('close');
     assert.equal(denied.code, 1);
     assert.match(denied.err, /has not approved gate2 \(it is not opened\)\n {2}fix: .*--override close-before-gate2 --because/);
-    await run.team('gate', 'open', 'gate2', '--material', 'm.md');
+    await run.team(gate, 'open', gate2, '--material', 'm.md');
     assert.match((await run.team('close')).err, /it is open/);
     assert.deepEqual(await closedEvents(run), []);
-    assert.equal((await run.team('close', '--override', 'close-before-gate2', '--because', 'abandoned')).code, 0);
+    assert.equal((await run.team('close', overrideFlag, 'close-before-gate2', '--because', 'abandoned')).code, 0);
     assert.deepEqual((await run.record()).at(-1)?.data, { policy: 'close-before-gate2', because: 'abandoned', command: 'close' });
   }));
 
@@ -70,6 +74,47 @@ void test('refused without a Run or without the feature branch', () =>
     },
     { git: { findBranch: () => Promise.resolve(undefined) } },
   ));
+
+void test('a pass that named no commit cannot be verified: refused unless overridden', () =>
+  onFeature(async (run) => {
+    await run.team(gate, 'open', 'gate1', '--material', 'm.md');
+    await run.team(gate, 'resolve', 'gate1', '--approve', '--answer', 'ok', '--ticket', 't/01-x.md');
+    // As an older CLI recorded it: no report has a commit.
+    const task = (role: string) => ({ ticket: '01', role, round: 1, attempt: 1, orca_task_id: role, dispatch_id: role, catalog: 'c', workspace: '/w' });
+    const report = (role: string, verdict: string) => ({ ticket: '01', role, round: 1, orca_task_id: role, verdict, report_path: '/r.md' });
+    await run.record(
+      { type: 'task.dispatched', data: task('builder') },
+      { type: reported, data: report('builder', 'implemented') },
+      { type: 'task.dispatched', data: task('reviewer') },
+      { type: reported, data: report('reviewer', 'pass') },
+      { type: 'ticket.integrated', data: { ticket: '01', commit: 'm', head: 'h' } },
+    );
+    await approveGate2(run);
+    const denied = await run.team('close');
+    assert.equal(denied.code, 1);
+    assert.match(denied.err, /cannot verify that ticket 01 is in feat\/f: no report names the commit that passed\n {2}fix: .*--override ticket-not-integrated/);
+    assert.deepEqual(await closedEvents(run), []);
+    const done = await run.team('close', overrideFlag, 'ticket-not-integrated', '--because', 'checked by hand');
+    assert.equal(done.code, 0, done.err);
+    assert.equal((await closedEvents(run)).length, 1);
+  }));
+
+void test('a passed ticket whose worktree Git cannot read holds close, and is kept when overridden', () =>
+  onRepo(['01'], async (repo) => {
+    const { dir, pass, approveGate2, team, worktree, removed } = repo;
+    await pass('01', 'one.txt');
+    await approveGate2();
+    const path = worktree('01');
+    await rm(path, { recursive: true });
+    await git(dir, 'init', '-q', path);
+    await git(path, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'alien');
+    const denied = await team('close', removeFlag);
+    assert.match(denied.err, /cannot verify that ticket 01 is in feat\/f: /);
+    const done = await team('close', removeFlag, overrideFlag, 'ticket-not-integrated', '--because', 'checked by hand');
+    assert.equal(done.code, 0, done.err);
+    assert.ok(done.out.includes(`kept ${path}: Git cannot read it`), done.out);
+    assert.deepEqual(removed, []);
+  }));
 
 const closed = async ({ events }: Repo) => events(closedType);
 const both = async (repo: Repo): Promise<void> => {

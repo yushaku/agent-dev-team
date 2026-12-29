@@ -82,7 +82,7 @@ Mỗi bước trong chu trình là một type:
 | `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason`, `start_commit` (commit của branch feature, đọc trước khi tạo worktree mới của ticket) | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
-| `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit đã pass của ticket, được merge) | `integrate:<feature>:<ticket>:<commit>` |
+| `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit đã pass của ticket, được merge) | `integrate:<feature>:<ticket>:<số lần đã ghi trước đó>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `run.closed` | `team close` | `merged` (luôn `false`: PO merge vào base), `branch, commit` (đầu branch của feature sau khi close, id đầy đủ), `worktree_removed` | `close:<feature>` |
 

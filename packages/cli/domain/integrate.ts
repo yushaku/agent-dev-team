@@ -51,9 +51,9 @@ export type Obstacle =
 
 type Step = { readonly effects: readonly Effect[]; readonly record: (made: Made) => NewEvent };
 
-function integratedEvent({ feature, runId }: RunState, no: string, commit: string, head: string): NewEvent {
-  // By the commit that has the ticket: merged again after the branch lost it is another record.
-  const idemKey = `integrate:${feature}:${no}:${commit}`;
+function integratedEvent({ feature, runId, integrations }: RunState, no: string, commit: string, head: string): NewEvent {
+  // By how many records came before: a later merge is a new one, even of the same commits; a concurrent retry is not.
+  const idemKey = `integrate:${feature}:${no}:${String(integrations[no] ?? 0)}`;
   return { type: 'ticket.integrated', v: 1, feature, runId, actor: 'orchestrator', idemKey, data: { ticket: no, commit, head } };
 }
 

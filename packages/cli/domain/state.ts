@@ -53,6 +53,8 @@ type Facts = {
   readonly workspaces: Readonly<Record<string, string>>;
   /** In ticket order. */
   readonly tickets: readonly TicketState[];
+  /** By ticket number: how often it was recorded as merged, whatever happened to it since. */
+  readonly integrations: Readonly<Record<string, number>>;
   /** Oldest first, also of tickets a later plan dropped. */
   readonly reports: readonly Report[];
   readonly overrides: readonly string[];
@@ -87,6 +89,7 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   gates: {},
   workspaces: {},
   tickets: [],
+  integrations: {},
   reports: [],
   overrides: [],
 });
@@ -143,7 +146,8 @@ function apply(facts: Facts, event: TeamEvent): Facts {
     case 'ticket.integrated': {
       const no = field(event, 'ticket');
       const commit = field(event, 'commit');
-      return { ...facts, tickets: facts.tickets.map((ticket) => (ticket.no === no ? { ...ticket, integrated: commit } : ticket)) };
+      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      return { ...facts, integrations, tickets: facts.tickets.map((ticket) => (ticket.no === no ? { ...ticket, integrated: commit } : ticket)) };
     }
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };
