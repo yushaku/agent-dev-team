@@ -33,10 +33,13 @@ const built = (ticket: string, round = 1): Step[] => [sent('builder', ticket, ro
 const reviewed = (verdict: string, ticket: string, round = 1): Step[] => [sent('reviewer', ticket, round), report(verdict, 'reviewer', ticket, round)];
 const passed = (ticket: string): Step[] => [...built(ticket), ...reviewed('pass', ticket)];
 
+const checked = (role: string, verdict: string, ticket: string, round = 1): Step[] => [sent(role, ticket, round), report(verdict, role, ticket, round)];
+
 const run = (...steps: Step[]) =>
   fold(
     'f',
     steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator', seq: index + 1, at: '' })),
+    ['reviewer', 'qc'],
   );
 
 /** Ticket 02 waits for 01. */
@@ -160,4 +163,43 @@ void test('work sent out after gate2 needs a new gate2', () => {
 void test('a new plan keeps the progress of the tickets it still lists', () => {
   const replanned = [...approved, ...passed('01'), opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 3 })];
   expectStep(replanned, 'building', build('03'));
+});
+
+const decideOn = (role: string, verdict: string) =>
+  `decide on ticket 01 (${role}: ${verdict}): send back (team dispatch ${role} --ticket 01), re-scope (${openGate1}) or ask the PO`;
+
+void test('a ticket passes when every check since the latest build passed', () => {
+  const after = [...oneTicket, ...built('01')];
+  const pass = [...after, ...checked('reviewer', 'pass', '01')];
+  expectStep(pass, 'gate2', openGate2);
+  expectStep([...pass, sent('qc', '01')], 'reviewing', endTurn);
+  expectStep([...pass, ...checked('qc', 'pass', '01')], 'gate2', openGate2);
+  expectStep([...after, ...checked('qc', 'pass', '01')], 'gate2', openGate2);
+  // A role that does not check says nothing about the build.
+  expectStep([...pass, ...checked('support-engineer', 'implemented', '01')], 'gate2', openGate2);
+});
+
+void test('any check asking for changes starts one fix round', () => {
+  const asked = [...oneTicket, ...built('01'), ...checked('reviewer', 'pass', '01'), ...checked('qc', changes, '01')];
+  expectStep(asked, 'fixing', build('01'));
+  assert.equal(run(...asked).tickets[0]?.round, 2);
+  const both = [...oneTicket, ...built('01'), ...checked('reviewer', changes, '01'), ...checked('qc', changes, '01', 2)];
+  assert.equal(run(...both).tickets[0]?.round, 2);
+  expectStep([...both, ...checked('support-engineer', 'blocked', '01', 2)], 'fixing', build('01'));
+});
+
+void test('a check after the fix round counts only the checks after the new build', () => {
+  const asked = [...oneTicket, ...built('01'), ...checked('reviewer', changes, '01'), ...checked('qc', 'inconclusive', '01', 2)];
+  const rebuilt = [...asked, ...built('01', 2)];
+  expectStep(rebuilt, 'reviewing', review('01'));
+  expectStep([...rebuilt, ...checked('reviewer', 'pass', '01', 2)], 'gate2', openGate2);
+});
+
+void test('a judgement verdict of any check is for the Orchestrator, whichever reported last', () => {
+  const after = [...oneTicket, ...built('01')];
+  const unsure = checked('qc', 'inconclusive', '01');
+  const pass = checked('reviewer', 'pass', '01');
+  expectStep([...after, ...pass, ...unsure], 'judgement', decideOn('qc', 'inconclusive'));
+  expectStep([...after, ...unsure, ...pass], 'judgement', decideOn('qc', 'inconclusive'));
+  expectStep([...after, ...pass, ...unsure, sent('qc', '01', 1, 2), report('pass', 'qc', '01', 1, 2)], 'gate2', openGate2);
 });

@@ -1,6 +1,7 @@
 // Every command runs this one path:
 // resolve context → load snapshot → policies → decide → apply effects → record events → hooks → `after` effects → print next.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
+import { checkRoles } from '../domain/config.ts';
 import type { NewEvent } from '../domain/events.ts';
 import { nextStep, startRun } from '../domain/next.ts';
 import type { Decision, Made, Warning } from '../domain/plan.ts';
@@ -33,10 +34,10 @@ async function withSnapshot<T>(
   try {
     const context = { ...place, feature: resolveFeature(deps, store, place.branch, feature) };
     const events = store.read(context.feature);
-    const state = fold(context.feature, events);
-    const [tasks, config, delivery] = await Promise.all([
+    const config = await deps.config.load(context.mainCheckout);
+    const state = fold(context.feature, events, checkRoles(config));
+    const [tasks, delivery] = await Promise.all([
       state.runId === '-' ? [] : deps.orca.tasks(state.runId),
-      deps.config.load(context.mainCheckout),
       readsDelivery ? deliveryOf(deps.git, context, events) : undefined,
     ]);
     const { worktree, mainCheckout, branch } = context;
@@ -79,7 +80,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
         throw new Error(`event shape: ${malformed.join(', ')}`);
       }
       const appended = store.append(toRecord);
-      const after = fold(context.feature, store.read(context.feature));
+      const after = fold(context.feature, store.read(context.feature), snapshot.state.checkRoles);
       return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
     });
     if (typeof outcome === 'number') {

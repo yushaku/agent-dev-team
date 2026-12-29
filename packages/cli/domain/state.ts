@@ -13,7 +13,12 @@ type TicketState = {
   readonly taskOut?: { readonly id: string; readonly role: string };
   /** The latest report; it stays while a later Task is out. */
   readonly report?: { readonly role: string; readonly verdict: string };
+  /** The latest verdict of each check role since the latest builder report. */
+  readonly checks: Verdicts;
 };
+
+/** By check role. */
+export type Verdicts = Readonly<Record<string, string>>;
 
 /** A report that counted: its Task was the ticket's latest. `commit` is '' when none was given. */
 export type Report = {
@@ -33,6 +38,8 @@ type Position =
 
 type Facts = {
   readonly feature: string;
+  /** The roles that review another's work, in config order. */
+  readonly checkRoles: readonly string[];
   readonly runId: string;
   /** The feature branch and the one it started from; '' until `run.started`. */
   readonly branch: string;
@@ -48,8 +55,9 @@ type Facts = {
 
 export type RunState = Facts & Position;
 
-const noFacts = (feature: string): Facts => ({
+const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   feature,
+  checkRoles,
   runId: '-',
   branch: '',
   base: '',
@@ -61,8 +69,8 @@ const noFacts = (feature: string): Facts => ({
 });
 
 /** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
-export function fold(feature: string, events: readonly TeamEvent[]): RunState {
-  const facts = events.reduce(apply, noFacts(feature));
+export function fold(feature: string, events: readonly TeamEvent[], checkRoles: readonly string[]): RunState {
+  const facts = events.reduce(apply, noFacts(feature, checkRoles));
   return { ...facts, ...positionOf(facts) };
 }
 
@@ -109,6 +117,7 @@ function planned(tickets: readonly TicketState[], event: TeamEvent): TicketState
   return inOrder(
     plan.map(({ no, blocked_by = [] }) => ({
       round: 1,
+      checks: {},
       ...tickets.find((ticket) => ticket.no === ticketNo(no)),
       no: ticketNo(no),
       blockedBy: blocked_by.map(ticketNo),
@@ -120,7 +129,7 @@ function dispatched(tickets: readonly TicketState[], event: TeamEvent): TicketSt
   const no = ticketNo(field(event, 'ticket'));
   const ticket: TicketState = {
     // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
-    ...(tickets.find((known) => known.no === no) ?? { no, blockedBy: [] }),
+    ...(tickets.find((known) => known.no === no) ?? { no, blockedBy: [], checks: {} }),
     round: event.data.round as number,
     taskOut: { id: field(event, 'orca_task_id'), role: field(event, 'role') },
   };
@@ -135,7 +144,13 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   }
   const { taskOut, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, 'verdict') };
-  const after = { ...rest, report, round: isReport(report, 'reviewer', changesRequested) ? ticket.round + 1 : ticket.round };
+  const isCheck = facts.checkRoles.includes(report.role);
+  // New code: every earlier verdict was about older code.
+  const before = report.role === builder ? {} : ticket.checks;
+  const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
+  // One fix round however many checks ask for it.
+  const newRound = !asksChanges(ticket) && asksChanges({ checks });
+  const after = { ...rest, report, checks, round: newRound ? ticket.round + 1 : ticket.round };
   return {
     ...facts,
     tickets: facts.tickets.map((known) => (known === ticket ? after : known)),
@@ -150,20 +165,26 @@ export const workerWorktree = (events: readonly TeamEvent[]): string | undefined
     .map((event) => field(event, 'workspace'))
     .findLast(Boolean);
 
+export const builder = 'builder';
 export const changesRequested = 'changes requested';
 
 export const isReport = (report: TicketState['report'], role: string, verdict: string): boolean => report?.role === role && report.verdict === verdict;
 
-export const passed = ({ report }: TicketState): boolean => isReport(report, 'reviewer', 'pass');
+/** At least one check, and every one of them passed. */
+export const allPass = (verdicts: Verdicts): boolean => Object.keys(verdicts).length > 0 && Object.values(verdicts).every((verdict) => verdict === 'pass');
 
-function positionOf({ closed, gates, tickets }: Facts): Position {
+export const passed = ({ checks }: TicketState): boolean => allPass(checks);
+
+export const asksChanges = ({ checks }: Pick<TicketState, 'checks'>): boolean => Object.values(checks).includes(changesRequested);
+
+function positionOf({ closed, gates, tickets, checkRoles }: Facts): Position {
   if (closed) {
     return { stage: 'closed' };
   }
   // Before any gate: the Orchestrator has nothing to do until the worker reports.
   const out = tickets.find(({ taskOut }) => taskOut);
   if (out) {
-    return { stage: out.taskOut?.role === 'reviewer' ? 'reviewing' : 'building', ticket: out };
+    return { stage: checkRoles.includes(out.taskOut?.role ?? '') ? 'reviewing' : 'building', ticket: out };
   }
   if (gates.gate1 !== 'approved') {
     return { stage: gates.gate1 === 'open' ? 'gate1' : 'planning' };
@@ -181,8 +202,8 @@ function ticketPosition(tickets: readonly TicketState[]): Position | undefined {
   if (left.length === 0) {
     return undefined;
   }
-  const toFix = left.filter(({ report }) => isReport(report, 'reviewer', changesRequested));
-  const toReview = left.filter(({ report }) => isReport(report, 'builder', 'implemented'));
+  const toFix = left.filter((ticket) => asksChanges(ticket));
+  const toReview = left.filter(({ report, checks }) => Object.keys(checks).length === 0 && isReport(report, builder, 'implemented'));
   const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
   if (toDecide) {
     return { stage: 'judgement', ticket: toDecide };

@@ -7,10 +7,10 @@ stateDiagram-v2
     gate1 --> building: PO duyệt (gate resolve gate1 --approve)
     gate1 --> planning: PO trả lại (gate resolve gate1 --reject)
     building --> reviewing: builder "implemented"
-    reviewing --> fixing: reviewer "changes requested" (round + 1)
+    reviewing --> fixing: một check "changes requested" (round + 1)
     fixing --> building: dispatch builder
-    reviewing --> building: reviewer "pass", còn ticket
-    reviewing --> gate2: reviewer "pass", ticket cuối
+    reviewing --> building: mọi check "pass", còn ticket
+    reviewing --> gate2: mọi check "pass", ticket cuối
     gate2 --> closing: PO duyệt (gate resolve gate2 --approve)
     gate2 --> judgement: PO trả lại (gate resolve gate2 --reject)
     closing --> closed: team close
@@ -18,7 +18,7 @@ stateDiagram-v2
     building --> judgement: verdict khác
     reviewing --> judgement: verdict khác
     judgement --> building: Orchestrator gửi lại builder
-    judgement --> reviewing: Orchestrator gửi lại reviewer
+    judgement --> reviewing: Orchestrator gửi lại check
     judgement --> gate1: Orchestrator đổi phạm vi
     closed --> [*]
 ```
@@ -31,18 +31,19 @@ stateDiagram-v2
 | | PO trả lại gate1 | sửa spec, rồi `team gate open gate1 --material <spec>` |
 | `gate1` | gate1 đang mở | chờ PO, rồi `team gate resolve gate1` với `--approve --ticket …` hoặc `--reject` |
 | `building` | Task của builder đang chạy | kết thúc lượt, chờ `team submit` |
-| | có ticket sẵn sàng (mọi `blocked_by` đã `pass`) | `team dispatch builder --ticket <no>`, số nhỏ nhất trước |
-| `reviewing` | Task của reviewer đang chạy | kết thúc lượt, chờ `team submit` |
-| | builder báo `implemented` | `team dispatch reviewer --ticket <no>` |
-| `fixing` | reviewer báo `changes requested` | `team dispatch builder --ticket <no>` |
-| `judgement` | verdict khác (`partial`, `blocked`, `failed`, `inconclusive`), hoặc các ticket còn lại chặn nhau | Orchestrator quyết: gửi lại, đổi phạm vi hoặc hỏi PO |
+| | có ticket sẵn sàng (mọi `blocked_by` đã đạt) | `team dispatch builder --ticket <no>`, số nhỏ nhất trước |
+| `reviewing` | Task của một check role đang chạy | kết thúc lượt, chờ `team submit` |
+| | builder báo `implemented`, chưa check nào báo | `team dispatch <check role đầu trong config> --ticket <no>` (mặc định `reviewer`) |
+| `fixing` | một check báo `changes requested` | `team dispatch builder --ticket <no>` |
+| `judgement` | một check hoặc builder báo verdict khác (`partial`, `blocked`, `failed`, `inconclusive`), hoặc các ticket còn lại chặn nhau | Orchestrator quyết: gửi lại, đổi phạm vi hoặc hỏi PO |
 | | PO trả lại gate2 | Orchestrator quyết: dispatch builder sửa theo câu trả lời của PO, hoặc đổi phạm vi (mở lại gate1) |
-| `gate2` | mọi ticket `pass` | `team gate open gate2 --material <delivery notes>`; đang mở thì chờ PO, rồi `team gate resolve gate2` với `--approve` hoặc `--reject` |
+| `gate2` | mọi ticket đạt | `team gate open gate2 --material <delivery notes>`; đang mở thì chờ PO, rồi `team gate resolve gate2` với `--approve` hoặc `--reject` |
 | `closing` | PO duyệt gate2 | `team close` |
 | `closed` | `run.closed` | `-` |
 
+- Check role là mọi role có `reviews` trong config. Chỉ tính verdict mới nhất của mỗi check role kể từ report gần nhất của builder (report mới của builder làm mọi verdict cũ hết hiệu lực). Theo thứ tự: có `changes requested` → `fixing`; có verdict khác `pass` → `judgement`; ít nhất một check và tất cả `pass` → ticket đạt.
 - Còn Task nào đang chạy thì chờ, kể cả khi một gate đang mở. Hết Task và không có gate1 đang mở thì theo thứ tự `judgement`, `fixing`, `reviewing`, rồi mới build ticket mới.
-- `round` của ticket bắt đầu từ 1 và tăng khi có `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
+- `round` của ticket bắt đầu từ 1 và tăng một lần cho mỗi vòng sửa, dù bao nhiêu check báo `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
 - Sau khi PO trả lại gate2, spec của builder kèm câu trả lời của PO, cho tới khi có `tickets.planned` mới hoặc gate2 được duyệt.
 - Report của một Task đã bị dispatch sau thay thế thì không đổi stage.
 - Dispatch hoặc `tickets.planned` mới sau gate2 làm câu trả lời gate2 cũ hết hiệu lực.

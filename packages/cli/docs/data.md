@@ -90,12 +90,12 @@ Mỗi bước trong chu trình là một type:
 | Câu hỏi của CLI | Trả lời từ |
 |---|---|
 | Feature này có Run chưa | `run.started` |
-| Ticket nào còn lại, cái nào bị chặn | `tickets.planned` mới nhất trừ đi các ticket đã có `report.submitted` với verdict `pass` |
-| Ticket đang ở round mấy | `round` bắt đầu từ 1, do `team dispatch` ghi vào `task.dispatched`, và tăng 1 khi reviewer báo `changes requested` |
+| Ticket nào còn lại, cái nào bị chặn | `tickets.planned` mới nhất trừ đi các ticket đã đạt ([lifecycle.md](lifecycle.md)) |
+| Ticket đang ở round mấy | `round` bắt đầu từ 1, do `team dispatch` ghi vào `task.dispatched`, và tăng 1 khi một check báo `changes requested` |
 | Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
 | Lần trước dùng catalog nào | `task.dispatched` trước đó |
 | Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất; chưa có thì tạo worktree mới từ branch của feature |
-| Review từ commit nào | commit của lần `pass` gần nhất trước khi ticket này bắt đầu, chưa có thì `base` |
+| Review từ commit nào | commit của build gần nhất đã đạt trước khi ticket này bắt đầu, chưa có thì `base` |
 | Còn worker đang chạy không | Orca |
 | Commit của worker đã tới branch của feature chưa | Git: `HEAD` của worktree worker so với branch trong `run.started` |
 

@@ -7374,6 +7374,7 @@ import { join } from "node:path";
 var severities = ["warn", "deny", "off"];
 var tierNames = ["fast", "work", "top"];
 var reviewedRole = (config, role) => Object.hasOwn(config.roles, role) ? config.roles[role].reviews : void 0;
+var checkRoles = (config) => Object.keys(config.roles).filter((role) => reviewedRole(config, role) !== void 0);
 var defaultConfig = {
   base: "main",
   catalog: {},
@@ -10211,8 +10212,9 @@ function pickAlias(config, role, flags = {}) {
 var names = (list) => list.join(", ") || "(none)";
 
 // domain/state.ts
-var noFacts = (feature) => ({
+var noFacts = (feature, checkRoles2) => ({
   feature,
+  checkRoles: checkRoles2,
   runId: "-",
   branch: "",
   base: "",
@@ -10222,8 +10224,8 @@ var noFacts = (feature) => ({
   reports: [],
   overrides: []
 });
-function fold(feature, events) {
-  const facts = events.reduce(apply, noFacts(feature));
+function fold(feature, events, checkRoles2) {
+  const facts = events.reduce(apply, noFacts(feature, checkRoles2));
   return { ...facts, ...positionOf(facts) };
 }
 function apply(facts, event) {
@@ -10262,6 +10264,7 @@ function planned(tickets, event) {
   return inOrder(
     plan2.map(({ no, blocked_by = [] }) => ({
       round: 1,
+      checks: {},
       ...tickets.find((ticket) => ticket.no === ticketNo(no)),
       no: ticketNo(no),
       blockedBy: blocked_by.map(ticketNo)
@@ -10272,7 +10275,7 @@ function dispatched(tickets, event) {
   const no = ticketNo(field(event, "ticket"));
   const ticket = {
     // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
-    ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [] },
+    ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [], checks: {} },
     round: event.data.round,
     taskOut: { id: field(event, "orca_task_id"), role: field(event, "role") }
   };
@@ -10285,7 +10288,11 @@ function withReport(facts, event) {
   }
   const { taskOut, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, "verdict") };
-  const after = { ...rest, report, round: isReport(report, "reviewer", changesRequested) ? ticket.round + 1 : ticket.round };
+  const isCheck = facts.checkRoles.includes(report.role);
+  const before = report.role === builder ? {} : ticket.checks;
+  const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
+  const newRound = !asksChanges(ticket) && asksChanges({ checks });
+  const after = { ...rest, report, checks, round: newRound ? ticket.round + 1 : ticket.round };
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
@@ -10293,16 +10300,19 @@ function withReport(facts, event) {
   };
 }
 var workerWorktree = (events) => events.filter(({ type }) => type === "task.dispatched").map((event) => field(event, "workspace")).findLast(Boolean);
+var builder = "builder";
 var changesRequested = "changes requested";
 var isReport = (report, role, verdict) => report?.role === role && report.verdict === verdict;
-var passed = ({ report }) => isReport(report, "reviewer", "pass");
-function positionOf({ closed, gates: gates2, tickets }) {
+var allPass = (verdicts2) => Object.keys(verdicts2).length > 0 && Object.values(verdicts2).every((verdict) => verdict === "pass");
+var passed = ({ checks }) => allPass(checks);
+var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
+function positionOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2 }) {
   if (closed) {
     return { stage: "closed" };
   }
   const out = tickets.find(({ taskOut }) => taskOut);
   if (out) {
-    return { stage: out.taskOut?.role === "reviewer" ? "reviewing" : "building", ticket: out };
+    return { stage: checkRoles2.includes(out.taskOut?.role ?? "") ? "reviewing" : "building", ticket: out };
   }
   if (gates2.gate1 !== "approved") {
     return { stage: gates2.gate1 === "open" ? "gate1" : "planning" };
@@ -10317,8 +10327,8 @@ function ticketPosition(tickets) {
   if (left.length === 0) {
     return void 0;
   }
-  const toFix = left.filter(({ report }) => isReport(report, "reviewer", changesRequested));
-  const toReview = left.filter(({ report }) => isReport(report, "builder", "implemented"));
+  const toFix = left.filter((ticket) => asksChanges(ticket));
+  const toReview = left.filter(({ report, checks }) => Object.keys(checks).length === 0 && isReport(report, builder, "implemented"));
   const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
   if (toDecide) {
     return { stage: "judgement", ticket: toDecide };
@@ -10384,7 +10394,8 @@ function workText(work) {
       const answer = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
 
 ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
-      const review = work.report && `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report.`;
+      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
+      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
       return [answer, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
     }
     case "review": {
@@ -10399,7 +10410,6 @@ ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
 }
 
 // usecases/dispatch.ts
-var builder = "builder";
 var implemented = "implemented";
 var dispatchedType = "task.dispatched";
 var taskIdField = "orca_task_id";
@@ -10443,7 +10453,12 @@ var reviewWithoutBuild = {
   check: ({ state, config }, input) => {
     const reviewed = reviewedRole(config, input.role);
     const ticket = ticketOf(state, input);
-    if (reviewed === void 0 || !ticket || isReport(ticket.report, reviewed, implemented) || isReport(ticket.report, "reviewer", "inconclusive")) {
+    if (reviewed === void 0 || !ticket) {
+      return;
+    }
+    const judged = Object.hasOwn(ticket.checks, input.role);
+    const fresh = !judged && !asksChanges(ticket) && (isReport(ticket.report, reviewed, implemented) || allPass(ticket.checks));
+    if (fresh || judged && ticket.checks[input.role] === "inconclusive") {
       return;
     }
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : "nothing was reported";
@@ -10455,13 +10470,31 @@ var reviewWithoutBuild = {
 };
 var planOf = (events) => events.findLast(({ type }) => type === "tickets.planned")?.data.tickets ?? [];
 var dispatchesOf = (events, no) => events.filter((event) => event.type === dispatchedType && ticketNo(field(event, "ticket")) === no);
-var isPass = (report) => isReport(report, "reviewer", "pass");
-var passedCommit = (reports, pass) => pass.commit || (reports.findLast(({ ticket, role, seq }) => ticket === pass.ticket && role === builder && seq < pass.seq)?.commit ?? "");
+function checkedBuilds({ reports, checkRoles: checkRoles2 }) {
+  const latest = /* @__PURE__ */ new Map();
+  const builds = /* @__PURE__ */ new Set();
+  for (const report of reports) {
+    const { ticket, role, verdict } = report;
+    if (role === builder) {
+      latest.set(ticket, { ticket, commit: report.commit, checks: /* @__PURE__ */ new Map() });
+    } else if (checkRoles2.includes(role) && (verdict === "pass" || verdict === changesRequested)) {
+      const build = latest.get(ticket) ?? { ticket, commit: "", checks: /* @__PURE__ */ new Map() };
+      latest.set(ticket, build);
+      builds.add(build);
+      build.checks.set(role, report);
+    }
+  }
+  return [...builds];
+}
+var passesOf = (builds) => builds.filter(({ checks }) => allPass(Object.fromEntries([...checks].map(([role, { verdict }]) => [role, verdict])))).map(({ ticket, commit, checks }) => {
+  const reports = [...checks.values()];
+  return { ticket, commit: reports.findLast((report) => report.commit)?.commit ?? commit, seq: Math.max(...reports.map(({ seq }) => seq)) };
+}).toSorted((a, b) => a.seq - b.seq);
 function reviewFrom({ state, events }, no, built) {
-  const passes = state.reports.filter((report) => isPass(report));
+  const passes = passesOf(checkedBuilds(state));
   const ownPass = passes.findLast(({ ticket, seq }) => ticket === no && built !== void 0 && seq < built.seq);
   const began = dispatchesOf(events, no).find(({ seq }) => seq > (ownPass?.seq ?? 0))?.seq ?? Infinity;
-  return passes.filter(({ seq }) => seq < began).map((pass) => passedCommit(state.reports, pass)).findLast(Boolean);
+  return passes.filter(({ seq }) => seq < began).map(({ commit }) => commit).findLast(Boolean);
 }
 function rejectionOf(events) {
   const last = events.findLast((event) => event.type === "tickets.planned" || event.type === "gate.resolved" && field(event, "gate") === "gate2");
@@ -10471,7 +10504,7 @@ function workOf(snapshot, role, no) {
   const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== void 0) {
-    const built = reports.findLast((report2) => report2.role === reviewed);
+    const built = reports.findLast((report) => report.role === reviewed);
     return {
       kind: "review",
       of: reviewed,
@@ -10480,10 +10513,11 @@ function workOf(snapshot, role, no) {
       ...built?.commit && { commit: built.commit }
     };
   }
-  const review = reports.findLast((report2) => isPass(report2) || isReport(report2, "reviewer", changesRequested));
-  const report = role === builder && review && !isPass(review) ? review.path : void 0;
+  const settled = checkedBuilds(snapshot.state).findLast(({ ticket }) => ticket === no);
+  const asked = [...settled?.checks.values() ?? []].filter(({ verdict }) => verdict === changesRequested).map(({ path }) => path);
+  const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
-  return report || poAnswer ? { kind: "fix", ...report && { report }, ...poAnswer && { poAnswer } } : { kind: "ticket" };
+  return reviews.length > 0 || poAnswer ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
 function worktreeOf({ state, events }) {
   const path = workerWorktree(events);
@@ -10592,7 +10626,7 @@ function nextStep(state) {
       return state.ticket.taskOut ? endTurn : dispatch2("builder", state.ticket.no);
     }
     case "reviewing": {
-      return state.ticket.taskOut ? endTurn : dispatch2("reviewer", state.ticket.no);
+      return state.ticket.taskOut ? endTurn : dispatch2(state.checkRoles[0], state.ticket.no);
     }
     case "judgement": {
       return state.gates.gate2 === "rejected" ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch2("builder", "<no>")}) or re-scope (${openGate1})` : judgement(state.ticket);
@@ -10612,7 +10646,7 @@ function judgement(ticket) {
   if (!ticket?.report) {
     return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   }
-  const { role, verdict } = ticket.report;
+  const [role, verdict] = Object.entries(ticket.checks).find(([, given]) => given !== "pass") ?? [ticket.report.role, ticket.report.verdict];
   return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch2(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
 }
 
@@ -10944,10 +10978,10 @@ async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
   try {
     const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
     const events = store.read(context.feature);
-    const state = fold(context.feature, events);
-    const [tasks, config, delivery] = await Promise.all([
+    const config = await deps2.config.load(context.mainCheckout);
+    const state = fold(context.feature, events, checkRoles(config));
+    const [tasks, delivery] = await Promise.all([
       state.runId === "-" ? [] : deps2.orca.tasks(state.runId),
-      deps2.config.load(context.mainCheckout),
       readsDelivery ? deliveryOf(deps2.git, context, events) : void 0
     ]);
     const { worktree, mainCheckout, branch } = context;
@@ -10986,7 +11020,7 @@ function runCommand2(deps2, useCase, input, options2) {
         throw new Error(`event shape: ${malformed.join(", ")}`);
       }
       const appended = store.append(toRecord);
-      const after = fold(context.feature, store.read(context.feature));
+      const after = fold(context.feature, store.read(context.feature), snapshot.state.checkRoles);
       return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
     });
     if (typeof outcome === "number") {

@@ -5,13 +5,12 @@ import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
-import { changesRequested, isReport, passed, type Report, type RunState, ticketNo, workerWorktree } from '../domain/state.ts';
+import { allPass, asksChanges, builder, changesRequested, isReport, passed, type Report, type RunState, ticketNo, workerWorktree } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
 export type DispatchInput = { readonly role: string; readonly ticket: string; readonly catalog?: string; readonly tier?: string };
 
-const builder = 'builder';
 const implemented = 'implemented';
 const dispatchedType = 'task.dispatched';
 const taskIdField = 'orca_task_id';
@@ -70,7 +69,13 @@ const reviewWithoutBuild: Policy<DispatchInput> = {
   check: ({ state, config }, input) => {
     const reviewed = reviewedRole(config, input.role);
     const ticket = ticketOf(state, input);
-    if (reviewed === undefined || !ticket || isReport(ticket.report, reviewed, implemented) || isReport(ticket.report, 'reviewer', 'inconclusive')) {
+    if (reviewed === undefined || !ticket) {
+      return;
+    }
+    const judged = Object.hasOwn(ticket.checks, input.role);
+    // A build nobody sent back that this role has not judged; or its own unsettled verdict, to try again.
+    const fresh = !judged && !asksChanges(ticket) && (isReport(ticket.report, reviewed, implemented) || allPass(ticket.checks));
+    if (fresh || (judged && ticket.checks[input.role] === 'inconclusive')) {
       return;
     }
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : 'nothing was reported';
@@ -89,23 +94,48 @@ const planOf = (events: readonly TeamEvent[]): readonly PlannedTicket[] =>
 const dispatchesOf = (events: readonly TeamEvent[], no: string): readonly TeamEvent[] =>
   events.filter((event) => event.type === dispatchedType && ticketNo(field(event, 'ticket')) === no);
 
-const isPass = (report: Report): boolean => isReport(report, 'reviewer', 'pass');
+/** One build of a ticket and what each check last settled on it. */
+type Build = { readonly ticket: string; readonly commit: string; readonly checks: Map<string, Report> };
 
-/** The commit a passing review covered: its own `--commit`, else the build it reviewed. */
-const passedCommit = (reports: readonly Report[], pass: Report): string =>
-  pass.commit || (reports.findLast(({ ticket, role, seq }) => ticket === pass.ticket && role === builder && seq < pass.seq)?.commit ?? '');
+/** The reports split at each builder report, oldest first; builds no check settled are left out. */
+function checkedBuilds({ reports, checkRoles }: RunState): readonly Build[] {
+  const latest = new Map<string, Build>();
+  const builds = new Set<Build>();
+  for (const report of reports) {
+    const { ticket, role, verdict } = report;
+    if (role === builder) {
+      latest.set(ticket, { ticket, commit: report.commit, checks: new Map() });
+    } else if (checkRoles.includes(role) && (verdict === 'pass' || verdict === changesRequested)) {
+      const build = latest.get(ticket) ?? { ticket, commit: '', checks: new Map<string, Report>() };
+      latest.set(ticket, build);
+      builds.add(build);
+      build.checks.set(role, report);
+    }
+  }
+  return [...builds];
+}
+
+/** A passed build: the commit its checks covered (their `--commit`, else the build's) and when the last of them passed. */
+const passesOf = (builds: readonly Build[]) =>
+  builds
+    .filter(({ checks }) => allPass(Object.fromEntries([...checks].map(([role, { verdict }]) => [role, verdict]))))
+    .map(({ ticket, commit, checks }) => {
+      const reports = [...checks.values()];
+      return { ticket, commit: reports.findLast((report) => report.commit)?.commit ?? commit, seq: Math.max(...reports.map(({ seq }) => seq)) };
+    })
+    .toSorted((a, b) => a.seq - b.seq);
 
 /**
  * Where the work under review starts: at the last commit that passed before this ticket's work began, whichever ticket it was of.
  * Work on a ticket that had passed begins again after that pass. Undefined when nothing passed before.
  */
 function reviewFrom({ state, events }: Snapshot, no: string, built: Report | undefined): string | undefined {
-  const passes = state.reports.filter((report) => isPass(report));
+  const passes = passesOf(checkedBuilds(state));
   const ownPass = passes.findLast(({ ticket, seq }) => ticket === no && built !== undefined && seq < built.seq);
   const began = dispatchesOf(events, no).find(({ seq }) => seq > (ownPass?.seq ?? 0))?.seq ?? Infinity;
   return passes
     .filter(({ seq }) => seq < began)
-    .map((pass) => passedCommit(state.reports, pass))
+    .map(({ commit }) => commit)
     .findLast(Boolean);
 }
 
@@ -129,11 +159,12 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
       ...(built?.commit && { commit: built.commit }),
     };
   }
-  // The last review that settled something, so a retry in a fix round still finds it, and work after a pass does not.
-  const review = reports.findLast((report) => isPass(report) || isReport(report, 'reviewer', changesRequested));
-  const report = role === builder && review && !isPass(review) ? review.path : undefined;
+  // The last build a check settled, so a retry in a fix round still finds its reviews, and work after a pass does not.
+  const settled = checkedBuilds(snapshot.state).findLast(({ ticket }) => ticket === no);
+  const asked = [...(settled?.checks.values() ?? [])].filter(({ verdict }) => verdict === changesRequested).map(({ path }) => path);
+  const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : undefined;
-  return report || poAnswer ? { kind: 'fix', ...(report && { report }), ...(poAnswer && { poAnswer }) } : { kind: 'ticket' };
+  return reviews.length > 0 || poAnswer ? { kind: 'fix', reports: reviews, ...(poAnswer && { poAnswer }) } : { kind: 'ticket' };
 }
 
 /** The worktree of the feature's earlier Tasks, else a new one off the feature branch. */

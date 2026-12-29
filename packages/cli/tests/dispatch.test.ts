@@ -265,7 +265,39 @@ void test('review-without-build warns for every role that reviews', () =>
     assert.match(specOf(run), /Report: none was submitted/);
     await run.report('inconclusive');
     await sendAndReport(run, 'reviewer', '01', 'pass');
-    assert.match((await run.dispatch('qc', '01')).err, /the latest report is reviewer: pass/);
+    assert.match((await run.dispatch('reviewer', '01')).err, /the latest report is reviewer: pass/);
+  }));
+
+void test('review-without-build: a second check of the same build is fine, a check after changes requested is not', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass');
+    await sendAndReport(run, 'qc', '01', changes);
+    assert.match((await run.dispatch('reviewer', '01')).err, /\[review-without-build\]/);
+  }));
+
+void test('a build passes only when every check passed: the fix round lists each review, the range keeps the ticket', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
+    await sendAndReport(run, 'qc', '01', changes, 'c1');
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c2');
+    assert.match(specOf(run), /asked for changes: `r3\.md`\./);
+    await run.dispatch('reviewer', '01');
+    assert.match(specOf(run), /Range: `main\.\.c2`/);
+    await run.report(changes, 'c2');
+    await run.dispatch('builder', '01');
+    assert.match(specOf(run), /asked for changes: `r5\.md`\./);
+  }));
+
+void test('two checks asking for changes are both listed for the builder', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', changes, 'c1');
+    assert.equal((await run.dispatch('qc', '01')).code, 0);
+    await run.report(changes, 'c1');
+    await run.dispatch('builder', '01');
+    assert.match(specOf(run), /asked for changes: `r2\.md`, `r3\.md`\./);
   }));
 
 void test('a worker that does not start leaves no event', () =>

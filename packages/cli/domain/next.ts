@@ -27,7 +27,7 @@ export function nextStep(state: RunState): string {
       return state.ticket.taskOut ? endTurn : dispatch('builder', state.ticket.no);
     }
     case 'reviewing': {
-      return state.ticket.taskOut ? endTurn : dispatch('reviewer', state.ticket.no);
+      return state.ticket.taskOut ? endTurn : dispatch(state.checkRoles[0], state.ticket.no);
     }
     case 'judgement': {
       return state.gates.gate2 === 'rejected'
@@ -50,6 +50,7 @@ function judgement(ticket: Extract<RunState, { stage: 'judgement' }>['ticket']):
   if (!ticket?.report) {
     return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   }
-  const { role, verdict } = ticket.report;
+  // The check that did not pass, even when another reported after it.
+  const [role, verdict] = Object.entries(ticket.checks).find(([, given]) => given !== 'pass') ?? [ticket.report.role, ticket.report.verdict];
   return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
 }

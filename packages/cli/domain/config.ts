@@ -37,6 +37,9 @@ export type ProjectConfig = {
 export const reviewedRole = (config: ProjectConfig, role: string): string | undefined =>
   Object.hasOwn(config.roles, role) ? config.roles[role].reviews : undefined;
 
+/** The roles that check another's work, in config order. */
+export const checkRoles = (config: ProjectConfig): readonly string[] => Object.keys(config.roles).filter((role) => reviewedRole(config, role) !== undefined);
+
 export const defaultConfig: ProjectConfig = {
   base: 'main',
   catalog: {},
