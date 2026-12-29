@@ -141,7 +141,7 @@ const retroAddCommand = buildCommand<RetroAddFlags, [], AppContext>({
   docs: {
     brief: "Record a retro finding for the feature's Run, open or closed",
     fullDescription:
-      "Record a retro finding for the feature's Run; a closed Run needs --feature unless it is on the current branch. " +
+      "Record a retro finding (event retro.finding) for the feature's Run; a closed Run needs --feature unless it is on the current branch. " +
       'The same finding again is recorded once. Refused on another scope, a key that is not a lowercase slug, an empty text, or a feature without a Run.',
   },
 });
@@ -162,7 +162,7 @@ const retroListCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [
     });
   },
   parameters: {
-    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every feature of this repo', optional: true, withNegated: false } },
+    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every feature of this repo; refused with --feature', optional: true, withNegated: false } },
   },
   docs: { brief: 'Retro findings grouped by key, most frequent first' },
 });
