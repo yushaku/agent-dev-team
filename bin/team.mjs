@@ -11296,7 +11296,8 @@ function shapeErrors(event) {
 import { dirname as dirname2, join as join3 } from "node:path";
 async function resolvePlace(deps2) {
   const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  return { worktree, mainCheckout: dirname2(commonDir), storePath: join3(commonDir, "team", "team.db"), branch };
+  const mainCheckout = dirname2(commonDir);
+  return { worktree, mainCheckout, storePath: join3(mainCheckout, ".team", "team.db"), branch };
 }
 function resolveFeature(deps2, store, branch, flag2) {
   const given = flag2 ?? deps2.featureFromEnv;

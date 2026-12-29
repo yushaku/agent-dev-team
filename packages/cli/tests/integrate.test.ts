@@ -45,7 +45,7 @@ void test('two tickets merge as their reviews pass, and the main checkout is lef
     assert.equal(await git(dir, 'log', '-1', '--format=%P', branch), `${before} ${head}`);
     const [, second] = await events(integratedType);
     assert.deepEqual(second.data, { ticket: '02', commit: await tip(repo), head });
-    assert.deepEqual([await git(dir, 'rev-parse', 'HEAD'), await git(dir, 'status', '--porcelain')], [main, '']);
+    assert.deepEqual([await git(dir, 'rev-parse', 'HEAD'), await git(dir, 'status', '--porcelain', '--', '.', ':!.team')], [main, '']);
     assert.equal(await nextOf(repo), openGate2);
   }));
 

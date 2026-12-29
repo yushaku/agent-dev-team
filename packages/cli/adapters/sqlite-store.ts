@@ -1,5 +1,5 @@
-// The event store: one SQLite file per repository, inside the shared .git directory,
-// so every worktree reaches it and git never tracks it.
+// The event store: one SQLite file per repository, in the main checkout's git-excluded .team/,
+// so every worktree reaches it and a sandboxed worker can be allowed to write it.
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
