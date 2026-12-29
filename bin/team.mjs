@@ -1,5 +1,6 @@
 // domain/config.ts
 var defaultConfig = {
+  base: "main",
   roles: { builder: { tier: "work" }, reviewer: { tier: "top", reviews: "builder" } },
   policies: {},
   hooks: {}
@@ -13,6 +14,7 @@ var configFile = {
 // adapters/env.ts
 var env = process.env;
 var featureFromEnv = () => env.TEAM_FEATURE;
+var orcaBin = () => env.TEAM_ORCA_BIN ?? "orca";
 
 // adapters/git-cli.ts
 import { resolve } from "node:path";
@@ -31,10 +33,10 @@ var gitCli = {
   commonDir: async (cwd) => resolve(cwd, await exec("git", ["rev-parse", "--git-common-dir"], cwd)),
   worktree: (cwd) => exec("git", ["rev-parse", "--show-toplevel"], cwd),
   branch: (cwd) => exec("git", ["branch", "--show-current"], cwd),
-  async ensureBranch(cwd, branch) {
+  async ensureBranch(cwd, branch, base) {
     const found = await exec("git", ["branch", "--list", branch], cwd);
     if (!found) {
-      await exec("git", ["branch", branch], cwd);
+      await exec("git", ["branch", branch, base], cwd);
     }
   }
 };
@@ -59,12 +61,44 @@ var scriptHooks = (worktree) => ({
 
 // adapters/orca-cli.ts
 var notWired = (call) => new Error(`orca adapter: ${call} is not wired yet`);
-var orcaCli = {
-  createRun: () => Promise.reject(notWired("createRun")),
-  tasks: () => Promise.resolve([]),
-  ensureTask: () => Promise.reject(notWired("ensureTask")),
-  dispatch: () => Promise.reject(notWired("dispatch"))
-};
+var statuses = /* @__PURE__ */ new Set(["pending", "ready", "dispatched", "completed", "failed", "blocked"]);
+function toTask(row) {
+  if (typeof row !== "object" || row === null) {
+    return void 0;
+  }
+  const { id, status: status2, title } = row;
+  return typeof id === "string" && typeof status2 === "string" && statuses.has(status2) ? { id, status: status2, title: typeof title === "string" ? title : "" } : void 0;
+}
+function orcaCli(bin) {
+  async function call(command, args) {
+    let stdout;
+    try {
+      stdout = await exec(bin, ["orchestration", command, ...args, "--environment", "local", "--json"]);
+    } catch (error) {
+      throw new Error(`orca ${command} failed: ${error.message}`, { cause: error });
+    }
+    const reply = JSON.parse(stdout);
+    if (!reply.ok || !reply.result) {
+      throw new Error(`orca ${command}: ${reply.error?.code ?? "error"}: ${reply.error?.message ?? stdout}`);
+    }
+    return reply.result;
+  }
+  return {
+    async createRun(objective) {
+      const { runId } = await call("run-create", ["--objective", objective]);
+      if (typeof runId !== "string") {
+        throw new TypeError("orca run-create: no runId in the reply");
+      }
+      return runId;
+    },
+    async tasks(runId) {
+      const { tasks } = await call("task-list", ["--run", runId]);
+      return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== void 0) : [];
+    },
+    ensureTask: () => Promise.reject(notWired("ensureTask")),
+    dispatch: () => Promise.reject(notWired("dispatch"))
+  };
+}
 
 // adapters/sqlite-store.ts
 import { mkdirSync } from "node:fs";
@@ -2443,7 +2477,11 @@ async function run2(app2, inputs, context) {
 }
 
 // domain/plan.ts
-var plan = (events, effects = []) => ({ kind: "plan", effects, events });
+var plan = (events, effects = []) => ({
+  kind: "plan",
+  effects,
+  record: typeof events === "function" ? events : () => events
+});
 var refuse = (message, fix) => ({ kind: "refusal", message, fix });
 
 // usecases/gate-open.ts
@@ -2468,6 +2506,40 @@ var gateOpen = {
   ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
 };
 
+// usecases/init.ts
+var slug = /^[a-z0-9][a-z0-9-]*$/;
+var init = {
+  name: "init",
+  policies: [],
+  decide: ({ state, worktree, config }, input) => {
+    if (!slug.test(input.feature)) {
+      return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');
+    }
+    if (state.runId !== "-") {
+      return plan([]);
+    }
+    const branch = input.branch ?? `feat/${input.feature}`;
+    const base = input.base ?? config.base;
+    return plan(
+      (made) => [
+        {
+          type: "run.started",
+          v: 1,
+          feature: input.feature,
+          runId: made.get("run") ?? "-",
+          actor: "orchestrator",
+          idemKey: `run:${input.feature}`,
+          data: { objective: input.objective, branch, worktree, base }
+        }
+      ],
+      [
+        { kind: "git.ensureBranch", key: `branch:${branch}`, branch, base },
+        { kind: "orca.createRun", key: "run", objective: input.objective }
+      ]
+    );
+  }
+};
+
 // usecases/log.ts
 var log = ({ events }) => events;
 var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
@@ -2489,7 +2561,7 @@ var status = ({ state, tasks }) => ({
   runId: state.runId,
   stage: state.stage,
   gates: state.gates,
-  tasks: tasks.map(({ id, role, status: taskStatus }) => ({ id, role, status: taskStatus })),
+  tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
   next: nextStep(state)
 });
 
@@ -2605,11 +2677,16 @@ async function applyEffects(deps2, context, runId, effects) {
     await previous;
     await applyOne(deps2, context, runId, effect, made);
   }, Promise.resolve());
+  return made;
 }
 async function applyOne(deps2, context, runId, effect, made) {
   switch (effect.kind) {
+    case "orca.createRun": {
+      made.set(effect.key, await deps2.orca.createRun(effect.objective));
+      return;
+    }
     case "git.ensureBranch": {
-      await deps2.git.ensureBranch(context.worktree, effect.branch);
+      await deps2.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
     }
     case "orca.ensureTask": {
@@ -2648,7 +2725,7 @@ async function withSnapshot(deps2, feature, work) {
       const events = tx.read(context.feature);
       const state = fold(context.feature, events);
       const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.worktree)]);
-      return work({ context, snapshot: { state, events, tasks, branch: context.branch, config }, tx });
+      return work({ context, snapshot: { state, events, tasks, worktree: context.worktree, branch: context.branch, config }, tx });
     });
   } finally {
     store.close();
@@ -2669,10 +2746,10 @@ function runCommand2(deps2, useCase, input, options2) {
       if (decision.kind === "refusal") {
         return refused(deps2, decision.message, decision.fix);
       }
-      await applyEffects(deps2, context, snapshot.state.runId, decision.effects);
+      const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects);
       const traceId = deps2.telemetry.traceId();
       const toRecord = [
-        ...decision.events,
+        ...decision.record(made),
         ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
       ].map((event) => traceId ? { ...event, traceId } : event);
       const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
@@ -2715,6 +2792,9 @@ function printDone(deps2, warnings, recorded, next) {
     deps2.io.out(`recorded ${event.type} #${String(event.seq)}
 `);
   }
+  if (recorded.length === 0) {
+    deps2.io.out("no change: already recorded\n");
+  }
   deps2.io.out(`next: ${next}
 `);
 }
@@ -2736,30 +2816,45 @@ function options(flags) {
   }
   return { feature: flags.feature, overrides };
 }
+async function reported(context, work) {
+  try {
+    process.exitCode = await work() ?? 0;
+  } catch (error) {
+    context.deps.io.err(`team: ${error.message}
+`);
+    process.exitCode = 1;
+  }
+}
 var statusCommand = buildCommand({
-  async func(flags) {
-    const view = await runQuery(this.deps, "status", status, { feature: flags.feature });
-    this.deps.io.out(flags.json ? `${JSON.stringify(view)}
+  func(flags) {
+    return reported(this, async () => {
+      const view = await runQuery(this.deps, "status", status, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(view)}
 ` : `${view.feature} (${view.runId}): ${view.stage}
 next: ${view.next}
 `);
+      return 0;
+    });
   },
   parameters: { flags: queryFlags },
   docs: { brief: "Stage, gates, Tasks and the next command" }
 });
 var logCommand = buildCommand({
-  async func(flags) {
-    const events = await runQuery(this.deps, "log", log, { feature: flags.feature });
-    this.deps.io.out(flags.json ? `${JSON.stringify(events)}
+  func(flags) {
+    return reported(this, async () => {
+      const events = await runQuery(this.deps, "log", log, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(events)}
 ` : events.map((event) => `${logLine(event)}
 `).join(""));
+      return 0;
+    });
   },
   parameters: { flags: queryFlags },
   docs: { brief: "Every event of the feature, oldest first" }
 });
 var gateOpenCommand = buildCommand({
-  async func(flags, gate) {
-    process.exitCode = await runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags));
+  func(flags, gate) {
+    return reported(this, () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
   },
   parameters: {
     flags: { ...commandFlags, material: { kind: "parsed", parse: String, brief: "What the PO decides on" } },
@@ -2767,9 +2862,24 @@ var gateOpenCommand = buildCommand({
   },
   docs: { brief: "Open a PO gate" }
 });
+var initCommand = buildCommand({
+  func({ objective, branch, base }, feature) {
+    return reported(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
+  },
+  parameters: {
+    flags: {
+      objective: { kind: "parsed", parse: String, brief: "What the feature delivers; becomes the Orca Run objective" },
+      branch: { kind: "parsed", parse: String, brief: "Feature branch (default: feat/<feature>); reused when it exists", optional: true },
+      base: { kind: "parsed", parse: String, brief: "Branch a new feature branch starts from (default: main)", optional: true }
+    },
+    positional: { kind: "tuple", parameters: [{ brief: "Feature slug, e.g. csv-export", parse: String, placeholder: "feature" }] }
+  },
+  docs: { brief: "Start a feature: its branch and Orca Run. Again: no change" }
+});
 var app = buildApplication(
   buildRouteMap({
     routes: {
+      init: initCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand }, docs: { brief: "PO gates" } })
@@ -2787,7 +2897,7 @@ var deps = {
   cwd: process.cwd(),
   featureFromEnv: featureFromEnv(),
   git: gitCli,
-  orca: orcaCli,
+  orca: orcaCli(orcaBin()),
   config: configFile,
   telemetry: noopTelemetry,
   tracker: noTracker,

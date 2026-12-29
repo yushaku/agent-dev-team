@@ -3,14 +3,13 @@ import type { ProjectConfig } from './config.ts';
 import type { TeamEvent } from './events.ts';
 import type { RunState } from './state.ts';
 
-type TaskStatus = 'pending' | 'dispatched' | 'completed' | 'failed' | 'stopped';
+type TaskStatus = 'pending' | 'ready' | 'dispatched' | 'completed' | 'failed' | 'blocked';
 
-/** A Task as Orca reports it now; Orca owns it. */
+/** A Task as Orca reports it now (`task-list`); Orca owns it. Its role and ticket come from team's own events. */
 export type OrcaTask = {
   readonly id: string;
-  readonly role: string;
   readonly status: TaskStatus;
-  readonly ticket?: string;
+  readonly title: string;
 };
 
 export type Snapshot = {
@@ -18,6 +17,7 @@ export type Snapshot = {
   /** The feature's events in `seq` order: what `state` was folded from. */
   readonly events: readonly TeamEvent[];
   readonly tasks: readonly OrcaTask[];
+  readonly worktree: string;
   readonly branch: string;
   readonly config: ProjectConfig;
 };

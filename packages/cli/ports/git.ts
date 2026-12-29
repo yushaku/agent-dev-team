@@ -4,6 +4,6 @@ export interface Git {
   /** The top of the worktree `cwd` is in. */
   worktree(cwd: string): Promise<string>;
   branch(cwd: string): Promise<string>;
-  /** Reuses the branch when it exists. */
-  ensureBranch(cwd: string, branch: string): Promise<void>;
+  /** Creates the branch from `base`, or reuses it when it exists. */
+  ensureBranch(cwd: string, branch: string, base: string): Promise<void>;
 }

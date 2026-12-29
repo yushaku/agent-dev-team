@@ -11,6 +11,8 @@ type RoleSpec = {
 };
 
 export type ProjectConfig = {
+  /** The branch a feature branch starts from. */
+  readonly base: string;
   readonly roles: Readonly<Record<string, RoleSpec>>;
   /** A project's own severity for a policy id; 'off' skips it. */
   readonly policies: Readonly<Record<string, Severity | 'off'>>;
@@ -19,6 +21,7 @@ export type ProjectConfig = {
 };
 
 export const defaultConfig: ProjectConfig = {
+  base: 'main',
   roles: { builder: { tier: 'work' }, reviewer: { tier: 'top', reviews: 'builder' } },
   policies: {},
   hooks: {},

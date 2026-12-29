@@ -1,6 +1,7 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run } from '@stricli/core';
 import { gateOpen } from '../usecases/gate-open.ts';
+import { init } from '../usecases/init.ts';
 import { log, logLine } from '../usecases/log.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
@@ -33,27 +34,43 @@ function options(flags: CommandFlags) {
   return { feature: flags.feature, overrides };
 }
 
+/** A failing Orca, git or store call ends the command with one line, not a stack trace. */
+async function reported(context: AppContext, work: () => Promise<number | undefined>): Promise<void> {
+  try {
+    process.exitCode = (await work()) ?? 0;
+  } catch (error) {
+    context.deps.io.err(`team: ${(error as Error).message}\n`);
+    process.exitCode = 1;
+  }
+}
+
 const statusCommand = buildCommand<QueryFlags, [], AppContext>({
-  async func(flags) {
-    const view = await runQuery(this.deps, 'status', status, { feature: flags.feature });
-    this.deps.io.out(flags.json ? `${JSON.stringify(view)}\n` : `${view.feature} (${view.runId}): ${view.stage}\nnext: ${view.next}\n`);
+  func(flags) {
+    return reported(this, async () => {
+      const view = await runQuery(this.deps, 'status', status, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(view)}\n` : `${view.feature} (${view.runId}): ${view.stage}\nnext: ${view.next}\n`);
+      return 0;
+    });
   },
   parameters: { flags: queryFlags },
   docs: { brief: 'Stage, gates, Tasks and the next command' },
 });
 
 const logCommand = buildCommand<QueryFlags, [], AppContext>({
-  async func(flags) {
-    const events = await runQuery(this.deps, 'log', log, { feature: flags.feature });
-    this.deps.io.out(flags.json ? `${JSON.stringify(events)}\n` : events.map((event) => `${logLine(event)}\n`).join(''));
+  func(flags) {
+    return reported(this, async () => {
+      const events = await runQuery(this.deps, 'log', log, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(events)}\n` : events.map((event) => `${logLine(event)}\n`).join(''));
+      return 0;
+    });
   },
   parameters: { flags: queryFlags },
   docs: { brief: 'Every event of the feature, oldest first' },
 });
 
 const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string }, [string], AppContext>({
-  async func(flags, gate) {
-    process.exitCode = await runCommand(this.deps, gateOpen, { gate, material: flags.material }, options(flags));
+  func(flags, gate) {
+    return reported(this, () => runCommand(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
   },
   parameters: {
     flags: { ...commandFlags, material: { kind: 'parsed', parse: String, brief: 'What the PO decides on' } },
@@ -62,9 +79,27 @@ const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string 
   docs: { brief: 'Open a PO gate' },
 });
 
+type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string };
+
+const initCommand = buildCommand<InitFlags, [string], AppContext>({
+  func({ objective, branch, base }, feature) {
+    return reported(this, () => runCommand(this.deps, init, { feature, objective, branch, base }, { feature }));
+  },
+  parameters: {
+    flags: {
+      objective: { kind: 'parsed', parse: String, brief: 'What the feature delivers; becomes the Orca Run objective' },
+      branch: { kind: 'parsed', parse: String, brief: 'Feature branch (default: feat/<feature>); reused when it exists', optional: true },
+      base: { kind: 'parsed', parse: String, brief: 'Branch a new feature branch starts from (default: main)', optional: true },
+    },
+    positional: { kind: 'tuple', parameters: [{ brief: 'Feature slug, e.g. csv-export', parse: String, placeholder: 'feature' }] },
+  },
+  docs: { brief: 'Start a feature: its branch and Orca Run. Again: no change' },
+});
+
 const app = buildApplication(
   buildRouteMap({
     routes: {
+      init: initCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand }, docs: { brief: 'PO gates' } }),

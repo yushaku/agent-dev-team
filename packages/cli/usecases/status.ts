@@ -7,7 +7,7 @@ export type StatusView = {
   readonly runId: string;
   readonly stage: string;
   readonly gates: Readonly<Record<string, string>>;
-  readonly tasks: readonly { id: string; role: string; status: string }[];
+  readonly tasks: readonly { id: string; title: string; status: string }[];
   readonly next: string;
 };
 
@@ -16,6 +16,6 @@ export const status = ({ state, tasks }: Snapshot): StatusView => ({
   runId: state.runId,
   stage: state.stage,
   gates: state.gates,
-  tasks: tasks.map(({ id, role, status: taskStatus }) => ({ id, role, status: taskStatus })),
+  tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
   next: nextStep(state),
 });

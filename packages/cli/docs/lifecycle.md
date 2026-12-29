@@ -23,7 +23,7 @@ stateDiagram-v2
 
 | Lệnh | Event ghi | Ghi chú |
 |---|---|---|
-| `team init <feature>` | `run.started` | ensure branch và worktree, dùng lại nếu đã có |
+| `team init <feature> --objective` | `run.started` | tạo branch `feat/<feature>` từ `base` (dùng lại nếu đã có) và Orca Run; chạy lại không đổi gì. Không tạo worktree: worker nhận worktree riêng khi dispatch |
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
 | `team gate resolve <gate>` | `gate.resolved` (gate1: thêm `tickets.planned`) | danh sách ticket PO đã duyệt, kèm `blocked_by` |

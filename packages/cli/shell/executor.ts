@@ -1,23 +1,28 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
 import type { TeamEvent } from '../domain/events.ts';
-import type { Effect } from '../domain/plan.ts';
+import type { Effect, Made } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
 
-/** In order: a later effect may name an earlier one's `key`. */
-export async function applyEffects(deps: Deps, context: Context, runId: string, effects: readonly Effect[]): Promise<void> {
+/** In order: a later effect may name an earlier one's `key`. Returns the ids the effects made. */
+export async function applyEffects(deps: Deps, context: Context, runId: string, effects: readonly Effect[]): Promise<Made> {
   const made = new Map<string, string>();
   await effects.reduce(async (previous, effect) => {
     await previous;
     await applyOne(deps, context, runId, effect, made);
   }, Promise.resolve());
+  return made;
 }
 
 async function applyOne(deps: Deps, context: Context, runId: string, effect: Effect, made: Map<string, string>): Promise<void> {
   switch (effect.kind) {
+    case 'orca.createRun': {
+      made.set(effect.key, await deps.orca.createRun(effect.objective));
+      return;
+    }
     case 'git.ensureBranch': {
-      await deps.git.ensureBranch(context.worktree, effect.branch);
+      await deps.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
     }
     case 'orca.ensureTask': {

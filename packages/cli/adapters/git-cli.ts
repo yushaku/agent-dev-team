@@ -6,10 +6,10 @@ export const gitCli: Git = {
   commonDir: async (cwd) => resolve(cwd, await exec('git', ['rev-parse', '--git-common-dir'], cwd)),
   worktree: (cwd) => exec('git', ['rev-parse', '--show-toplevel'], cwd),
   branch: (cwd) => exec('git', ['branch', '--show-current'], cwd),
-  async ensureBranch(cwd, branch) {
+  async ensureBranch(cwd, branch, base) {
     const found = await exec('git', ['branch', '--list', branch], cwd);
     if (!found) {
-      await exec('git', ['branch', branch], cwd);
+      await exec('git', ['branch', branch, base], cwd);
     }
   },
 };

@@ -29,7 +29,7 @@ async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (l
       const events = tx.read(context.feature);
       const state = fold(context.feature, events);
       const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.worktree)]);
-      return work({ context, snapshot: { state, events, tasks, branch: context.branch, config }, tx });
+      return work({ context, snapshot: { state, events, tasks, worktree: context.worktree, branch: context.branch, config }, tx });
     });
   } finally {
     store.close();
@@ -53,10 +53,10 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       if (decision.kind === 'refusal') {
         return refused(deps, decision.message, decision.fix);
       }
-      await applyEffects(deps, context, snapshot.state.runId, decision.effects);
+      const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects);
       const traceId = deps.telemetry.traceId();
       const toRecord = [
-        ...decision.events,
+        ...decision.record(made),
         ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
       ].map((event) => (traceId ? { ...event, traceId } : event));
       // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
@@ -97,6 +97,9 @@ function printDone(deps: Deps, warnings: readonly Warning[], recorded: readonly 
   }
   for (const event of recorded) {
     deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
+  }
+  if (recorded.length === 0) {
+    deps.io.out('no change: already recorded\n');
   }
   deps.io.out(`next: ${next}\n`);
 }
