@@ -1,6 +1,7 @@
 // Domain events: the only record `team` owns. Rows are appended, never changed.
 // A new shape of an event bumps its `v` and adds an upcaster in upcast.ts.
-export type EventType = 'run.started' | 'gate.opened' | 'gate.resolved' | 'task.dispatched' | 'report.submitted' | 'policy.overridden' | 'run.closed';
+export type EventType =
+  'run.started' | 'tickets.planned' | 'gate.opened' | 'gate.resolved' | 'task.dispatched' | 'report.submitted' | 'policy.overridden' | 'run.closed';
 
 export type Actor = 'orchestrator' | 'worker' | 'po';
 
@@ -12,6 +13,8 @@ export type NewEvent = {
   readonly runId: string;
   readonly actor: Actor;
   readonly data: Readonly<Record<string, unknown>>;
+  /** The step this event records, e.g. `task:<feature>:<ticket>:<role>:<round>:<attempt>`; recording it again returns the first row. */
+  readonly idemKey?: string;
   readonly traceId?: string;
 };
 

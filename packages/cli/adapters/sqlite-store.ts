@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS event (
   type     TEXT NOT NULL,
   v        INTEGER NOT NULL,
   actor    TEXT NOT NULL,
+  idem_key TEXT UNIQUE,
   data     TEXT NOT NULL,
   trace_id TEXT,
   at       TEXT NOT NULL
@@ -32,7 +33,11 @@ export function openSqliteStore(path: string): EventStore {
   const db = new DatabaseSync(path);
   db.exec(schema);
   const select = db.prepare('SELECT * FROM event WHERE feature = ? ORDER BY seq');
-  const insert = db.prepare('INSERT INTO event (feature, run_id, type, v, actor, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *');
+  const insert = db.prepare(
+    `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (idem_key) DO NOTHING RETURNING *`,
+  );
+  const byKey = db.prepare('SELECT * FROM event WHERE idem_key = ?');
   const tx: EventTx = {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
     append: (events) =>
@@ -43,14 +48,17 @@ export function openSqliteStore(path: string): EventStore {
           event.type,
           event.v,
           event.actor,
+          event.idemKey ?? null,
           JSON.stringify(event.data),
           event.traceId ?? null,
           new Date().toISOString(),
         );
-        if (!row) {
+        // No row: the same step was recorded before; return that row.
+        const existing = row ?? (event.idemKey === undefined ? undefined : byKey.get(event.idemKey));
+        if (!existing) {
           throw new Error('event store: insert returned no row');
         }
-        return toEvent(row);
+        return upcast(toEvent(existing));
       }),
   };
   return {
@@ -82,6 +90,7 @@ function toEvent(row: Record<string, unknown>): TeamEvent {
     actor: String(row.actor) as Actor,
     data: JSON.parse(String(row.data)) as Record<string, unknown>,
     at: String(row.at),
+    ...(typeof row.idem_key === 'string' ? { idemKey: row.idem_key } : {}),
     ...(typeof traceId === 'string' ? { traceId } : {}),
   };
 }
