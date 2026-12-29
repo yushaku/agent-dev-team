@@ -38,8 +38,11 @@ interface LedgerSpan {
   kind: 'call' | 'aggregate' | 'residual';
 }
 
-/** The newest projection of the session and of its subagents, whose ids extend it with `:`. */
-function projected(path: string, { agent, sessionId }: SessionQuery): LedgerSpan[] {
+/**
+ * The newest projection of the session and of its subagents, whose ids extend it with `:`. Undefined when any of them is in a
+ * layout without `spans` (an older ledger's `calls` tuples): a sum without it would be too low.
+ */
+function projected(path: string, { agent, sessionId }: SessionQuery): LedgerSpan[] | undefined {
   const db = new DatabaseSync(path, { readOnly: true, timeout: 2000 });
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'dashboard_sessions'").get()) {
@@ -54,7 +57,8 @@ function projected(path: string, { agent, sessionId }: SessionQuery): LedgerSpan
          SELECT data FROM ours WHERE version = (SELECT max(version) FROM ours AS o WHERE o.id = ours.id)`,
       )
       .all(agent, sessionId, prefix.length, prefix);
-    return rows.flatMap((row) => (JSON.parse(String(row['data'])) as { spans: LedgerSpan[] }).spans);
+    const sessions = rows.map((row) => (JSON.parse(String(row['data'])) as { spans?: LedgerSpan[] }).spans);
+    return sessions.every((spans) => Array.isArray(spans)) ? sessions.flat() : undefined;
   } finally {
     db.close();
   }
@@ -81,7 +85,7 @@ function windowed(spans: LedgerSpan[], { fromNs, toNs }: SessionQuery): LedgerSp
     return undefined;
   }
   return spans.filter((span) => {
-    const at = BigInt(Math.round(Number(span.ts) * 1000)) * 1_000_000n;
+    const at = BigInt(Math.round(Number(span.ts) * 1_000_000)) * 1000n;
     return (fromNs === undefined || at >= fromNs) && (toNs === undefined || at < toNs);
   });
 }
@@ -89,11 +93,14 @@ function windowed(spans: LedgerSpan[], { fromNs, toNs }: SessionQuery): LedgerSp
 /** One span's cost in millionths of a USD (tokens × price per 1M); undefined when it cannot be known. */
 function priced({ model, tokens, kind }: LedgerSpan): number | undefined {
   const price = priceOf(model);
-  if (!price || (price.long && kind !== 'call')) {
-    // A total does not say how large each request was, so which of the two prices applies is unknown.
+  if (!price || (price.cacheWriteVaries && tokens.cacheWrite)) {
     return undefined;
   }
   const input = tokens.fresh + tokens.cacheRead + tokens.cacheWrite;
+  if (price.long && kind !== 'call' && input > price.long.overInputTokens) {
+    // A total over the threshold does not say how large each request was. One within it bounds every request.
+    return undefined;
+  }
   const rate: TokenPrice = price.long && input > price.long.overInputTokens ? price.long : price;
   return tokens.fresh * rate.input + tokens.cacheRead * rate.cacheRead + tokens.cacheWrite * rate.cacheWrite + tokens.output * rate.output;
 }
@@ -121,6 +128,7 @@ function total(spans: LedgerSpan[]): SessionUsage {
  */
 export function sessionUsage(ledgerHome: string, query: SessionQuery): SessionUsage | undefined {
   const path = join(ledgerHome, 'ledger.sqlite');
-  const spans = existsSync(path) ? windowed(unique(projected(path, query)), query) : undefined;
+  const found = existsSync(path) ? projected(path, query) : undefined;
+  const spans = found && windowed(unique(found), query);
   return spans?.length ? total(spans) : undefined;
 }
