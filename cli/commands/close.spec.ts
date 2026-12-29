@@ -33,7 +33,7 @@ export const close = buildCommand<CloseFlags, [], Context>({
         'a worker Task still dispatched in Orca, without --stop-workers',
         '--delete-branch without --remove-worktree',
         '--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree',
-        '--merge while another Run of the repo is not closed',
+        '--merge while another Run of the repo is not closed (one team solo created closes at its final QC verdict)',
         '--merge when the main checkout is not on the base branch or has uncommitted changes',
         'a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed',
         runRefusal,

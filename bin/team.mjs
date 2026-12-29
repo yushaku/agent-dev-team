@@ -502,7 +502,7 @@ function withTask(state, id, fields2) {
 function specsOf(state) {
   return state.specs === void 0 || isRecord(state.specs) ? object(state.specs) : refuse("specs is not an object");
 }
-var refuse, isRecord, isDispatch, isTask, lastOfRole, isReview, workOf, factsAt, covers, linksOf, isLinks, nullable;
+var refuse, isRecord, isDispatch, isTask, lastOfRole, isReview, workOf, factsAt, covers, linksOf, isLinks, nullable, closedRecord;
 var init_run = __esm({
   "state/run.ts"() {
     "use strict";
@@ -537,6 +537,11 @@ var init_run = __esm({
       return value2 === void 0 || isRecord(value2) && id(l.review) && id(l.fix) && ids(l.builds) && ids(l.dispatches);
     };
     nullable = (value2) => value2 === null || typeof value2 === "string";
+    closedRecord = (merged, worktreeRemoved) => ({
+      at: (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      merged,
+      worktreeRemoved
+    });
   }
 });
 
@@ -3143,7 +3148,7 @@ async function closeRun(feature, dir, project2, flags2) {
   if (remove2) {
     removeWorktree(checkouts, deleteBranch);
   }
-  const closed = { at: (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z"), merged: merge, worktreeRemoved: remove2 };
+  const closed = closedRecord(merge, remove2);
   updateState(dir, (latest) => ({ ...latest, closed }));
 }
 async function runClose(flags2) {
@@ -3768,12 +3773,17 @@ function runSolo(flags2, feature) {
   if (!goal) {
     throw new Refusal("solo: --goal required");
   }
-  if (hasState(feature)) {
-    openRun(feature);
+  const created = !hasState(feature);
+  if (created) {
+    ignore(mainCheckout(), ".team");
   }
-  ignore(mainCheckout(), ".team");
   ensureRun({ objective: goal, base: flags2.base, here: true }, feature, ROLE);
   const dir = featureDir(feature);
+  if (created) {
+    updateState(dir, (latest) => ({ ...latest, solo: true }));
+  } else {
+    ignore(mainCheckout(), ".team");
+  }
   const state = readState(dir);
   const info = runInfo(state);
   const unfinished2 = tasksOf(state).findLast(([, task3]) => task3.role === ROLE && !task3.done);
@@ -3787,6 +3797,10 @@ function runSolo(flags2, feature) {
     dispatch2 = currentDispatch(info.run, id, self);
   } else {
     task2 = createTask2(dir, info, goal, scope || `set by the ${ROLE} session within the Goal`);
+  }
+  if (state.solo && state.closed) {
+    updateState(dir, (latest) => ({ ...latest, closed: void 0 }));
+    tryBoard(info.selector, "in-progress");
   }
   dispatch2 ||= dispatchToSelf(dir, info.run, task2.id);
   dispatch2 ||= "none";
@@ -3812,7 +3826,7 @@ var init_solo_impl = __esm({
     init_run();
     init_store();
     init_links();
-    init_feature();
+    init_board_impl();
     init_init_impl();
     init_output();
     init_rounds_impl();
@@ -4097,6 +4111,9 @@ function evaluate(state, report, flags2) {
   const previous = verdictLine(text(record2.verdict), text(record2.reason));
   const git2 = { path: info.path, head: headOf(info.path), dirty: dirtyOf(info.path).join(",") };
   const errors = [...textErrors(report, previous), ...proofErrors(word, git2, dir, readProject(dirname6(dir)), findings)];
+  if (role === "qc" && word === "blocked" && record2.done) {
+    errors.push("blocked after the Task was completed; start a new one with team solo");
+  }
   if (errors.length > 0) {
     throw new Refusal(`${errors.map((e) => `submit: ${e}`).join("\nteam: ")}
 team: submit: fix ${report.path} and run it again`);
@@ -4113,18 +4130,25 @@ function session(from) {
   }
   return from ?? `orca_session_id:${id}`;
 }
-function finishSolo(report, run3, workspace, word, body2) {
+function finishSolo(report, { run: run3, path: workspace, selector }, word, body2) {
   const { dir, path, task: task2 } = report;
   const status2 = word === "blocked" ? "in progress" : "completed";
   if (status2 === "completed") {
     orcaCall(["orchestration", "task-update", "--id", task2, "--run", run3, "--status", status2, "--result", `${body2} Report: ${path}`]);
   }
   const processed2 = { report: relative4(dir, path), revision: headOf(workspace), next: "PO" };
+  let closed;
   updateState(dir, (state) => {
     const all = object(state.tasks);
-    return { ...state, tasks: { ...all, [task2]: { ...object(all[task2]), processed: processed2, ...status2 === "completed" ? { done: word } : {} } } };
+    const next = { ...state, tasks: { ...all, [task2]: { ...object(all[task2]), processed: processed2, ...status2 === "completed" ? { done: word } : {} } } };
+    const over = status2 === "completed" && Boolean(state.solo) && tasksOf(next).every(([, t]) => t.role === "qc" && t.done);
+    closed = over ? closedRecord(false, false) : void 0;
+    return closed ? { ...next, closed } : next;
   });
   say(`Task ${task2}: ${status2} (qc). Report: ${path}`);
+  if (closed && tryBoard(selector, "completed")) {
+    say("Run closed; board: completed");
+  }
 }
 function submitReport(flags2, named2) {
   refuseFill("submit", flags2);
@@ -4158,7 +4182,7 @@ function submitReport(flags2, named2) {
   const result = resultOf(next);
   const body2 = flags2.summary || result.slice(0, 600);
   if (role === "qc") {
-    finishSolo(report, info.run, info.path, word, body2);
+    finishSolo(report, info, word, body2);
     return;
   }
   const outcome = word === "blocked" || word === "failed" ? "failed" : "succeeded";
@@ -4184,6 +4208,7 @@ var init_submit_impl = __esm({
     init_repo();
     init_run();
     init_store();
+    init_board_impl();
     init_output();
     init_spec_impl();
     header = (content, name) => new RegExp(`^${name}:[ \\t]*(.*)$`, "m").exec(content.split("\n## ")[0] ?? "")?.[1]?.trim() ?? "";
@@ -6589,7 +6614,7 @@ var close = buildCommand({
         "a worker Task still dispatched in Orca, without --stop-workers",
         "--delete-branch without --remove-worktree",
         "--remove-worktree or --merge when the workspace is the main checkout or has uncommitted changes; --remove-worktree from inside the worktree",
-        "--merge while another Run of the repo is not closed",
+        "--merge while another Run of the repo is not closed (one team solo created closes at its final QC verdict)",
         "--merge when the main checkout is not on the base branch or has uncommitted changes",
         "a merge conflict (merge aborted), a verify or bin/setup that fails after the merge (merge kept); nothing is closed",
         runRefusal,
@@ -7062,7 +7087,8 @@ var solo = buildCommand({
     fullDescription: help2(
       [
         "For a session the PO started: init on the current checkout and branch, spec, Orca Task, Dispatch to this",
-        "terminal and prefilled report. A rerun resumes the role's open Task and keeps its report. team submit finishes it.",
+        "terminal and prefilled report. A rerun resumes the role's open Task and keeps its report. team submit finishes it,",
+        "and with a final verdict closes a Run that solo created (solo opens it again).",
         "Usage: team solo <feature> --role qc --goal TEXT [--scope TEXT] [--base REF]"
       ].join("\n"),
       [
@@ -7108,6 +7134,7 @@ var refusals = [
   "no report path, a report that does not exist or is not the Task of its Role in run.json, unfilled FILL lines, an empty Evidence (QC: or Findings)",
   "a report that is not the Output file of its Task (an archived one), or of a Dispatch that was replaced",
   "a ## Result that starts with a verdict word; a flag of another role; two verdict flags; a flag without a reason; --verdict missing or outside the list of the role",
+  "QC --verdict blocked on a Task already completed by an earlier verdict",
   "Builder implemented: uncommitted changes, no green team verify at HEAD, an open Must fix; Reviewer pass: no green team verify at HEAD",
   "no --from and no Orca session here; --summary or a reason starting with FILL:"
 ];
@@ -7129,7 +7156,7 @@ var submit = buildCommand({
   docs: {
     brief: "check a worker report, store its verdict and send worker_done",
     fullDescription: help2(
-      "Check the prefilled report, store the verdict on its Task, write it into the report and send worker_done\n(outcome failed for blocked and failed). Builder: implemented unless --partial|--blocked|--failed.\nReviewer: Standards and Spec come from the team finding records; changes requested while a Must fix is\nopen or not verified, else pass. QC completes its Task unless blocked.",
+      "Check the prefilled report, store the verdict on its Task, write it into the report and send worker_done\n(outcome failed for blocked and failed). Builder: implemented unless --partial|--blocked|--failed.\nReviewer: Standards and Spec come from the team finding records; changes requested while a Must fix is\nopen or not verified, else pass. QC completes its Task unless blocked; that also closes a Run team solo\ncreated, once all its Tasks are completed QC Tasks.",
       [...refusals, ...stateRefusals],
       'team submit .team/csv/reports/01-builder.md --partial "export of empty files left"'
     )

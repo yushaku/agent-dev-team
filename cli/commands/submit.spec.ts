@@ -18,6 +18,7 @@ const refusals = [
   'no report path, a report that does not exist or is not the Task of its Role in run.json, unfilled FILL lines, an empty Evidence (QC: or Findings)',
   'a report that is not the Output file of its Task (an archived one), or of a Dispatch that was replaced',
   'a ## Result that starts with a verdict word; a flag of another role; two verdict flags; a flag without a reason; --verdict missing or outside the list of the role',
+  'QC --verdict blocked on a Task already completed by an earlier verdict',
   'Builder implemented: uncommitted changes, no green team verify at HEAD, an open Must fix; Reviewer pass: no green team verify at HEAD',
   'no --from and no Orca session here; --summary or a reason starting with FILL:',
 ];
@@ -43,7 +44,8 @@ export const submit = buildCommand<SubmitFlags, [string], Context>({
       'Check the prefilled report, store the verdict on its Task, write it into the report and send worker_done\n' +
         '(outcome failed for blocked and failed). Builder: implemented unless --partial|--blocked|--failed.\n' +
         'Reviewer: Standards and Spec come from the team finding records; changes requested while a Must fix is\n' +
-        'open or not verified, else pass. QC completes its Task unless blocked.',
+        'open or not verified, else pass. QC completes its Task unless blocked; that also closes a Run team solo\n' +
+        'created, once all its Tasks are completed QC Tasks.',
       [...refusals, ...stateRefusals],
       'team submit .team/csv/reports/01-builder.md --partial "export of empty files left"',
     ),

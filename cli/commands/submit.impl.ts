@@ -11,8 +11,9 @@ import { type Finding, readFindings } from '../records/finding.ts';
 import { axisLines, bodyOf, rewrite, sections, written } from '../report/markdown.ts';
 import { givenVerdict, isRole, reviewerVerdict, type Role, rolesNamed, scoped, typedVerdict, unanswered, type VerdictFlags } from '../report/verdict.ts';
 import { dirtyOf, headOf } from '../state/repo.ts';
-import { factsOf, priorReviews, runInfo, tasksOf } from '../state/run.ts';
+import { closedRecord, factsOf, priorReviews, runInfo, tasksOf } from '../state/run.ts';
 import { hasState, readState, real, type State, updateState } from '../state/store.ts';
+import { tryBoard } from './board.impl.ts';
 import { note, say } from './output.ts';
 import { isFile, refuseFill } from './spec.impl.ts';
 import type { SubmitFlags } from './submit.spec.ts';
@@ -123,6 +124,10 @@ function evaluate(state: State, report: Report, flags: VerdictFlags) {
   const previous = verdictLine(text(record.verdict), text(record.reason));
   const git = { path: info.path, head: headOf(info.path), dirty: dirtyOf(info.path).join(',') };
   const errors = [...textErrors(report, previous), ...proofErrors(word, git, dir, readProject(dirname(dir)), findings)];
+  // Its Task is completed and its solo Run may be closed: open work needs a new Task.
+  if (role === 'qc' && word === 'blocked' && record.done) {
+    errors.push('blocked after the Task was completed; start a new one with team solo');
+  }
   if (errors.length > 0) {
     throw new Refusal(`${errors.map((e) => `submit: ${e}`).join('\nteam: ')}\nteam: submit: fix ${report.path} and run it again`);
   }
@@ -143,7 +148,7 @@ function session(from: string | undefined) {
 const resultOf = (report: string) => bodyOf(sections(report).parts, 'Result').join(' ').replaceAll(/\s+/g, ' ').trim();
 
 /** `team solo` (qc): the worker is its own Orchestrator, so the Task is closed here. */
-function finishSolo(report: Report, run: string, workspace: string, word: string, body: string) {
+function finishSolo(report: Report, { run, path: workspace, selector }: ReturnType<typeof runInfo>, word: string, body: string) {
   const { dir, path, task } = report;
   const status = word === 'blocked' ? 'in progress' : 'completed';
   if (status === 'completed') {
@@ -151,11 +156,19 @@ function finishSolo(report: Report, run: string, workspace: string, word: string
   }
   // Solo: the PO reads the report, there is no next round command to record it.
   const processed = { report: relative(dir, path), revision: headOf(workspace), next: 'PO' };
+  let closed: ReturnType<typeof closedRecord> | undefined;
   updateState(dir, (state) => {
     const all = object(state.tasks);
-    return { ...state, tasks: { ...all, [task]: { ...object(all[task]), processed, ...(status === 'completed' ? { done: word } : {}) } } };
+    const next = { ...state, tasks: { ...all, [task]: { ...object(all[task]), processed, ...(status === 'completed' ? { done: word } : {}) } } };
+    // A solo Run has nothing to merge or release: its last QC verdict closes it, as `team close` would.
+    const over = status === 'completed' && Boolean(state.solo) && tasksOf(next).every(([, t]) => t.role === 'qc' && t.done);
+    closed = over ? closedRecord(false, false) : undefined;
+    return closed ? { ...next, closed } : next;
   });
   say(`Task ${task}: ${status} (qc). Report: ${path}`);
+  if (closed && tryBoard(selector, 'completed')) {
+    say('Run closed; board: completed');
+  }
 }
 
 export function submitReport(flags: SubmitFlags, named: string) {
@@ -191,7 +204,7 @@ export function submitReport(flags: SubmitFlags, named: string) {
   const result = resultOf(next);
   const body = flags.summary || result.slice(0, 600);
   if (role === 'qc') {
-    finishSolo(report, info.run, info.path, word, body);
+    finishSolo(report, info, word, body);
     return;
   }
   const outcome = word === 'blocked' || word === 'failed' ? 'failed' : 'succeeded';

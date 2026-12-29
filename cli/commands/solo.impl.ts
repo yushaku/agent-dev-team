@@ -12,8 +12,8 @@ import { mainCheckout } from '../state/repo.ts';
 import { type Facts, runInfo, tasksOf, withTask } from '../state/run.ts';
 import { featureDir, hasState, readState, updateState } from '../state/store.ts';
 import { ignore } from '../workspace/links.ts';
+import { tryBoard } from './board.impl.ts';
 import type { Context } from './context.ts';
-import { openRun } from './feature.ts';
 import { ensureRun } from './init.impl.ts';
 import { mark, note, say } from './output.ts';
 import { factsIn } from './rounds.impl.ts';
@@ -112,12 +112,20 @@ export function runSolo(this: Context, flags: SoloFlags, feature: string) {
   if (!goal) {
     throw new Refusal('solo: --goal required');
   }
-  if (hasState(feature)) {
-    openRun(feature); // a refused bind must leave .git/info/exclude as it was
+  // A new Run ignores .team before writing it (a repo without init-team does not yet). An existing one is bound
+  // first, by ensureRun: a refused bind must leave .git/info/exclude as it was.
+  const created = !hasState(feature);
+  if (created) {
+    ignore(mainCheckout(), '.team');
   }
-  ignore(mainCheckout(), '.team'); // a repo without init-team does not ignore it yet
   ensureRun({ objective: goal, base: flags.base, here: true }, feature, ROLE);
   const dir = featureDir(feature);
+  if (created) {
+    // Only such a Run is closed by its last QC verdict (team submit).
+    updateState(dir, (latest) => ({ ...latest, solo: true }));
+  } else {
+    ignore(mainCheckout(), '.team');
+  }
   const state = readState(dir);
   const info = runInfo(state);
   const unfinished = tasksOf(state).findLast(([, task]) => task.role === ROLE && !task.done);
@@ -131,6 +139,11 @@ export function runSolo(this: Context, flags: SoloFlags, feature: string) {
     dispatch = currentDispatch(info.run, id, self);
   } else {
     task = createTask(dir, info, goal, scope || `set by the ${ROLE} session within the Goal`);
+  }
+  // This session works on a QC Task again, so a solo Run is open again.
+  if (state.solo && state.closed) {
+    updateState(dir, (latest) => ({ ...latest, closed: undefined }));
+    tryBoard(info.selector, 'in-progress');
   }
   dispatch ||= dispatchToSelf(dir, info.run, task.id);
   dispatch ||= 'none';

@@ -277,6 +277,52 @@ test('close --merge refuses while another Run is not closed, naming it', async (
   await at.ok([CLOSE, 'y']);
 });
 
+test('a final QC verdict closes a solo Run, so close --merge of another is refused only while its QC Task is open', async () => {
+  const at = flow();
+  at.git('switch', '-q', 'main');
+  await worktree(at, 'a.txt');
+  const solo = ['solo', 'qc-main', '--role', 'qc', '--goal', 'smoke'];
+  const run = () => JSON.parse(read(join(at.repo, '.team/qc-main/run.json'))) as { closed?: { merged: boolean; worktreeRemoved: boolean } };
+  const made = await at.call(solo);
+  assert.equal(made.status, 0, made.stderr);
+  const { report } = JSON.parse(made.stdout) as { report: string };
+  const refusal = /close --merge: Run not closed: qc-main;/;
+  assert.match((await at.call([CLOSE, 'y', MERGE])).stderr, refusal); // running
+  writeFileSync(report, read(report).replaceAll(/^FILL:.*$/gm, 'checked'));
+  await at.ok(['submit', report, '--verdict', 'blocked']);
+  assert.equal(run().closed, undefined);
+  assert.match((await at.call([CLOSE, 'y', MERGE])).stderr, refusal);
+  await at.ok(['submit', report, '--verdict', 'needs human']);
+  assert.deepEqual([run().closed?.merged, run().closed?.worktreeRemoved], [false, false]);
+  assert.match(await at.ok(['status', 'qc-main']), /^stage: closed$/m);
+  assert.match(read(at.vars.MARKER), /worktree set --worktree path:\S+\/repo --workspace-status completed/);
+  const closing = read(report);
+  const late = await at.call(['submit', report, '--verdict', 'blocked']);
+  assert.match(late.stderr, /blocked after the Task was completed/);
+  assert.equal(read(report), closing);
+  assert.notEqual(run().closed, undefined);
+  // A new QC Task opens the Run again, on the board too.
+  const from = read(at.vars.MARKER).length;
+  assert.equal((await at.call(solo)).status, 0);
+  assert.equal(run().closed, undefined);
+  assert.match(read(at.vars.MARKER).slice(from), /--workspace-status in-progress/);
+  const again = JSON.parse(await at.ok(solo)) as { report: string };
+  writeFileSync(again.report, read(again.report).replaceAll(/^FILL:.*$/gm, 'checked'));
+  await at.ok(['submit', again.report, '--verdict', 'fix first']);
+  await at.ok([CLOSE, 'y', MERGE]);
+});
+
+test('a final QC verdict leaves a Run that solo did not create open', async () => {
+  const at = flow();
+  const { closed: _closed, ...open } = at.state();
+  writeFileSync(join(at.feature, 'run.json'), JSON.stringify(open));
+  writeFileSync(join(at.repo, '.git/info/exclude'), '.team\nclaude\n');
+  const { report } = JSON.parse(await at.ok(['solo', 'x', '--role', 'qc', '--goal', 'smoke'])) as { report: string };
+  writeFileSync(report, read(report).replaceAll(/^FILL:.*$/gm, 'checked'));
+  await at.ok(['submit', report, '--verdict', 'ship']);
+  assert.equal(at.state().closed, undefined);
+});
+
 test('close --merge refuses for an open Run with a nested feature name, naming it in full', async () => {
   const at = flow();
   at.git('switch', '-q', 'main');
