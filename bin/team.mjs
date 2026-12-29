@@ -7698,7 +7698,7 @@ function workspacePath(workspace) {
 var orchestration = "orchestration";
 var flag = (name, value) => value === void 0 ? [] : [name, value];
 var atPath = (path) => ["--worktree", `path:${path}`];
-var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.baseBranch];
+var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.base];
 var failure = (error) => {
   const { message, stdout } = error;
   return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
@@ -10719,9 +10719,9 @@ function workOf(snapshot, role, no) {
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
   return reviews.length > 0 || poAnswer ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
-function worktreeOf({ state }, no) {
+function worktreeOf({ state }, no, startKey) {
   const path = state.workspaces[no];
-  return path ? { path } : { newChild: `${state.feature}-${no}`, baseBranch: state.branch };
+  return path ? { path } : { newChild: `${state.feature}-${no}`, baseKey: startKey };
 }
 function pickNote(config, role, { alias, tier, fallback }) {
   const why = tier ? `tier ${tier}` : "--catalog";
@@ -10754,8 +10754,8 @@ var dispatch2 = {
     const key = `task:${feature}:${no}:${role}:${String(round)}:${String(attempt)}`;
     const workerKey = `worker:${key}`;
     const { alias, agent, model, effort, tier, fallback } = picked;
-    const worktree = worktreeOf(snapshot, no);
     const startKey = startCommitKey(workerKey);
+    const worktree = worktreeOf(snapshot, no, startKey);
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -10794,8 +10794,8 @@ var dispatch2 = {
       ],
       {
         effects: [
-          // First, so that a failed lookup leaves nothing in Orca and no commit of the worker moves it.
-          ..."newChild" in worktree ? [{ kind: "git.readCommit", key: startKey, branch: worktree.baseBranch }] : [],
+          // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
+          ..."newChild" in worktree ? [{ kind: "git.readCommit", key: startKey, branch: state.branch }] : [],
           { kind: "orca.createTask", key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
           {
             kind: "orca.startWorker",
@@ -10868,9 +10868,10 @@ var dropsTicketInFlight = {
       return;
     }
     const kept = new Set(read.map(({ no }) => ticketNo(no)));
-    const dropped = state.tickets.filter(({ no, taskOut }) => taskOut && !kept.has(no));
+    const removed = new Set(state.tickets.map(({ no }) => no).filter((no) => !kept.has(no)));
+    const dropped = state.tasksOut.filter(({ ticket }) => removed.has(ticket));
     return dropped.length > 0 ? {
-      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ no, taskOut }) => `${no} (${taskOut?.role ?? ""} ${taskOut?.id ?? ""})`).join(", ")}`,
+      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ ticket, role, id }) => `${ticket} (${role} ${id})`).join(", ")}`,
       fix: "keep it in the plan with its --ticket, or stop its worker"
     } : void 0;
   }
@@ -11115,6 +11116,16 @@ async function workerOf2(git, path, worktree) {
 }
 
 // shell/executor.ts
+function launchOf({ worktree, ...agent }, made) {
+  if ("path" in worktree) {
+    return { ...agent, worktree };
+  }
+  const base = made.get(worktree.baseKey);
+  if (!base) {
+    throw new Error(`plan: the worktree ${worktree.newChild} needs ${worktree.baseKey} first`);
+  }
+  return { ...agent, worktree: { newChild: worktree.newChild, base } };
+}
 async function applyEffects(deps2, context, runId, effects) {
   const made = /* @__PURE__ */ new Map();
   await effects.reduce(async (previous, effect) => {
@@ -11151,7 +11162,7 @@ async function applyOne(deps2, context, runId, effect, made) {
       if (!taskId) {
         throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
       }
-      const { dispatchId, workspace } = await deps2.orca.startWorker(runId, taskId, effect.launch);
+      const { dispatchId, workspace } = await deps2.orca.startWorker(runId, taskId, launchOf(effect.launch, made));
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
       return;
