@@ -1,0 +1,140 @@
+// The cycle of docs/lifecycle.md, from event lists alone: which stage a Run is in and what `next:` says.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { EventType, TeamEvent } from '../domain/events.ts';
+import { nextStep } from '../domain/next.ts';
+import { fold } from '../domain/state.ts';
+
+type Step = readonly [EventType, Readonly<Record<string, unknown>>];
+
+const endTurn = 'end the turn; the worker wakes you with team submit';
+const openGate1 = 'team gate open gate1 --material <spec>';
+const changes = 'changes requested';
+const openGate2 = 'team gate open gate2 --material <delivery notes>';
+const build = (ticket: string) => `team dispatch builder --ticket ${ticket}`;
+const review = (ticket: string) => `team dispatch reviewer --ticket ${ticket}`;
+
+const started: Step = ['run.started', { objective: 'o', branch: 'feat/f', worktree: '/w', base: 'main' }];
+const opened = (gate: string): Step => ['gate.opened', { gate, material: 'm.md' }];
+const resolved = (gate: string): Step => ['gate.resolved', { gate, answer: 'ok' }];
+const planned = (...tickets: { no: number | string; blocked_by?: (number | string)[] }[]): Step => ['tickets.planned', { tickets }];
+const sent = (role: string, ticket: string, round = 1, attempt = 1): Step => [
+  'task.dispatched',
+  { ticket, role, round, attempt, orca_task_id: `${ticket}-${role}-${String(round)}-${String(attempt)}`, dispatch_id: 'd', catalog: 'c' },
+];
+const report = (verdict: string, role: string, ticket: string, round = 1, attempt = 1): Step => [
+  'report.submitted',
+  { orca_task_id: `${ticket}-${role}-${String(round)}-${String(attempt)}`, verdict, report_path: 'r.md' },
+];
+const built = (ticket: string, round = 1): Step[] => [sent('builder', ticket, round), report('implemented', 'builder', ticket, round)];
+const reviewed = (verdict: string, ticket: string, round = 1): Step[] => [sent('reviewer', ticket, round), report(verdict, 'reviewer', ticket, round)];
+const passed = (ticket: string): Step[] => [...built(ticket), ...reviewed('pass', ticket)];
+
+const run = (...steps: Step[]) =>
+  fold(
+    'f',
+    steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator', seq: index + 1, at: '' })),
+  );
+
+/** Ticket 02 waits for 01. */
+const approved = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 2, blocked_by: [1] })];
+const oneTicket = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 })];
+
+function expectStep(steps: Step[], stage: string, next: string) {
+  const state = run(...steps);
+  assert.deepEqual({ stage: state.stage, next: nextStep(state) }, { stage, next });
+}
+
+void test('planning until gate1 opens, then the PO answers', () => {
+  expectStep([], 'planning', openGate1);
+  expectStep([started], 'planning', openGate1);
+  expectStep([started, opened('gate1')], 'gate1', 'wait for the PO, then: team gate resolve gate1 --answer "<answer>"');
+});
+
+void test('gate1 answered without tickets goes back to planning', () => {
+  expectStep([started, opened('gate1'), resolved('gate1')], 'planning', openGate1);
+});
+
+void test('a ticket goes builder, reviewer, pass, then the next ticket', () => {
+  expectStep(approved, 'building', build('01'));
+  expectStep([...approved, sent('builder', '01')], 'building', endTurn);
+  expectStep([...approved, ...built('01')], 'reviewing', review('01'));
+  expectStep([...approved, ...built('01'), sent('reviewer', '01')], 'reviewing', endTurn);
+  expectStep([...approved, ...passed('01')], 'building', build('02'));
+});
+
+void test('changes requested starts a fix round that ends in a new review', () => {
+  const sentBack = [...approved, ...built('01'), ...reviewed(changes, '01')];
+  expectStep(sentBack, 'fixing', build('01'));
+  assert.equal(run(...approved).tickets[0]?.round, 1);
+  assert.equal(run(...sentBack).tickets[0]?.round, 2);
+  expectStep([...sentBack, sent('builder', '01', 2)], 'building', endTurn);
+  expectStep([...sentBack, ...built('01', 2)], 'reviewing', review('01'));
+  expectStep([...sentBack, ...built('01', 2), ...reviewed(changes, '01', 2)], 'fixing', build('01'));
+  expectStep([...sentBack, ...built('01', 2), ...reviewed('pass', '01', 2)], 'building', build('02'));
+});
+
+void test('the lowest-numbered ready ticket is next, whatever order the plan lists', () => {
+  const plan = planned({ no: 10 }, { no: 2 }, { no: '01', blocked_by: ['02'] });
+  const start = [started, opened('gate1'), resolved('gate1'), plan];
+  expectStep(start, 'building', build('02'));
+  expectStep([...start, ...passed('02')], 'building', build('01'));
+  expectStep([...start, ...passed('02'), ...passed('01')], 'building', build('10'));
+});
+
+void test('any other verdict is for the Orchestrator to decide', () => {
+  const decide = (role: string, verdict: string) =>
+    `decide on ticket 01 (${role}: ${verdict}): send back (team dispatch ${role} --ticket 01), re-scope (team gate open gate1 --material <spec>) or ask the PO`;
+  for (const verdict of ['partial', 'blocked', 'failed', 'inconclusive']) {
+    expectStep([...approved, sent('builder', '01'), report(verdict, 'builder', '01')], 'judgement', decide('builder', verdict));
+    expectStep([...approved, ...built('01'), ...reviewed(verdict, '01')], 'judgement', decide('reviewer', verdict));
+  }
+  // A builder cannot pass its own ticket.
+  expectStep([...approved, sent('builder', '01'), report('pass', 'builder', '01')], 'judgement', decide('builder', 'pass'));
+  expectStep([...approved, sent('builder', '01'), report('blocked', 'builder', '01'), sent('builder', '01', 1, 2)], 'building', endTurn);
+});
+
+void test('tickets that block each other are for the Orchestrator to decide', () => {
+  const plan = planned({ no: 1, blocked_by: [2] }, { no: 2, blocked_by: [1] });
+  expectStep(
+    [started, opened('gate1'), resolved('gate1'), plan],
+    'judgement',
+    'decide: every ticket left is blocked by one that cannot pass; re-scope (team gate open gate1 --material <spec>) or ask the PO',
+  );
+});
+
+void test('a retry replaces the Task: only its report counts', () => {
+  const retried = [...approved, sent('builder', '01'), sent('builder', '01', 1, 2)];
+  expectStep([...retried, report('failed', 'builder', '01')], 'building', endTurn);
+  expectStep([...retried, report('implemented', 'builder', '01', 1, 2)], 'reviewing', review('01'));
+});
+
+void test('with parallel tickets: wait while any Task is out, then decide, fix, review, build', () => {
+  const start = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 2 }, { no: 3 }, { no: 4 })];
+  const reviewing = [...start, ...built('03')];
+  const fixing = [...reviewing, ...built('02'), ...reviewed(changes, '02')];
+  expectStep([...reviewing, sent('builder', '02')], 'building', endTurn);
+  expectStep(reviewing, 'reviewing', review('03'));
+  expectStep(fixing, 'fixing', build('02'));
+  assert.equal(run(...fixing, sent('builder', '04'), report('blocked', 'builder', '04')).stage, 'judgement');
+});
+
+void test('every ticket passed: gate2, close, closed', () => {
+  const done = [...approved, ...passed('01'), ...passed('02')];
+  const answered = [...done, opened('gate2'), resolved('gate2')];
+  expectStep(done, 'gate2', openGate2);
+  expectStep([...done, opened('gate2')], 'gate2', 'wait for the PO, then: team gate resolve gate2 --answer "<answer>"');
+  expectStep(answered, 'closing', 'team close');
+  expectStep([...answered, ['run.closed', { merged: false }]], 'closed', '-');
+});
+
+void test('work sent out after gate2 needs a new gate2', () => {
+  const answered = [...oneTicket, ...passed('01'), opened('gate2'), resolved('gate2')];
+  expectStep([...answered, sent('builder', '01', 2)], 'building', endTurn);
+  expectStep([...answered, ...built('01', 2), ...reviewed('pass', '01', 2)], 'gate2', openGate2);
+});
+
+void test('a new plan keeps the progress of the tickets it still lists', () => {
+  const replanned = [...approved, ...passed('01'), opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 3 })];
+  expectStep(replanned, 'building', build('03'));
+});

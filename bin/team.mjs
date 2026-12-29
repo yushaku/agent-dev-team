@@ -2545,15 +2545,45 @@ var log = ({ events }) => events;
 var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
 
 // domain/next.ts
-var byStage = {
-  planning: "team gate open gate1 --material <spec>",
-  gate1: 'wait for the PO, then: team gate resolve gate1 --answer "<answer>"',
-  building: "end the turn; the worker wakes you with team submit",
-  reviewing: "end the turn; the reviewer wakes you with team submit",
-  gate2: 'wait for the PO, then: team gate resolve gate2 --answer "<answer>"',
-  closed: "-"
-};
-var nextStep = (state) => byStage[state.stage];
+var endTurn = "end the turn; the worker wakes you with team submit";
+var askPo = (gate) => `wait for the PO, then: team gate resolve ${gate} --answer "<answer>"`;
+var dispatch = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
+function nextStep(state) {
+  switch (state.stage) {
+    case "planning": {
+      return "team gate open gate1 --material <spec>";
+    }
+    case "gate1": {
+      return askPo("gate1");
+    }
+    case "building":
+    case "fixing": {
+      return state.ticket.taskOut ? endTurn : dispatch("builder", state.ticket.no);
+    }
+    case "reviewing": {
+      return state.ticket.taskOut ? endTurn : dispatch("reviewer", state.ticket.no);
+    }
+    case "judgement": {
+      return judgement(state.ticket);
+    }
+    case "gate2": {
+      return state.gates.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>";
+    }
+    case "closing": {
+      return "team close";
+    }
+    case "closed": {
+      return "-";
+    }
+  }
+}
+function judgement(ticket) {
+  if (!ticket?.report) {
+    return "decide: every ticket left is blocked by one that cannot pass; re-scope (team gate open gate1 --material <spec>) or ask the PO";
+  }
+  const { role, verdict } = ticket.report;
+  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (team gate open gate1 --material <spec>) or ask the PO`;
+}
 
 // usecases/status.ts
 var status = ({ state, tasks }) => ({
@@ -2624,38 +2654,113 @@ var field = (event, key) => {
 };
 
 // domain/state.ts
-var emptyState = (feature) => ({
+var noFacts = (feature) => ({
   feature,
   runId: "-",
-  stage: "planning",
+  closed: false,
   gates: {},
-  tickets: {},
+  tickets: [],
   overrides: []
 });
 function fold(feature, events) {
-  return events.reduce(apply, emptyState(feature));
+  const facts = events.reduce(apply, noFacts(feature));
+  return { ...facts, ...positionOf(facts) };
 }
-function apply(state, event) {
+function apply(facts, event) {
   switch (event.type) {
     case "run.started": {
-      return { ...state, runId: event.runId };
+      return { ...facts, runId: event.runId };
+    }
+    case "tickets.planned": {
+      return { ...facts, tickets: planned(facts.tickets, event) };
     }
     case "gate.opened": {
-      return { ...state, gates: { ...state.gates, [field(event, "gate")]: "open" } };
+      return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "open" } };
     }
     case "gate.resolved": {
-      return { ...state, gates: { ...state.gates, [field(event, "gate")]: "resolved" } };
+      return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "resolved" } };
+    }
+    case "task.dispatched": {
+      const gates2 = Object.fromEntries(Object.entries(facts.gates).filter(([gate]) => gate !== "gate2"));
+      return { ...facts, gates: gates2, tickets: dispatched(facts.tickets, event) };
+    }
+    case "report.submitted": {
+      return { ...facts, tickets: facts.tickets.map((ticket) => reported(ticket, event)) };
     }
     case "policy.overridden": {
-      return { ...state, overrides: [...state.overrides, field(event, "policy")] };
+      return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
     }
     case "run.closed": {
-      return { ...state, stage: "closed" };
-    }
-    default: {
-      return state;
+      return { ...facts, closed: true };
     }
   }
+}
+var ticketNo = (no) => String(no).padStart(2, "0");
+var inOrder = (tickets) => tickets.toSorted((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
+function planned(tickets, event) {
+  const plan2 = event.data.tickets;
+  return inOrder(
+    plan2.map(({ no, blocked_by = [] }) => ({
+      round: 1,
+      ...tickets.find((ticket) => ticket.no === ticketNo(no)),
+      no: ticketNo(no),
+      blockedBy: blocked_by.map(ticketNo)
+    }))
+  );
+}
+function dispatched(tickets, event) {
+  const no = ticketNo(field(event, "ticket"));
+  const ticket = {
+    // A Task may go out for a ticket the plan does not list: order is a policy, not a refusal.
+    ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [] },
+    round: event.data.round,
+    taskOut: { id: field(event, "orca_task_id"), role: field(event, "role") }
+  };
+  return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
+}
+function reported(ticket, event) {
+  const { taskOut, ...rest } = ticket;
+  if (taskOut?.id !== field(event, "orca_task_id")) {
+    return ticket;
+  }
+  const report = { role: taskOut.role, verdict: field(event, "verdict") };
+  return { ...rest, report, round: isReport(report, "reviewer", "changes requested") ? ticket.round + 1 : ticket.round };
+}
+var isReport = (report, role, verdict) => report?.role === role && report.verdict === verdict;
+var passed = ({ report }) => isReport(report, "reviewer", "pass");
+function positionOf({ closed, gates: gates2, tickets }) {
+  if (closed) {
+    return { stage: "closed" };
+  }
+  if (gates2.gate1 !== "resolved" || tickets.length === 0) {
+    return { stage: gates2.gate1 === "open" ? "gate1" : "planning" };
+  }
+  return ticketPosition(tickets) ?? { stage: gates2.gate2 === "resolved" ? "closing" : "gate2" };
+}
+function ticketPosition(tickets) {
+  const out = tickets.find(({ taskOut }) => taskOut);
+  if (out) {
+    return { stage: out.taskOut?.role === "reviewer" ? "reviewing" : "building", ticket: out };
+  }
+  const left = tickets.filter((ticket) => !passed(ticket));
+  if (left.length === 0) {
+    return void 0;
+  }
+  const toFix = left.filter(({ report }) => isReport(report, "reviewer", "changes requested"));
+  const toReview = left.filter(({ report }) => isReport(report, "builder", "implemented"));
+  const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
+  if (toDecide) {
+    return { stage: "judgement", ticket: toDecide };
+  }
+  if (toFix[0]) {
+    return { stage: "fixing", ticket: toFix[0] };
+  }
+  if (toReview[0]) {
+    return { stage: "reviewing", ticket: toReview[0] };
+  }
+  const done = new Set(tickets.filter(passed).map(({ no }) => no));
+  const ready = left.find(({ blockedBy }) => blockedBy.every((no) => done.has(no)));
+  return ready ? { stage: "building", ticket: ready } : { stage: "judgement" };
 }
 
 // shell/context.ts
@@ -2816,7 +2921,7 @@ function options(flags) {
   }
   return { feature: flags.feature, overrides };
 }
-async function reported(context, work) {
+async function reported2(context, work) {
   try {
     process.exitCode = await work() ?? 0;
   } catch (error) {
@@ -2827,7 +2932,7 @@ async function reported(context, work) {
 }
 var statusCommand = buildCommand({
   func(flags) {
-    return reported(this, async () => {
+    return reported2(this, async () => {
       const view = await runQuery(this.deps, "status", status, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(view)}
 ` : `${view.feature} (${view.runId}): ${view.stage}
@@ -2841,7 +2946,7 @@ next: ${view.next}
 });
 var logCommand = buildCommand({
   func(flags) {
-    return reported(this, async () => {
+    return reported2(this, async () => {
       const events = await runQuery(this.deps, "log", log, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(events)}
 ` : events.map((event) => `${logLine(event)}
@@ -2854,7 +2959,7 @@ var logCommand = buildCommand({
 });
 var gateOpenCommand = buildCommand({
   func(flags, gate) {
-    return reported(this, () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
+    return reported2(this, () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
   },
   parameters: {
     flags: { ...commandFlags, material: { kind: "parsed", parse: String, brief: "What the PO decides on" } },
@@ -2864,7 +2969,7 @@ var gateOpenCommand = buildCommand({
 });
 var initCommand = buildCommand({
   func({ objective, branch, base }, feature) {
-    return reported(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
+    return reported2(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
   },
   parameters: {
     flags: {

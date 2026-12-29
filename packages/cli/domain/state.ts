@@ -1,52 +1,161 @@
 // What `team` itself knows about a Run, folded from its events. Orca's Tasks are not copied here.
 import { field, type TeamEvent } from './events.ts';
 
-export type Stage = 'planning' | 'gate1' | 'building' | 'reviewing' | 'gate2' | 'closed';
 type GateStatus = 'open' | 'resolved';
-type TicketState = { readonly round: number; readonly verdict?: string };
 
-export type RunState = {
+type TicketState = {
+  /** Two digits, as in the ticket's file name and `--ticket`: '01'. */
+  readonly no: string;
+  readonly blockedBy: readonly string[];
+  /** The round the ticket is in: 1 from the start, one more at each `changes requested`. The next dispatch carries it. */
+  readonly round: number;
+  /** The Task a worker has and has not reported on. */
+  readonly taskOut?: { readonly id: string; readonly role: string };
+  /** The latest report; it stays while a later Task is out. */
+  readonly report?: { readonly role: string; readonly verdict: string };
+};
+
+/** Where the Run stands, with the ticket the next step is about. A `judgement` without a ticket: no ticket can start. */
+type Position =
+  | { readonly stage: 'planning' | 'gate1' | 'gate2' | 'closing' | 'closed' }
+  | { readonly stage: 'building' | 'reviewing' | 'fixing'; readonly ticket: TicketState }
+  | { readonly stage: 'judgement'; readonly ticket?: TicketState };
+
+type Facts = {
   readonly feature: string;
   readonly runId: string;
-  readonly stage: Stage;
+  readonly closed: boolean;
   readonly gates: Readonly<Record<string, GateStatus>>;
-  readonly tickets: Readonly<Record<string, TicketState>>;
+  /** In ticket order. */
+  readonly tickets: readonly TicketState[];
   readonly overrides: readonly string[];
 };
 
-const emptyState = (feature: string): RunState => ({
+export type RunState = Facts & Position;
+
+const noFacts = (feature: string): Facts => ({
   feature,
   runId: '-',
-  stage: 'planning',
+  closed: false,
   gates: {},
-  tickets: {},
+  tickets: [],
   overrides: [],
 });
 
 /** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
 export function fold(feature: string, events: readonly TeamEvent[]): RunState {
-  return events.reduce(apply, emptyState(feature));
+  const facts = events.reduce(apply, noFacts(feature));
+  return { ...facts, ...positionOf(facts) };
 }
 
-function apply(state: RunState, event: TeamEvent): RunState {
+function apply(facts: Facts, event: TeamEvent): Facts {
   switch (event.type) {
     case 'run.started': {
-      return { ...state, runId: event.runId };
+      return { ...facts, runId: event.runId };
+    }
+    case 'tickets.planned': {
+      return { ...facts, tickets: planned(facts.tickets, event) };
     }
     case 'gate.opened': {
-      return { ...state, gates: { ...state.gates, [field(event, 'gate')]: 'open' } };
+      return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: 'open' } };
     }
     case 'gate.resolved': {
-      return { ...state, gates: { ...state.gates, [field(event, 'gate')]: 'resolved' } };
+      return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: 'resolved' } };
+    }
+    case 'task.dispatched': {
+      // Gate 2 covers only what was built before it: work sent out later needs a new one.
+      const gates = Object.fromEntries(Object.entries(facts.gates).filter(([gate]) => gate !== 'gate2'));
+      return { ...facts, gates, tickets: dispatched(facts.tickets, event) };
+    }
+    case 'report.submitted': {
+      return { ...facts, tickets: facts.tickets.map((ticket) => reported(ticket, event)) };
     }
     case 'policy.overridden': {
-      return { ...state, overrides: [...state.overrides, field(event, 'policy')] };
+      return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };
     }
     case 'run.closed': {
-      return { ...state, stage: 'closed' };
-    }
-    default: {
-      return state;
+      return { ...facts, closed: true };
     }
   }
+}
+
+/** `tickets.planned` numbers tickets 1, 2; `task.dispatched` names them '01', '02'. */
+const ticketNo = (no: number | string): string => String(no).padStart(2, '0');
+
+const inOrder = (tickets: readonly TicketState[]): TicketState[] => tickets.toSorted((a, b) => a.no.localeCompare(b.no, 'en', { numeric: true }));
+
+/** The new plan replaces the old one; a ticket in both keeps its progress. */
+function planned(tickets: readonly TicketState[], event: TeamEvent): TicketState[] {
+  const plan = event.data.tickets as readonly { no: number | string; blocked_by?: readonly (number | string)[] }[];
+  return inOrder(
+    plan.map(({ no, blocked_by = [] }) => ({
+      round: 1,
+      ...tickets.find((ticket) => ticket.no === ticketNo(no)),
+      no: ticketNo(no),
+      blockedBy: blocked_by.map(ticketNo),
+    })),
+  );
+}
+
+function dispatched(tickets: readonly TicketState[], event: TeamEvent): TicketState[] {
+  const no = ticketNo(field(event, 'ticket'));
+  const ticket: TicketState = {
+    // A Task may go out for a ticket the plan does not list: order is a policy, not a refusal.
+    ...(tickets.find((known) => known.no === no) ?? { no, blockedBy: [] }),
+    round: event.data.round as number,
+    taskOut: { id: field(event, 'orca_task_id'), role: field(event, 'role') },
+  };
+  return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
+}
+
+/** A report on a Task that a later dispatch replaced changes nothing. */
+function reported(ticket: TicketState, event: TeamEvent): TicketState {
+  const { taskOut, ...rest } = ticket;
+  if (taskOut?.id !== field(event, 'orca_task_id')) {
+    return ticket;
+  }
+  const report = { role: taskOut.role, verdict: field(event, 'verdict') };
+  return { ...rest, report, round: isReport(report, 'reviewer', 'changes requested') ? ticket.round + 1 : ticket.round };
+}
+
+const isReport = (report: TicketState['report'], role: string, verdict: string): boolean => report?.role === role && report.verdict === verdict;
+
+const passed = ({ report }: TicketState): boolean => isReport(report, 'reviewer', 'pass');
+
+function positionOf({ closed, gates, tickets }: Facts): Position {
+  if (closed) {
+    return { stage: 'closed' };
+  }
+  // Gate 1 resolved without a ticket list: the PO sent the plan back.
+  if (gates.gate1 !== 'resolved' || tickets.length === 0) {
+    return { stage: gates.gate1 === 'open' ? 'gate1' : 'planning' };
+  }
+  return ticketPosition(tickets) ?? { stage: gates.gate2 === 'resolved' ? 'closing' : 'gate2' };
+}
+
+/** Wait for a Task that is out; then decide, fix and review what was started; then start a ticket. Undefined when every ticket passed. */
+function ticketPosition(tickets: readonly TicketState[]): Position | undefined {
+  const out = tickets.find(({ taskOut }) => taskOut);
+  if (out) {
+    return { stage: out.taskOut?.role === 'reviewer' ? 'reviewing' : 'building', ticket: out };
+  }
+  const left = tickets.filter((ticket) => !passed(ticket));
+  if (left.length === 0) {
+    return undefined;
+  }
+  const toFix = left.filter(({ report }) => isReport(report, 'reviewer', 'changes requested'));
+  const toReview = left.filter(({ report }) => isReport(report, 'builder', 'implemented'));
+  const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
+  if (toDecide) {
+    return { stage: 'judgement', ticket: toDecide };
+  }
+  if (toFix[0]) {
+    return { stage: 'fixing', ticket: toFix[0] };
+  }
+  if (toReview[0]) {
+    return { stage: 'reviewing', ticket: toReview[0] };
+  }
+  const done = new Set(tickets.filter(passed).map(({ no }) => no));
+  const ready = left.find(({ blockedBy }) => blockedBy.every((no) => done.has(no)));
+  return ready ? { stage: 'building', ticket: ready } : { stage: 'judgement' };
 }

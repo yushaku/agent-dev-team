@@ -13,7 +13,8 @@
     "bundle:check": "pnpm run bundle && git ls-files --error-unmatch ../../bin/team.mjs >/dev/null && git diff --exit-code --stat -- ../../bin/team.mjs",
     "check:unused": "sh scripts/deps.sh && knip --directory ../.. --workspace packages/cli",
     "check:duplicates": "sh scripts/deps.sh && jscpd --config .jscpd.json .",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm bundle:check"
+    "test": "sh scripts/deps.sh && node --test 'tests/**/*.test.ts'",
+    "check": "pnpm typecheck && pnpm lint && pnpm run test && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm bundle:check"
   },
   "devDependencies": {
     "@eslint/js": "catalog:",
