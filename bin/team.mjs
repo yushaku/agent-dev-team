@@ -7374,11 +7374,16 @@ import { join } from "node:path";
 var severities = ["warn", "deny", "off"];
 var tierNames = ["fast", "work", "top"];
 var reviewedRole = (config, role) => Object.hasOwn(config.roles, role) ? config.roles[role].reviews : void 0;
+var unlistedSkill = (role) => role === "qc" ? "qc" : `team-${role}`;
 var defaultConfig = {
   base: "main",
   catalog: {},
   tiers: { fast: [], work: [], top: [] },
-  roles: { builder: { tier: "work" }, reviewer: { tier: "top", reviews: "builder" }, "support-engineer": { tier: "work" } },
+  roles: {
+    builder: { tier: "work", skill: "team-builder" },
+    reviewer: { tier: "top", skill: "team-reviewer", reviews: "builder" },
+    "support-engineer": { tier: "work", skill: "team-support-engineer" }
+  },
   policies: {},
   hooks: {}
 };
@@ -7428,7 +7433,8 @@ function toConfig(source) {
   };
   const tiers = { ...defaultConfig.tiers, ...entries(models.tiers, "models.tiers", aliases, tierNames) };
   const role = (value, key, id) => {
-    const spec = roleSpec(value, key, defaultConfig.roles[id], aliases);
+    const base = Object.hasOwn(defaultConfig.roles, id) ? defaultConfig.roles[id] : void 0;
+    const spec = roleSpec(value, key, base, unlistedSkill(id), aliases);
     const outside = spec.prefer?.find((alias) => !tiers[spec.tier].includes(alias));
     if (outside !== void 0) {
       throw new Error(`${key}.prefer: "${outside}" is not in models.tiers.${spec.tier}, the tier of role ${id}`);
@@ -7457,11 +7463,12 @@ function catalogEntry(value, key) {
   }
   return { enabled, entry: { agent: entry.agent, ...entry.model && { model: entry.model }, ...entry.effort && { effort: entry.effort } } };
 }
-function roleSpec(value, key, base, aliases) {
-  const { tier, prefer, reviews } = mapping(value, key);
+function roleSpec(value, key, base, unnamedSkill, aliases) {
+  const { tier, skill, prefer, reviews } = mapping(value, key);
   const reviewed = text(reviews, `${key}.reviews`) ?? base?.reviews;
   return {
     tier: oneOf(tier ?? base?.tier, `${key}.tier`, tierNames),
+    skill: text(skill, `${key}.skill`) ?? base?.skill ?? unnamedSkill,
     ...prefer !== void 0 && prefer !== null && { prefer: aliases(prefer, `${key}.prefer`) },
     ...reviewed !== void 0 && { reviews: reviewed }
   };
@@ -10337,13 +10344,13 @@ var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
 var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
 var reportFile = ({ feature, ticket, role, round }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
 function workerSpec(input) {
-  const { feature, ticket, role, round, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
+  const { feature, ticket, role, skill, round, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
   const report = reportFile(input);
   const review = work.kind === "review";
   const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
   return `# Ticket ${ticket}: ${role}, round ${String(round)}
 
-- Role: ${role}. Load the skill \`${skillsDir2}/team-${role}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
 - Ticket: \`${ticketFile}\`. Read it in full.
 - Round: ${String(round)}.
 
@@ -10521,6 +10528,7 @@ var dispatch = {
       feature,
       ticket: no,
       role,
+      skill: config.roles[role].skill,
       round,
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir: skillsDir2,

@@ -10,6 +10,8 @@ export type Tier = (typeof tierNames)[number];
 export type RoleSpec = {
   /** The tier a role launches on when `--tier` is not given. */
   readonly tier: Tier;
+  /** The skill its worker loads: a directory of the agent skills dir. */
+  readonly skill: string;
   /** Aliases to try before the rest of the tier; all in `tier`, so `--tier` with another one skips those it lacks. */
   readonly prefer?: readonly string[];
   /** The role whose work this one reviews. */
@@ -37,11 +39,18 @@ export type ProjectConfig = {
 export const reviewedRole = (config: ProjectConfig, role: string): string | undefined =>
   Object.hasOwn(config.roles, role) ? config.roles[role].reviews : undefined;
 
+/** The skill of a role that names none and is not built in. */
+export const unlistedSkill = (role: string): string => (role === 'qc' ? 'qc' : `team-${role}`);
+
 export const defaultConfig: ProjectConfig = {
   base: 'main',
   catalog: {},
   tiers: { fast: [], work: [], top: [] },
-  roles: { builder: { tier: 'work' }, reviewer: { tier: 'top', reviews: 'builder' }, 'support-engineer': { tier: 'work' } },
+  roles: {
+    builder: { tier: 'work', skill: 'team-builder' },
+    reviewer: { tier: 'top', skill: 'team-reviewer', reviews: 'builder' },
+    'support-engineer': { tier: 'work', skill: 'team-support-engineer' },
+  },
   policies: {},
   hooks: {},
 };
