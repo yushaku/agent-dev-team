@@ -152,6 +152,10 @@ function apply(facts: Facts, event: TeamEvent): Facts {
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };
     }
+    // Read by `team retro list` alone: the Run goes on as before.
+    case 'retro.finding': {
+      return facts;
+    }
     case 'run.closed': {
       return { ...facts, closed: true };
     }

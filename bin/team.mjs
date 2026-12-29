@@ -1002,14 +1002,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text3, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text4, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text3;
+        return text4;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text3.length <= endStep)
-        return text3;
+      if (text4.length <= endStep)
+        return text4;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1026,14 +1026,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text3, i, indent.length);
+        i = consumeMoreIndentedLines(text4, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text3[i += 1]; ) {
+      for (let ch; ch = text4[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text3[i + 1]) {
+          switch (text4[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1050,12 +1050,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text3, i, indent.length);
+            i = consumeMoreIndentedLines(text4, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next2 = text3[i + 1];
+            const next2 = text4[i + 1];
             if (next2 && next2 !== " " && next2 !== "\n" && next2 !== "	")
               split = i;
           }
@@ -1067,12 +1067,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text3[i += 1];
+                ch = text4[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text3;
+                return text4;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1087,39 +1087,39 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text3;
+        return text4;
       if (onFold)
         onFold();
-      let res = text3.slice(0, folds[0]);
+      let res = text4.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold2 = folds[i2];
-        const end2 = folds[i2 + 1] || text3.length;
+        const end2 = folds[i2 + 1] || text4.length;
         if (fold2 === 0)
           res = `
-${indent}${text3.slice(0, end2)}`;
+${indent}${text4.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold2])
-            res += `${text3[fold2]}\\`;
+            res += `${text4[fold2]}\\`;
           res += `
-${indent}${text3.slice(fold2 + 1, end2)}`;
+${indent}${text4.slice(fold2 + 1, end2)}`;
         }
       }
       return res;
     }
-    function consumeMoreIndentedLines(text3, i, indent) {
+    function consumeMoreIndentedLines(text4, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text3[start];
+      let ch = text4[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text3[++i];
+          ch = text4[++i];
         } else {
           do {
-            ch = text3[++i];
+            ch = text4[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text3[start];
+          ch = text4[start];
         }
       }
       return end;
@@ -7400,6 +7400,7 @@ var eventTypes = [
   "report.submitted",
   "ticket.integrated",
   "policy.overridden",
+  "retro.finding",
   "run.closed"
 ];
 var field = (event, key) => {
@@ -8767,7 +8768,7 @@ function buildArgumentScanner(parameters, config) {
       const parsedFlags = Object.fromEntries(flagEntriesResult.value);
       return { success: true, arguments: [parsedFlags, ...positionalValuesResult.value] };
     },
-    proposeCompletions: async ({ partial, completionConfig, text: text3, context }) => {
+    proposeCompletions: async ({ partial, completionConfig, text: text4, context }) => {
       if (activeFlag) {
         return proposeFlagCompletionsForPartialInput(activeFlag[1], context, partial);
       }
@@ -8839,7 +8840,7 @@ function buildArgumentScanner(parameters, config) {
             completions.push({
               kind: "argument:flag",
               completion: "--",
-              brief: text3.briefs.argumentEscapeSequence
+              brief: text4.briefs.argumentEscapeSequence
             });
           }
           let incompleteFlags = Object.entries(flags).filter(
@@ -9217,7 +9218,7 @@ function help({
       ...config,
       global: true,
       aliases: alias === false ? [] : [alias],
-      async run(app2, { text: text3, ansiColorByStream, result, additionalFlags }) {
+      async run(app2, { text: text4, ansiColorByStream, result, additionalFlags }) {
         this.process.stdout.write(
           result.target.formatHelp({
             prefix: result.prefix,
@@ -9226,7 +9227,7 @@ function help({
             includeHidden,
             config: formatting,
             aliases: result.aliases[formatting.caseStyle],
-            text: text3,
+            text: text4,
             ansiColor: ansiColorByStream.stdout
           })
         );
@@ -9243,7 +9244,7 @@ function version({
   let versionCheck;
   if (info.getLatestVersion) {
     const getLatestVersion = info.getLatestVersion;
-    versionCheck = async function({ text: text3, ansiColorByStream }) {
+    versionCheck = async function({ text: text4, ansiColorByStream }) {
       if (checkEnvironmentVariable(this.process, "STRICLI_SKIP_VERSION_CHECK")) {
         return;
       }
@@ -9255,7 +9256,7 @@ function version({
       }
       const latestVersion = await getLatestVersion.call(this, currentVersion);
       if (latestVersion && currentVersion !== latestVersion) {
-        const warningMessage = text3.currentVersionIsNotLatest({
+        const warningMessage = text4.currentVersionIsNotLatest({
           currentVersion,
           latestVersion,
           upgradeCommand: info.upgradeCommand,
@@ -9389,17 +9390,17 @@ function validateIntegrations(integrations, root, config) {
     }
   }
 }
-function gatherDefaultIntegrations(config, text3) {
+function gatherDefaultIntegrations(config, text4) {
   const integrations = {
     help: help({
-      brief: text3.briefs.help,
+      brief: text4.briefs.help,
       alias: "h",
       defaultForRouteMap: true,
       includeHidden: false,
       formatting: config.documentation
     }),
     helpAll: help({
-      brief: text3.briefs.helpAll,
+      brief: text4.briefs.helpAll,
       alias: "H",
       hidden: !config.documentation.alwaysShowHelpAllFlag,
       includeHidden: true,
@@ -9408,7 +9409,7 @@ function gatherDefaultIntegrations(config, text3) {
   };
   if (config.versionInfo) {
     integrations["version"] = version({
-      brief: text3.briefs.version,
+      brief: text4.briefs.version,
       info: config.versionInfo,
       alias: "v",
       hook: "app:start"
@@ -9418,13 +9419,13 @@ function gatherDefaultIntegrations(config, text3) {
 }
 async function runApplication(app2, rawInputs, context) {
   const ansiColorByStream = shouldUseAnsiColorForStreams(context.process, app2.config.documentation);
-  let text3 = app2.defaultText;
+  let text4 = app2.defaultText;
   if (context.locale && "loadText" in app2.config.localization) {
     const localeText = app2.config.localization.loadText(context.locale);
     if (localeText) {
-      text3 = localeText;
+      text4 = localeText;
     } else {
-      const warningMessage = text3.noTextAvailableForLocale({
+      const warningMessage = text4.noTextAvailableForLocale({
         requestedLocale: context.locale,
         defaultLocale: app2.config.localization.defaultLocale,
         ansiColor: ansiColorByStream.stderr
@@ -9437,15 +9438,15 @@ async function runApplication(app2, rawInputs, context) {
     }
   }
   const hookStartExitCode = await runHook(app2.integrations, "app:start", context, {
-    text: text3,
+    text: text4,
     ansiColorByStream
   });
   if (typeof hookStartExitCode === "number") {
     return hookStartExitCode;
   }
-  const exitCode = await scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColorByStream);
+  const exitCode = await scanInputsAndRunTarget(app2, rawInputs, context, text4, ansiColorByStream);
   const hookEndExitCode = await runHook(app2.integrations, "app:end", context, {
-    text: text3,
+    text: text4,
     ansiColorByStream,
     exitCode
   });
@@ -9454,7 +9455,7 @@ async function runApplication(app2, rawInputs, context) {
   }
   return exitCode;
 }
-async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColorByStream) {
+async function scanInputsAndRunTarget(app2, rawInputs, context, text4, ansiColorByStream) {
   const additionalFlags = gatherAdditionalFlagsFromIntegrations(app2.integrations);
   const inputs = rawInputs.slice();
   const scanner = buildRouteScanner(app2.root, app2.config.scanner, [app2.config.name], additionalFlags);
@@ -9472,7 +9473,7 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColor
     const corrections = filterClosestAlternatives(error.input, routeNames, app2.config.scanner.distanceOptions).map(
       (str) => `\`${str}\``
     );
-    const errorMessage = text3.noCommandRegisteredForInput({
+    const errorMessage = text4.noCommandRegisteredForInput({
       input: error.input,
       corrections,
       ansiColor: ansiColorByStream.stderr
@@ -9496,13 +9497,13 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColor
       }
       try {
         await activeFlag.run.call(context, app2, {
-          text: text3,
+          text: text4,
           ansiColorByStream,
           result,
           additionalFlags: additionalFlagsForTarget
         });
       } catch (exc) {
-        const errorMessage = text3.exceptionWhileRunningIntegrationFlag({
+        const errorMessage = text4.exceptionWhileRunningIntegrationFlag({
           exception: exc,
           ansiColor: ansiColorByStream.stderr,
           integration: activeFlag.name
@@ -9522,7 +9523,7 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColor
     try {
       commandContext = await context.forCommand({ prefix: result.prefix });
     } catch (exc) {
-      const errorMessage = text3.exceptionWhileLoadingCommandContext(exc, ansiColorByStream.stderr);
+      const errorMessage = text4.exceptionWhileLoadingCommandContext(exc, ansiColorByStream.stderr);
       context.process.stderr.write(
         ansiColorByStream.stderr ? `\x1B[1m\x1B[31m${errorMessage}\x1B[39m\x1B[22m` : errorMessage
       );
@@ -9532,7 +9533,7 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColor
     commandContext = context;
   }
   const hookStartExitCode = await runHook(app2.integrations, "command:start", commandContext, {
-    text: text3,
+    text: text4,
     ansiColorByStream,
     result
   });
@@ -9543,12 +9544,12 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColor
     context: commandContext,
     inputs: result.unprocessedInputs,
     scannerConfig: app2.config.scanner,
-    errorFormatting: text3,
+    errorFormatting: text4,
     determineExitCode: app2.config.determineExitCode,
     ansiColorByStream
   });
   const hookEndExitCode = await runHook(app2.integrations, "command:end", commandContext, {
-    text: text3,
+    text: text4,
     ansiColorByStream,
     result,
     exitCode
@@ -9580,23 +9581,23 @@ function withDefaultFormattingConfiguration(config, scannerCaseStyle) {
     caseStyle: displayCaseStyle
   };
 }
-function wrapRequiredFlag(text3) {
-  return `(${text3})`;
+function wrapRequiredFlag(text4) {
+  return `(${text4})`;
 }
-function wrapOptionalFlag(text3) {
-  return `[${text3}]`;
+function wrapOptionalFlag(text4) {
+  return `[${text4}]`;
 }
-function wrapVariadicFlag(text3) {
-  return `${text3}...`;
+function wrapVariadicFlag(text4) {
+  return `${text4}...`;
 }
-function wrapRequiredParameter(text3) {
-  return `<${text3}>`;
+function wrapRequiredParameter(text4) {
+  return `<${text4}>`;
 }
-function wrapOptionalParameter(text3) {
-  return `[<${text3}>]`;
+function wrapOptionalParameter(text4) {
+  return `[<${text4}>]`;
 }
-function wrapVariadicParameter(text3) {
-  return `<${text3}>...`;
+function wrapVariadicParameter(text4) {
+  return `<${text4}>...`;
 }
 function formatUsageLineForParameters(parameters, args) {
   const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag2]) => {
@@ -9708,11 +9709,11 @@ function buildApplication(root, appConfig, integrations) {
   if ("text" in config.localization) {
     defaultText = config.localization.text;
   } else {
-    const text3 = config.localization.loadText(config.localization.defaultLocale);
-    if (!text3) {
+    const text4 = config.localization.loadText(config.localization.defaultLocale);
+    if (!text4) {
       throw new InternalError(`No text available for the default locale "${config.localization.defaultLocale}"`);
     }
-    defaultText = text3;
+    defaultText = text4;
   }
   if (integrations) {
     checkIntegrationsForCollisions(integrations, config.scanner.caseStyle);
@@ -9979,8 +9980,8 @@ function buildCommand(builderArgs) {
       const lines = [
         ...generateCommandHelpLines(builderArgs.parameters, builderArgs.docs, args)
       ];
-      const text3 = lines.join("\n");
-      return text3 + "\n";
+      const text4 = lines.join("\n");
+      return text4 + "\n";
     },
     usesFlag: (flagName, caseStyle) => {
       if (caseStyle === "allow-kebab-for-camel") {
@@ -10105,8 +10106,8 @@ function buildRouteMap({
     },
     formatHelp: (args) => {
       const lines = [...generateRouteMapHelpLines(routes, docs, args)];
-      const text3 = lines.join("\n");
-      return text3 + "\n";
+      const text4 = lines.join("\n");
+      return text4 + "\n";
     },
     getDefaultCommand: () => {
       return defaultCommand;
@@ -10246,6 +10247,10 @@ function apply(facts, event) {
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
+    }
+    // Read by `team retro list` alone: the Run goes on as before.
+    case "retro.finding": {
+      return facts;
     }
     case "run.closed": {
       return { ...facts, closed: true };
@@ -11024,7 +11029,7 @@ var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md
 function readTickets(flags) {
   const tickets = [];
   for (const flag2 of flags) {
-    const { path, no, slug: slug2, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
+    const { path, no, slug: slug3, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
     if (!path) {
       return {
         message: `--ticket "${flag2}" does not name a NN-slug.md file`,
@@ -11036,7 +11041,7 @@ function readTickets(flags) {
       return { message: `ticket ${no} is given twice: ${same.path} and ${path}`, fix: "give each ticket its own number and one --ticket" };
     }
     const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
-    tickets.push({ no: Number(no), slug: slug2, path, blocked_by });
+    tickets.push({ no: Number(no), slug: slug3, path, blocked_by });
   }
   const numbers = new Set(tickets.map(({ no }) => no));
   const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
@@ -11181,6 +11186,67 @@ var integrate2 = {
 var log = ({ events }) => events;
 var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
 
+// usecases/retro-add.ts
+var scopes = /* @__PURE__ */ new Set(["team", "project"]);
+var slug2 = /^[a-z0-9][a-z0-9-]*$/;
+var retroAdd = {
+  name: "retro add",
+  policies: [],
+  decide: ({ state }, { scope, key, problem, evidence, proposal }) => {
+    if (!scopes.has(scope)) {
+      return refuse(`no scope "${scope}"`, "--scope team or --scope project");
+    }
+    if (!slug2.test(key)) {
+      return refuse(`key "${key}" is not a slug`, "lowercase letters, digits and dashes: --key slow-gate");
+    }
+    const empty = Object.entries({ problem, evidence, proposal }).find(([, text4]) => !text4.trim());
+    if (empty) {
+      return refuse(`--${empty[0]} is empty`, `--${empty[0]} "<text>"`);
+    }
+    const data = { scope, key, problem, evidence, proposal };
+    return plan([
+      {
+        type: "retro.finding",
+        v: 1,
+        feature: state.feature,
+        runId: state.runId,
+        actor: "orchestrator",
+        // The same finding again is a rerun; another wording of the same key is one more occurrence.
+        idemKey: `retro:${state.feature}:${JSON.stringify(data)}`,
+        data
+      }
+    ]);
+  }
+};
+
+// usecases/retro-list.ts
+function retroList(events) {
+  const found2 = events.filter(({ type }) => type === "retro.finding").toSorted((a, b) => a.seq - b.seq);
+  const groups = Map.groupBy(found2, (event) => field(event, "key"));
+  return [...groups].map(([key, of]) => ({
+    key,
+    count: of.length,
+    findings: of.map((event) => ({
+      seq: event.seq,
+      at: event.at,
+      feature: event.feature,
+      scope: field(event, "scope"),
+      problem: field(event, "problem"),
+      evidence: field(event, "evidence"),
+      proposal: field(event, "proposal")
+    }))
+  })).toSorted((a, b) => b.count - a.count || a.key.localeCompare(b.key, "en"));
+}
+var findingLines = (groups) => groups.length === 0 ? "no findings\n" : groups.map(
+  ({ key, count: count2, findings }) => `${key} (${String(count2)})
+` + findings.map(
+    ({ feature, scope, problem, evidence, proposal }) => `  ${feature} [${scope}] ${problem}
+    evidence: ${evidence}
+    proposal: ${proposal}
+`
+  ).join("")
+).join("");
+
 // usecases/next.ts
 var next = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery);
 var nextNamed = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery, state.feature);
@@ -11282,6 +11348,7 @@ var required = {
   "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
   "ticket.integrated": { ticket: "string", commit: "string", head: "string" },
   "policy.overridden": { policy: "string", because: "string", command: "string" },
+  "retro.finding": { scope: "string", key: "string", problem: "string", evidence: "string", proposal: "string" },
   "run.closed": { merged: "boolean", branch: "string", commit: "string", worktree_removed: "boolean" }
 };
 var kindOf = (value) => {
@@ -11573,6 +11640,22 @@ function runQueryAll(deps2, name, query) {
 }
 function runQuery(deps2, name, query, options2) {
   return deps2.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps2, { feature: options2.feature }, ({ snapshot }) => Promise.resolve(query(snapshot))));
+}
+function readEvents(deps2, name, { feature, all }) {
+  return deps2.telemetry.span(`team.${name}`, {}, async () => {
+    const place = await resolvePlace(deps2);
+    const store = deps2.openStore(place.storePath);
+    try {
+      if (all) {
+        return store.runs().flatMap((run3) => store.read(run3.feature));
+      }
+      const named = resolveFeature(deps2, store, place.branch, feature);
+      const events = store.read(named);
+      return events.length > 0 ? events : refused(deps2, `feature "${named}" has no Run`, startRun(named));
+    } finally {
+      store.close();
+    }
+  });
 }
 function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
@@ -11868,6 +11951,48 @@ var logCommand = buildCommand({
   parameters: { flags: queryFlags },
   docs: { brief: "Every event of the feature, oldest first" }
 });
+var text3 = (brief) => ({ kind: "parsed", parse: String, brief });
+var retroAddCommand = buildCommand({
+  func(flags) {
+    const { scope, key, problem, evidence, proposal } = flags;
+    return reported(this, () => runCommand2(this.deps, retroAdd, { scope, key, problem, evidence, proposal }, { feature: flags.feature }));
+  },
+  parameters: {
+    flags: {
+      ...featureFlag,
+      scope: text3("team (the shared flow) or project (this repo)"),
+      key: text3("Slug naming the problem, the same each time it recurs, e.g. slow-gate"),
+      problem: text3("What went wrong"),
+      evidence: text3("Where it shows: file, line, count"),
+      proposal: text3("The change that would stop it")
+    }
+  },
+  docs: {
+    brief: "Record a retro finding for the feature's Run, open or closed",
+    fullDescription: "Record a retro finding (event retro.finding) for the feature's Run; a closed Run needs --feature unless it is on the current branch. The same finding again is recorded once. Refused on another scope, a key that is not a lowercase slug, an empty text, or a feature without a Run."
+  }
+});
+var retroListCommand = buildCommand({
+  func(flags) {
+    return reported(this, async () => {
+      if (flags.all && flags.feature !== void 0) {
+        return refused(this.deps, "--all lists every feature", "leave out --feature, or --all");
+      }
+      const events = await readEvents(this.deps, "retro list", { feature: flags.feature, all: flags.all });
+      if (typeof events === "number") {
+        return events;
+      }
+      const groups = retroList(events);
+      this.deps.io.out(flags.json ? `${JSON.stringify(groups)}
+` : findingLines(groups));
+      return 0;
+    });
+  },
+  parameters: {
+    flags: { ...queryFlags, all: { kind: "boolean", brief: "Every feature of this repo; refused with --feature", optional: true, withNegated: false } }
+  },
+  docs: { brief: "Retro findings grouped by key, most frequent first" }
+});
 var gateOpenCommand = buildCommand({
   func(flags, gate) {
     return reported(this, () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
@@ -11996,6 +12121,7 @@ var app = buildApplication(
       status: statusCommand,
       next: nextCommand,
       log: logCommand,
+      retro: buildRouteMap({ routes: { add: retroAddCommand, list: retroListCommand }, docs: { brief: "Retro findings" } }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })
     },
     docs: { brief: "team: run a dev team Run through Orca" }
@@ -12020,7 +12146,7 @@ var deps = {
   hooks: scriptHooks,
   openStore: openSqliteStore,
   isFile,
-  io: { out: (text3) => process.stdout.write(text3), err: (text3) => process.stderr.write(text3) }
+  io: { out: (text4) => process.stdout.write(text4), err: (text4) => process.stderr.write(text4) }
 };
 try {
   await runApp(deps, process.argv.slice(2));

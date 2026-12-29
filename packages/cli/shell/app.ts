@@ -8,10 +8,12 @@ import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
 import { integrate } from '../usecases/integrate.ts';
 import { log, logLine } from '../usecases/log.ts';
+import { retroAdd, type RetroAddInput } from '../usecases/retro-add.ts';
+import { findingLines, retroList } from '../usecases/retro-list.ts';
 import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
-import { refused, runCommand, runQuery, runQueryAll } from './pipeline.ts';
+import { readEvents, refused, runCommand, runQuery, runQueryAll } from './pipeline.ts';
 import { runSubmit, type SubmitFlags } from './submit.ts';
 
 type AppContext = CommandContext & { readonly deps: Deps };
@@ -115,6 +117,54 @@ const logCommand = buildCommand<QueryFlags, [], AppContext>({
   },
   parameters: { flags: queryFlags },
   docs: { brief: 'Every event of the feature, oldest first' },
+});
+
+type RetroAddFlags = Pick<CommandFlags, 'feature'> & RetroAddInput;
+
+const text = (brief: string) => ({ kind: 'parsed', parse: String, brief }) as const;
+
+const retroAddCommand = buildCommand<RetroAddFlags, [], AppContext>({
+  func(flags) {
+    const { scope, key, problem, evidence, proposal } = flags;
+    return reported(this, () => runCommand(this.deps, retroAdd, { scope, key, problem, evidence, proposal }, { feature: flags.feature }));
+  },
+  parameters: {
+    flags: {
+      ...featureFlag,
+      scope: text('team (the shared flow) or project (this repo)'),
+      key: text('Slug naming the problem, the same each time it recurs, e.g. slow-gate'),
+      problem: text('What went wrong'),
+      evidence: text('Where it shows: file, line, count'),
+      proposal: text('The change that would stop it'),
+    },
+  },
+  docs: {
+    brief: "Record a retro finding for the feature's Run, open or closed",
+    fullDescription:
+      "Record a retro finding (event retro.finding) for the feature's Run; a closed Run needs --feature unless it is on the current branch. " +
+      'The same finding again is recorded once. Refused on another scope, a key that is not a lowercase slug, an empty text, or a feature without a Run.',
+  },
+});
+
+const retroListCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], AppContext>({
+  func(flags) {
+    return reported(this, async () => {
+      if (flags.all && flags.feature !== undefined) {
+        return refused(this.deps, '--all lists every feature', 'leave out --feature, or --all');
+      }
+      const events = await readEvents(this.deps, 'retro list', { feature: flags.feature, all: flags.all });
+      if (typeof events === 'number') {
+        return events;
+      }
+      const groups = retroList(events);
+      this.deps.io.out(flags.json ? `${JSON.stringify(groups)}\n` : findingLines(groups));
+      return 0;
+    });
+  },
+  parameters: {
+    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every feature of this repo; refused with --feature', optional: true, withNegated: false } },
+  },
+  docs: { brief: 'Retro findings grouped by key, most frequent first' },
 });
 
 const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string }, [string], AppContext>({
@@ -272,6 +322,7 @@ const app = buildApplication(
       status: statusCommand,
       next: nextCommand,
       log: logCommand,
+      retro: buildRouteMap({ routes: { add: retroAddCommand, list: retroListCommand }, docs: { brief: 'Retro findings' } }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),
     },
     docs: { brief: 'team: run a dev team Run through Orca' },

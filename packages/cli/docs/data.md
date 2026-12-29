@@ -51,7 +51,8 @@ Dữ liệu có hình dạng document: mỗi event là một JSON, mỗi type c�
 | Lý do đằng sau quyết định của PO (`decisions.md`) | md | Văn xuôi. Event gate chỉ lưu câu trả lời ngắn |
 | Ticket nào, round mấy, giao cho ai, catalog nào | SQLite | Trạng thái, trước nằm trong `run.json` |
 | `handoff.md` | md, ngắn | Trạng thái đã có ở `team status`. Handoff chỉ còn ghi chú tự do cho session sau |
-| `retro.md` | md | Văn xuôi. Số liệu thì lấy bằng SQL |
+| `retro.md` | md | Bản tóm tắt cho người đọc. Số liệu thì lấy bằng SQL |
+| Retro finding | SQLite | `team retro list` đếm vấn đề lặp lại theo `key` |
 | Glossary, ADR | md, commit vào git | Tài liệu lâu dài của dự án |
 | Status Task, worker còn chạy không | Orca | Không lưu ở đâu khác |
 
@@ -84,6 +85,7 @@ Mỗi bước trong chu trình là một type:
 | `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
 | `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit đã pass của ticket, được merge) | `integrate:<feature>:<ticket>:<số lần đã ghi trước đó>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
+| `retro.finding` | `team retro add` (Run đang mở hoặc đã close) | `scope` (`team` hoặc `project`), `key, problem, evidence, proposal` | `retro:<feature>:<JSON của data>`: ghi lại y hệt thì không tính thêm |
 | `run.closed` | `team close` | `merged` (luôn `false`: PO merge vào base), `branch, commit` (đầu branch của feature sau khi close, id đầy đủ), `worktree_removed` | `close:<feature>` |
 
 ## Chu trình đọc gì

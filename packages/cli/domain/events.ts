@@ -9,6 +9,7 @@ export const eventTypes = [
   'report.submitted',
   'ticket.integrated',
   'policy.overridden',
+  'retro.finding',
   'run.closed',
 ] as const;
 export type EventType = (typeof eventTypes)[number];
