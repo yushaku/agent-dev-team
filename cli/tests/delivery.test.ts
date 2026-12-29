@@ -280,7 +280,7 @@ test('close --merge refuses while another Run is not closed, naming it', async (
 test('a final QC verdict closes a solo Run, so close --merge of another is refused only while its QC Task is open', async () => {
   const at = flow();
   at.git('switch', '-q', 'main');
-  const y = await worktree(at, 'a.txt');
+  await worktree(at, 'a.txt');
   const solo = ['solo', 'qc-main', '--role', 'qc', '--goal', 'smoke'];
   const run = () => JSON.parse(read(join(at.repo, '.team/qc-main/run.json'))) as { closed?: { merged: boolean; worktreeRemoved: boolean } };
   const made = await at.call(solo);

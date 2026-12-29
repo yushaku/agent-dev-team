@@ -4137,15 +4137,16 @@ function finishSolo(report, { run: run3, path: workspace, selector }, word, body
     orcaCall(["orchestration", "task-update", "--id", task2, "--run", run3, "--status", status2, "--result", `${body2} Report: ${path}`]);
   }
   const processed2 = { report: relative4(dir, path), revision: headOf(workspace), next: "PO" };
-  let closes = false;
+  let closed;
   updateState(dir, (state) => {
     const all = object(state.tasks);
     const next = { ...state, tasks: { ...all, [task2]: { ...object(all[task2]), processed: processed2, ...status2 === "completed" ? { done: word } : {} } } };
-    closes = status2 === "completed" && Boolean(state.solo) && tasksOf(next).every(([, t]) => t.role === "qc" && t.done);
-    return closes ? { ...next, closed: closedRecord(false, false) } : next;
+    const over = status2 === "completed" && Boolean(state.solo) && tasksOf(next).every(([, t]) => t.role === "qc" && t.done);
+    closed = over ? closedRecord(false, false) : void 0;
+    return closed ? { ...next, closed } : next;
   });
   say(`Task ${task2}: ${status2} (qc). Report: ${path}`);
-  if (closes && tryBoard(selector, "completed")) {
+  if (closed && tryBoard(selector, "completed")) {
     say("Run closed; board: completed");
   }
 }

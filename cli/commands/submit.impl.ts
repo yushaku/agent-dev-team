@@ -156,16 +156,17 @@ function finishSolo(report: Report, { run, path: workspace, selector }: ReturnTy
   }
   // Solo: the PO reads the report, there is no next round command to record it.
   const processed = { report: relative(dir, path), revision: headOf(workspace), next: 'PO' };
-  let closes = false;
+  let closed: ReturnType<typeof closedRecord> | undefined;
   updateState(dir, (state) => {
     const all = object(state.tasks);
     const next = { ...state, tasks: { ...all, [task]: { ...object(all[task]), processed, ...(status === 'completed' ? { done: word } : {}) } } };
     // A solo Run has nothing to merge or release: its last QC verdict closes it, as `team close` would.
-    closes = status === 'completed' && Boolean(state.solo) && tasksOf(next).every(([, t]) => t.role === 'qc' && t.done);
-    return closes ? { ...next, closed: closedRecord(false, false) } : next;
+    const over = status === 'completed' && Boolean(state.solo) && tasksOf(next).every(([, t]) => t.role === 'qc' && t.done);
+    closed = over ? closedRecord(false, false) : undefined;
+    return closed ? { ...next, closed } : next;
   });
   say(`Task ${task}: ${status} (qc). Report: ${path}`);
-  if (closes && tryBoard(selector, 'completed')) {
+  if (closed && tryBoard(selector, 'completed')) {
     say('Run closed; board: completed');
   }
 }
