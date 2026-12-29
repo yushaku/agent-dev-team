@@ -10,7 +10,7 @@ import { orcaCall } from '../orca/client.ts';
 import { gateRecords } from '../state/gates.ts';
 import { deliveryLock } from '../state/lock.ts';
 import { branchOf, dirtyOf, gitIn, isAncestor } from '../state/repo.ts';
-import { runInfo, type Task, tasksOf, withTask } from '../state/run.ts';
+import { closedRecord, runInfo, type Task, tasksOf, withTask } from '../state/run.ts';
 import { openRuns, readState, real, updateState } from '../state/store.ts';
 import { hideLinks } from '../workspace/links.ts';
 import { tryBoard } from './board.impl.ts';
@@ -216,7 +216,7 @@ async function closeRun(feature: string, dir: string, project: Project, flags: C
   if (remove) {
     removeWorktree(checkouts, deleteBranch);
   }
-  const closed = { at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), merged: merge, worktreeRemoved: remove };
+  const closed = closedRecord(merge, remove);
   updateState(dir, (latest) => ({ ...latest, closed }));
 }
 

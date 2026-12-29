@@ -103,6 +103,16 @@ test('a refused solo leaves the Git exclude file as it was', async () => {
   assert.equal(exclude(), before);
 });
 
+test('solo on an existing feature checks the Run binding once', async () => {
+  await each(['run_1', 'run_other'], async (current) => {
+    const at = scratchRun();
+    const r = await at.call(['solo', 'x', '--role', 'qc', '--goal', 'g'], { FAKE_CURRENT: current });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(calls(at).match(/run-current/g)?.length, 1);
+    assert.equal(calls(at).match(/run-use/g)?.length ?? 0, current === 'run_1' ? 0 : 1);
+  });
+});
+
 test('a gate refused on run.json alone does not rebind the session', async () => {
   const at = scratchRun();
   const cases: [string[], RegExp][] = [

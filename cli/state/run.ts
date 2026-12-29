@@ -213,3 +213,10 @@ export function withTask(state: State, id: string, fields: Record<string, unknow
 export function specsOf(state: State) {
   return state.specs === undefined || isRecord(state.specs) ? object(state.specs) : refuse('specs is not an object');
 }
+
+/** What run.json keeps of a Run that is over (`team close`, or the last QC verdict of a solo Run). */
+export const closedRecord = (merged: boolean, worktreeRemoved: boolean) => ({
+  at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+  merged,
+  worktreeRemoved,
+});
