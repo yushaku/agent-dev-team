@@ -10523,7 +10523,7 @@ var verdicts = {
 };
 var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
 var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
-var reportFile = ({ feature, ticket, role, round }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
+var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
 function workerSpec(input) {
   const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
   const report = reportFile(input);

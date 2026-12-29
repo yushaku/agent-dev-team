@@ -1,5 +1,7 @@
 // `team dispatch` from argv to the Orca calls and the recorded event.
 import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { ProjectConfig } from '../domain/config.ts';
 import type { WorkerLaunch } from '../domain/plan.ts';
@@ -160,6 +162,17 @@ void test('a fix round names the review to fix, also when it is retried', () =>
     assert.equal((await run.record()).at(-2)?.idemKey, 'task:f:01:builder:2:2');
     await run.dispatch('reviewer', '01');
     assert.match(specOf(run), /Range: `main\.\.c2`/);
+  }));
+
+void test('a retry writes its own report file: a late write of the replaced attempt leaves it alone', () =>
+  onPlan(async (run) => {
+    await run.dispatch('builder', '01');
+    await run.dispatch('builder', '01', '--override', 'one-task-per-worktree', '--because', 'it died');
+    const [first, second] = run.sent.map(({ spec }) => join(run.dir, /--report (\S+)/.exec(spec)?.[1] ?? 'none'));
+    await mkdir(dirname(first), { recursive: true });
+    await writeFile(second, 'replacement');
+    await writeFile(first, 'late');
+    assert.deepEqual([await readFile(first, 'utf8'), await readFile(second, 'utf8')], ['late', 'replacement']);
   }));
 
 void test('attempts count per ticket, role and round', () =>

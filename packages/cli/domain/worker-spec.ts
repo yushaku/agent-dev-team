@@ -37,8 +37,9 @@ const verdicts = {
 export const verdictList = (kind: keyof typeof verdicts): string => verdicts[kind].map(quoted).join(', ');
 export const isVerdict = (kind: keyof typeof verdicts, verdict: string): boolean => verdicts[kind].includes(verdict);
 
-/** Inside the worker's workspace. */
-const reportFile = ({ feature, ticket, role, round }: SpecInput): string => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
+/** Inside the worker's workspace. One per attempt: a replaced worker that is still writing never overwrites its replacement. */
+const reportFile = ({ feature, ticket, role, round, attempt }: SpecInput): string =>
+  `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ''}.md`;
 
 export function workerSpec(input: SpecInput): string {
   const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir, teamBin, work } = input;
