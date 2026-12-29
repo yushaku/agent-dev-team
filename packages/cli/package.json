@@ -1,0 +1,39 @@
+{
+  "name": "team-cli",
+  "private": true,
+  "description": "The `team` CLI. bin/team runs the bundle bin/team.mjs with Node 24; no node_modules at run time.",
+  "type": "module",
+  "scripts": {
+    "lint": "sh scripts/deps.sh && eslint . --max-warnings 0 && node scripts/check-loosening.mjs",
+    "lint:fix": "sh scripts/deps.sh && eslint . --fix --max-warnings 0",
+    "format": "sh scripts/deps.sh && prettier --write .",
+    "format:check": "sh scripts/deps.sh && prettier --check .",
+    "typecheck": "sh scripts/deps.sh && tsc -p .",
+    "bundle": "sh scripts/deps.sh && esbuild main.ts --bundle --platform=node --format=esm --target=node24 --outfile=../../bin/team.mjs",
+    "bundle:check": "pnpm run bundle && git ls-files --error-unmatch ../../bin/team.mjs >/dev/null && git diff --exit-code --stat -- ../../bin/team.mjs",
+    "check:unused": "sh scripts/deps.sh && knip --directory ../.. --workspace packages/cli",
+    "check:duplicates": "sh scripts/deps.sh && jscpd --config .jscpd.json .",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm bundle:check"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "@types/node": "catalog:",
+    "esbuild": "catalog:",
+    "eslint": "catalog:",
+    "eslint-import-resolver-typescript": "catalog:",
+    "eslint-plugin-boundaries": "catalog:",
+    "eslint-plugin-import-x": "catalog:",
+    "eslint-plugin-sonarjs": "catalog:",
+    "eslint-plugin-unicorn": "catalog:",
+    "eslint-plugin-unused-imports": "catalog:",
+    "globals": "catalog:",
+    "jscpd": "catalog:",
+    "knip": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  },
+  "dependencies": {
+    "@stricli/core": "catalog:"
+  }
+}

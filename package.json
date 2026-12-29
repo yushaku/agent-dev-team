@@ -1,0 +1,11 @@
+{
+  "name": "agent-team",
+  "private": true,
+  "type": "module",
+  "description": "The agent team: packages/cli (the `team` CLI) and packages/orca-plugin (the Orca dashboard).",
+  "scripts": {
+    "check": "pnpm -r run check",
+    "test": "pnpm -r run test"
+  },
+  "packageManager": "pnpm@11.9.0"
+}

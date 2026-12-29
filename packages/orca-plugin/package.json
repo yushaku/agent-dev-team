@@ -1,0 +1,36 @@
+{
+  "name": "team-dashboard-dev",
+  "private": true,
+  "description": "Dev tools only (format, lint, typecheck). The plugin has no runtime dependencies.",
+  "type": "module",
+  "scripts": {
+    "lint": "orca plugin types . > /dev/null && eslint . --max-warnings 0",
+    "lint:fix": "orca plugin types . > /dev/null && eslint . --fix --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "orca plugin types . > /dev/null && tsc -p .",
+    "check:loosening": "node scripts/check-loosening.mjs",
+    "check:unused": "knip --directory ../.. --workspace packages/orca-plugin",
+    "check:duplicates": "jscpd --config .jscpd.json src ledger dashboard-web/js tests scripts",
+    "test:quality": "node --test scripts/*.check.mjs",
+    "check": "pnpm check:loosening && pnpm lint && pnpm typecheck && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm test:quality",
+    "test": "orca plugin test . && orca plugin check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "eslint-import-resolver-typescript": "catalog:",
+    "eslint-plugin-boundaries": "catalog:",
+    "eslint-plugin-import-x": "catalog:",
+    "eslint-plugin-sonarjs": "catalog:",
+    "eslint-plugin-unicorn": "catalog:",
+    "eslint-plugin-unused-imports": "catalog:",
+    "globals": "catalog:",
+    "jscpd": "catalog:",
+    "knip": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  }
+}

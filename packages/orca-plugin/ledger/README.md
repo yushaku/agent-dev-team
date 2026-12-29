@@ -1,10 +1,10 @@
 # Agent history ledger
 
-Run `node orca-plugin/ledger/daemon.ts` with Node 24 or 26 (from the repository root; paths below are relative to `orca-plugin/ledger/` unless they start with `orca-plugin/`). The first pass backfills available
+Run `node packages/orca-plugin/ledger/daemon.ts` with Node 24 or 26 (from the repository root; paths below are relative to `packages/orca-plugin/ledger/` unless they start with `packages/orca-plugin/`). The first pass backfills available
 history. Subsequent passes start at 60-second intervals. A slow pass finishes
-before the next begins. Use `node orca-plugin/ledger/daemon.ts --once` for one pass. It
+before the next begins. Use `node packages/orca-plugin/ledger/daemon.ts --once` for one pass. It
 prints wall time in milliseconds for each source kind to stdout, writes source errors to stderr and exits nonzero if a source read failed.
-Ingest lives in `ingest.ts` (`start(options)`, `trigger()`, `stop()`, `once()`); `daemon.ts` is the launchd entry and the Orca plugin worker (`orca-plugin/src/ledger-host.ts`) is the other host. Only one host ingests into a ledger directory: the lock is an exclusive SQLite lock on `ingest.lock.db` that the OS drops when the holder dies (a second connection in the same process is refused too, so a reload cannot overlap), held from before the databases open until after they close; `ingest.lock.info` only names the holder. A second host waits and retries each interval; `--once` exits 75 with a message. The periodic pass keeps a fixed 60 s schedule; passes asked for by events are coalesced (1.5 s) and start at least 5 s apart. An existing ledger directory is tightened to 0700 and its files to 0600 (a directory owned by someone else is refused). Code runs on Node 24 (Orca's worker) and Node 26.
+Ingest lives in `ingest.ts` (`start(options)`, `trigger()`, `stop()`, `once()`); `daemon.ts` is the launchd entry and the Orca plugin worker (`packages/orca-plugin/src/ledger-host.ts`) is the other host. Only one host ingests into a ledger directory: the lock is an exclusive SQLite lock on `ingest.lock.db` that the OS drops when the holder dies (a second connection in the same process is refused too, so a reload cannot overlap), held from before the databases open until after they close; `ingest.lock.info` only names the holder. A second host waits and retries each interval; `--once` exits 75 with a message. The periodic pass keeps a fixed 60 s schedule; passes asked for by events are coalesced (1.5 s) and start at least 5 s apart. An existing ledger directory is tightened to 0700 and its files to 0600 (a directory owned by someone else is refused). Code runs on Node 24 (Orca's worker) and Node 26.
 Run the tests as the plugin README says ("Verify").
 
 | Environment variable | Default | Input |
@@ -25,7 +25,7 @@ the inputs. Raw archives contain complete conversations and command lines.
 
 ## Run report
 
-`node orca-plugin/ledger/run-report.ts <run-id> [--days N]` prints a Run's report as Markdown (Node 24.15 or newer; the same text `/api/agent/run` returned) and needs no port. Run it plainly, with no `--disable-warning`: from Node 24.15.0 neither type stripping (warning removed in 24.3.0, [#58643](https://github.com/nodejs/node/pull/58643)) nor `node:sqlite` (marked release candidate in 24.15.0, [#61262](https://github.com/nodejs/node/pull/61262)) prints an ExperimentalWarning; older releases can print experimental warnings on stderr before the one-line message. See the [Node 24 changelog](https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md) (24.3.0 and 24.15.0). It opens the ledger read-only and never takes the ingest lock, so it works while Orca's plugin worker is ingesting. It reads what the worker has already projected. The ledger is `AGENT_LEDGER_HOME` or `~/.agents/ledger`; `--days` (1 to 90, default 7, as the old route) is how far back sessions count.
+`node packages/orca-plugin/ledger/run-report.ts <run-id> [--days N]` prints a Run's report as Markdown (Node 24.15 or newer; the same text `/api/agent/run` returned) and needs no port. Run it plainly, with no `--disable-warning`: from Node 24.15.0 neither type stripping (warning removed in 24.3.0, [#58643](https://github.com/nodejs/node/pull/58643)) nor `node:sqlite` (marked release candidate in 24.15.0, [#61262](https://github.com/nodejs/node/pull/61262)) prints an ExperimentalWarning; older releases can print experimental warnings on stderr before the one-line message. See the [Node 24 changelog](https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md) (24.3.0 and 24.15.0). It opens the ledger read-only and never takes the ingest lock, so it works while Orca's plugin worker is ingesting. It reads what the worker has already projected. The ledger is `AGENT_LEDGER_HOME` or `~/.agents/ledger`; `--days` (1 to 90, default 7, as the old route) is how far back sessions count.
 
 | Exit | Meaning | stderr |
 |---|---|---|
@@ -36,7 +36,7 @@ the inputs. Raw archives contain complete conversations and command lines.
 
 ## Dashboard API
 
-The plugin worker answers the panel in process; nothing listens on a port (ADR 0002 in `orca-plugin/docs/adr/`).
+The plugin worker answers the panel in process; nothing listens on a port (ADR 0002 in `packages/orca-plugin/docs/adr/`).
 Pass an open Store or ledger directory to `createApi`. Its `routes` property maps `/api/data`, `/api/team/skill` and
 `/api/cli-tools` to handlers that return a `Response`; the host calls them directly.
 
@@ -187,7 +187,7 @@ stays in the archive when a source disappears.
 2. Copy `agent-ledger.plist` to
    `~/Library/LaunchAgents/<label>.plist`. Replace every placeholder,
    using the same label in the filename and plist. Use absolute paths for
-   Node, the checkout's orca-plugin/ledger/daemon.ts, Orca, and the stderr log in an
+   Node, the checkout's packages/orca-plugin/ledger/daemon.ts, Orca, and the stderr log in an
    existing private directory. launchd does not expand shell variables or ~.
 3. Run `plutil -lint "$HOME/Library/LaunchAgents/<label>.plist"`, then
    `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/<label>.plist"`.

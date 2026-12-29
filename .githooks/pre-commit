@@ -3,12 +3,12 @@
 # bin/setup enables it (core.hooksPath).
 # root=$(git rev-parse --show-toplevel)
 # cd "$root" || exit 1
-# set -- cli ':(exclude)cli/tests'
+# set -- packages/cli ':(exclude)packages/cli/tests'
 # git diff --cached --quiet -- "$@" && exit 0
 # # The bundle is built from the files on disk, so they must be what is being committed.
 # if ! git diff --quiet -- "$@" || [ -n "$(git ls-files --others --exclude-standard -- "$@")" ]; then
-#   echo "pre-commit: unstaged changes under cli/ would end up in bin/team.mjs; stage them or set them aside" >&2
+#   echo "pre-commit: unstaged changes under packages/cli/ would end up in bin/team.mjs; stage them or set them aside" >&2
 #   exit 1
 # fi
 # # node_modules may be behind the staged lockfile; a no-op when it is not.
-# pnpm --dir "$root/cli" install --frozen-lockfile >&2 && pnpm --dir "$root/cli" bundle >&2 && git add bin/team.mjs
+# pnpm --dir "$root" install --frozen-lockfile >&2 && pnpm --dir "$root/packages/cli" bundle >&2 && git add bin/team.mjs
