@@ -1,7 +1,7 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
 import type { TeamEvent } from '../domain/events.ts';
-import { type Effect, type Made, workspaceKey } from '../domain/plan.ts';
+import { type AfterEffect, type Effect, type Made, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
 
@@ -39,6 +39,14 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       made.set(workspaceKey(effect.key), workspace);
     }
   }
+}
+
+/** After the commit. Throws at the first that fails: the caller runs the command again. */
+export async function applyAfter(deps: Deps, effects: readonly AfterEffect[]): Promise<void> {
+  await effects.reduce(async (previous, { done }) => {
+    await previous;
+    await deps.orca.workerDone(done);
+  }, Promise.resolve());
 }
 
 /** After the commit. A failing hook is reported, never undoes the command. */

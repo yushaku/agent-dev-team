@@ -1,9 +1,9 @@
 // Every command runs this one path:
-// resolve context → load snapshot → policies → decide → apply effects → record events → hooks → print next.
+// resolve context → load snapshot → policies → decide → apply effects → record events → hooks → `after` effects → print next.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
 import type { NewEvent } from '../domain/events.ts';
 import { nextStep } from '../domain/next.ts';
-import type { Made, Warning } from '../domain/plan.ts';
+import type { Decision, Made, Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { shapeErrors } from '../domain/event-data.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
@@ -12,7 +12,7 @@ import type { UseCase } from '../domain/use-case.ts';
 import type { Appended, EventStore } from '../ports/event-store.ts';
 import { type Context, resolveContext } from './context.ts';
 import type { Deps } from './deps.ts';
-import { applyEffects, notify } from './executor.ts';
+import { applyAfter, applyEffects, notify } from './executor.ts';
 
 export type RunOptions = {
   readonly feature?: string;
@@ -54,7 +54,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       if (decision.kind === 'refusal') {
         return refused(deps, decision.message, decision.fix);
       }
-      const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects);
+      const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
       const traceId = deps.telemetry.traceId();
       const toRecord = [
         ...decision.record(made),
@@ -67,18 +67,26 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       }
       const appended = store.append(toRecord);
       const after = fold(context.feature, store.read(context.feature));
-      return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, notes: decision.notes };
+      return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
     });
     if (typeof outcome === 'number') {
       return outcome;
     }
     await notify(deps, outcome.context, outcome.snapshot.config, outcome.recorded);
-    printDone(deps, outcome, nextStep(outcome.after));
+    printRecorded(deps, outcome);
+    // After the hooks: a rerun repeats these, never the hooks. Also when the step was recorded before: that is what a rerun is for.
+    try {
+      await applyAfter(deps, outcome.decision.after ?? []);
+    } catch (error) {
+      const reason = (error as Error).message.replaceAll(/\s+/g, ' ');
+      return refused(deps, `recorded, but ${reason}`, `run the same team ${useCase.name} again; it records nothing twice`);
+    }
+    deps.io.out(`next: ${outcome.decision.next ?? nextStep(outcome.after)}\n`);
     return 0;
   });
 }
 
-function refused(deps: Deps, message: string, fix: string): number {
+export function refused(deps: Deps, message: string, fix: string): number {
   deps.io.err(`team: ${message}\n  fix: ${fix}\n`);
   return 1;
 }
@@ -92,9 +100,9 @@ const overrideEvent = (context: Context, runId: string, command: string, policy:
   data: { policy, because, command },
 });
 
-type Done = Appended & { readonly made: Made; readonly warnings: readonly Warning[]; readonly notes: readonly string[] };
+type Done = Appended & { readonly made: Made; readonly warnings: readonly Warning[]; readonly decision: Extract<Decision, { kind: 'plan' }> };
 
-function printDone(deps: Deps, { warnings, recorded, existing, made, notes }: Done, next: string): void {
+function printRecorded(deps: Deps, { warnings, recorded, existing, made, decision }: Done): void {
   for (const warning of warnings) {
     deps.io.err(`team: warning [${warning.policy}] ${warning.message}\n  fix: ${warning.fix}\n`);
   }
@@ -111,8 +119,7 @@ function printDone(deps: Deps, { warnings, recorded, existing, made, notes }: Do
     // Another call recorded the step while this one's effects ran.
     deps.io.err(`team: another call did this step first; what this one made is not recorded: ${[...made.values()].join(', ')}\n  fix: stop it in Orca\n`);
   }
-  for (const note of existing.length > 0 ? [] : notes) {
+  for (const note of existing.length > 0 ? [] : (decision.notes ?? [])) {
     deps.io.out(`${note}\n`);
   }
-  deps.io.out(`next: ${next}\n`);
 }

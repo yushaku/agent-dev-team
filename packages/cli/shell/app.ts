@@ -8,6 +8,7 @@ import { log, logLine } from '../usecases/log.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
 import { runCommand, runQuery } from './pipeline.ts';
+import { runSubmit, type SubmitFlags } from './submit.ts';
 
 type AppContext = CommandContext & { readonly deps: Deps };
 
@@ -132,6 +133,23 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
   docs: { brief: "Start a worker on a ticket's next step, in the feature's worker worktree" },
 });
 
+const submitCommand = buildCommand<SubmitFlags, [], AppContext>({
+  func(flags) {
+    return reported(this, () => runSubmit(this.deps, flags));
+  },
+  parameters: {
+    flags: {
+      ...featureFlag,
+      ticket: { kind: 'parsed', parse: String, brief: 'Ticket number of your Task, e.g. 01', placeholder: 'NN' },
+      role: { kind: 'parsed', parse: String, brief: 'Your role in the Task' },
+      verdict: { kind: 'parsed', parse: String, brief: 'One of the verdicts your Task lists' },
+      report: { kind: 'parsed', parse: String, brief: 'Your report file', placeholder: 'path' },
+      commit: { kind: 'parsed', parse: String, brief: 'Your last commit, or the one you reviewed', placeholder: 'sha', optional: true },
+    },
+  },
+  docs: { brief: 'For a worker: hand in your Task and wake the Orchestrator. Again with the same flags: only wakes it again' },
+});
+
 type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string };
 
 const initCommand = buildCommand<InitFlags, [string], AppContext>({
@@ -154,6 +172,7 @@ const app = buildApplication(
     routes: {
       init: initCommand,
       dispatch: dispatchCommand,
+      submit: submitCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),

@@ -14,6 +14,20 @@ export type Effect =
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
   | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: WorkerLaunch };
 
+/** What a worker's `worker_done` mail says. `failed` means only that the worker could not finish; the verdict goes in the text. */
+export type WorkerDone = {
+  readonly taskId: string;
+  readonly dispatchId: string;
+  readonly outcome: 'succeeded' | 'failed';
+  /** Absolute. */
+  readonly reportPath: string;
+  readonly subject: string;
+  readonly body: string;
+};
+
+/** Runs once the events are committed, also when they had been recorded before: a rerun repeats it. */
+export type AfterEffect = { readonly kind: 'orca.workerDone'; readonly done: WorkerDone };
+
 /** The ids the effects made, by effect `key` (a Run, Task or Dispatch id); a started worker's path is at `workspaceKey(key)`. */
 export type Made = ReadonlyMap<string, string>;
 
@@ -21,25 +35,26 @@ export const workspaceKey = (workerKey: string): string => `${workerKey}:workspa
 
 export type Warning = { readonly policy: string; readonly message: string; readonly fix: string };
 
+type PlanOptions = {
+  readonly effects?: readonly Effect[];
+  readonly after?: readonly AfterEffect[];
+  /** Lines to print once recorded: choices made for the caller. */
+  readonly notes?: readonly string[];
+  /** What to print as `next:` when the caller is not the Orchestrator; the Run's next step otherwise. */
+  readonly next?: string;
+};
+
 export type Decision =
-  | {
+  | (PlanOptions & {
       readonly kind: 'plan';
-      readonly effects: readonly Effect[];
       /** The events to record once the effects ran; pure, so ids an effect made can go into an event. */
       readonly record: (made: Made) => readonly NewEvent[];
-      /** Lines to print once recorded: choices made for the caller. */
-      readonly notes: readonly string[];
-    }
+    })
   | { readonly kind: 'refusal'; readonly message: string; readonly fix: string };
 
-export const plan = (
-  events: readonly NewEvent[] | ((made: Made) => readonly NewEvent[]),
-  effects: readonly Effect[] = [],
-  notes: readonly string[] = [],
-): Decision => ({
+export const plan = (events: readonly NewEvent[] | ((made: Made) => readonly NewEvent[]), options: PlanOptions = {}): Decision => ({
+  ...options,
   kind: 'plan',
-  effects,
-  notes,
   record: typeof events === 'function' ? events : () => events,
 });
 

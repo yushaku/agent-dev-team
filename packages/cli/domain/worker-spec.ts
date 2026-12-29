@@ -1,4 +1,9 @@
 // The spec a worker gets: all it needs to do one Task and hand it in. Pure text, built from what `team` recorded.
+import { changesRequested } from './state.ts';
+
+/** For a shell: as is when safe, else in single quotes. */
+const quoted = (word: string): string => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`);
+
 export type SpecInput = {
   readonly feature: string;
   readonly ticket: string;
@@ -19,10 +24,14 @@ export type Work =
   /** `from` is a commit or a branch; `report` and `commit` are of the work under review, absent when it was not reported. */
   | { readonly kind: 'review'; readonly of: string; readonly from: string; readonly report?: string; readonly commit?: string };
 
+/** What a worker may report: `review` for a role that reviews another's work, `work` for the rest. */
 const verdicts = {
   work: ['implemented', 'partial', 'blocked', 'failed'],
-  review: ['pass', "'changes requested'", 'inconclusive'],
+  review: ['pass', changesRequested, 'inconclusive'],
 };
+/** For a shell, as `--verdict` takes them. */
+export const verdictList = (kind: keyof typeof verdicts): string => verdicts[kind].map(quoted).join(', ');
+export const isVerdict = (kind: keyof typeof verdicts, verdict: string): boolean => verdicts[kind].includes(verdict);
 
 /** Inside the worker's workspace. */
 const reportFile = ({ feature, ticket, role, round }: SpecInput): string => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
@@ -54,7 +63,7 @@ Run this from this worktree, once:
 ${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role} --verdict <verdict> --report ${report} [--commit ${commit}]
 \`\`\`
 
-- \`<verdict>\` is one of: ${verdicts[review ? 'review' : 'work'].join(', ')}.
+- \`<verdict>\` is one of: ${verdictList(review ? 'review' : 'work')}.
 - \`--commit\` is ${review ? 'the commit you reviewed' : 'your last commit; leave it out when you made none'}.
 - It reports to the Orchestrator for you: do not send worker_done yourself.
 `;
@@ -80,6 +89,3 @@ function workText(work: Work): string {
     }
   }
 }
-
-/** For a shell: as is when safe, else in single quotes. */
-const quoted = (word: string): string => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`);

@@ -74,6 +74,7 @@ sequenceDiagram
         Ex->>Orca: createTask / startWorker
         Sh->>DB: append(events) trong một BEGIN IMMEDIATE ngắn
         Sh->>Ex: notify hooks (sau commit)
+        Sh->>Ex: applyAfter(Plan.after)
         Sh-->>O: warnings + "next: …"
     end
 ```
@@ -82,6 +83,12 @@ Các điểm cần giữ:
 - **Không có bước bind.** Context được tính lại ở mỗi lệnh, `runId` lấy từ event `run.started`, và mọi lệnh Orca truyền `--run`. Session mới chỉ cần gõ lệnh. Chi tiết: [orca-contract.md](orca-contract.md).
 - **Chỉ khóa store khi ghi event.** Effect có thể chạy lâu (Orca start worker), nên không giữ lock lúc đó. Hai lệnh cùng ghi một lúc thì xếp hàng (`busy_timeout`). `idem_key` chặn ghi trùng một bước; lệnh đến sau in ra những gì nó đã tạo thừa trong Orca.
 - **Hook chạy sau commit.** Hook lỗi chỉ được báo ra, không rollback lệnh.
+- **Effect `after` chạy sau hook** (`team submit` gửi `worker_done`). Lỗi thì lệnh exit 1 và event vẫn còn; chạy lại cùng lệnh thấy event đã ghi, không ghi thêm, không chạy lại hook, chỉ chạy lại `after`.
+
+### Giả định và cửa sổ crash
+
+- **Một Orchestrator, dispatch lần lượt.** `one-task-per-worktree` đọc event trước khi chạy effect, nên hai `team dispatch` chạy đồng thời đều có thể qua policy và start hai worker trong cùng một worktree. `idem_key` chỉ bắt được khi cả hai là cùng một bước.
+- **Crash giữa lúc worker start và lúc ghi event.** Worker đang chạy nhưng `team` không biết: `team status` vẫn gợi ý dispatch bước đó, và `team submit` của worker này bị refuse hoặc trả lời nhầm Task được dispatch sau. Trước khi dispatch lại, tìm worker đó bằng `orca orchestration worker-list --run <id>` và dừng nó trong Orca.
 
 ## Plan và effect
 
@@ -92,6 +99,7 @@ flowchart LR
     D["decide(snapshot, input)"] --> P{"Decision"}
     P -- "plan" --> E["effects: Effect[]<br/>git.ensureBranch, orca.createTask, orca.startWorker"]
     P -- "plan" --> V["events: NewEvent[]"]
+    P -- "plan" --> A["after: AfterEffect[]<br/>orca.workerDone, sau commit"]
     P -- "refusal" --> R["message + fix"]
     E --> X["executor: chạy lần lượt;<br/>effect sau dùng key của effect trước"]
 ```

@@ -35,10 +35,12 @@ export const init: UseCase<InitInput> = {
           data: { objective: input.objective, branch, worktree, base },
         },
       ],
-      [
-        { kind: 'git.ensureBranch', key: `branch:${branch}`, branch, base },
-        { kind: 'orca.createRun', key: 'run', objective: input.objective },
-      ],
+      {
+        effects: [
+          { kind: 'git.ensureBranch', key: `branch:${branch}`, branch, base },
+          { kind: 'orca.createRun', key: 'run', objective: input.objective },
+        ],
+      },
     );
   },
 };

@@ -1,5 +1,5 @@
 // `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the feature's one worker worktree.
-import type { ProjectConfig } from '../domain/config.ts';
+import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
 import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
@@ -17,8 +17,6 @@ const dispatchedType = 'task.dispatched';
 const taskIdField = 'orca_task_id';
 
 const ticketOf = (state: RunState, input: DispatchInput) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
-/** The role whose work `role` reviews; undefined for a role that does not review. */
-const reviewedRole = (config: ProjectConfig, role: string): string | undefined => (Object.hasOwn(config.roles, role) ? config.roles[role].reviews : undefined);
 
 type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string };
 
@@ -219,16 +217,18 @@ export const dispatch: UseCase<DispatchInput> = {
           },
         },
       ],
-      [
-        { kind: 'orca.createTask', key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
-        {
-          kind: 'orca.startWorker',
-          key: workerKey,
-          taskKey: key,
-          launch: { worktree: worktreeOf(snapshot, field(started, 'branch')), agent, ...(model && { model }), ...(effort && { effort }) },
-        },
-      ],
-      [pickNote(config, role, picked)],
+      {
+        effects: [
+          { kind: 'orca.createTask', key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
+          {
+            kind: 'orca.startWorker',
+            key: workerKey,
+            taskKey: key,
+            launch: { worktree: worktreeOf(snapshot, field(started, 'branch')), agent, ...(model && { model }), ...(effort && { effort }) },
+          },
+        ],
+        notes: [pickNote(config, role, picked)],
+      },
     );
   },
 };

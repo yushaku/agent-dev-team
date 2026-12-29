@@ -1,5 +1,5 @@
 // Orca through its CLI, as docs/orca-contract.md records it: always --environment local --json, the Run passed explicitly.
-import type { WorkerLaunch } from '../domain/plan.ts';
+import type { WorkerDone, WorkerLaunch } from '../domain/plan.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
 import type { Orca } from '../ports/orca.ts';
 import { exec } from './exec.ts';
@@ -78,6 +78,11 @@ export function orcaCli(bin: string): Orca {
       const args = ['--run', runId, '--task', taskId, ...worktreeArgs(worktree), '--agent', agent, ...flag('--model', model), ...flag('--effort', effort)];
       const result = await call(command, args);
       return { dispatchId: text(command, result, 'dispatchId'), workspace: workspacePath(text(command, result, 'workspace')) };
+    },
+    async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }: WorkerDone) {
+      // No --run: the Dispatch names the Run whose mailbox gets it.
+      const ids = ['--task-id', taskId, '--dispatch-id', dispatchId, '--report-path', reportPath];
+      await call('send', ['--type', 'worker_done', '--outcome', outcome, ...ids, '--subject', subject, '--body-file', '-'], body);
     },
   };
 }

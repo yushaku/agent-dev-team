@@ -244,6 +244,18 @@
    "col": 2,
    "attributes": [
     {
+     "name": "ticket",
+     "type": "JSON"
+    },
+    {
+     "name": "role",
+     "type": "JSON"
+    },
+    {
+     "name": "round",
+     "type": "JSON"
+    },
+    {
      "name": "orca_task_id",
      "type": "JSON"
     },

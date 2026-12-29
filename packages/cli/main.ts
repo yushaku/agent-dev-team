@@ -1,6 +1,7 @@
 // `team`: the composition root. The one file that picks real adapters for the ports.
 import { configFile } from './adapters/config-file.ts';
 import { featureFromEnv, orcaBin, skillsDir, teamBin } from './adapters/env.ts';
+import { isFile } from './adapters/files.ts';
 import { gitCli } from './adapters/git-cli.ts';
 import { noTracker, scriptHooks } from './adapters/integrations.ts';
 import { orcaCli } from './adapters/orca-cli.ts';
@@ -21,6 +22,7 @@ const deps: Deps = {
   tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
+  isFile,
   io: { out: (text) => process.stdout.write(text), err: (text) => process.stderr.write(text) },
 };
 

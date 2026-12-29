@@ -15,9 +15,9 @@ Một Run thật trông như sau (`team log` in đúng các hàng này):
 | 3 | `gate.resolved` | po | | `{"gate":"gate1","answer":"duyệt","approved":true}` |
 | 4 | `tickets.planned` | orchestrator | `tickets:csv-export:2` | `{"tickets":[{"no":1,"slug":"api","path":"01-api.md","blocked_by":[]},{"no":2,"slug":"ui","path":"02-ui.md","blocked_by":[1]}]}` |
 | 5 | `task.dispatched` | orchestrator | `task:csv-export:01:builder:1:1` | `{"ticket":"01","role":"builder","round":1,"orca_task_id":"task_ab12",…}` |
-| 6 | `report.submitted` | worker | `report:task_ab12` | `{"verdict":"implemented","commit":"8128c41","report_path":"reports/01-builder.md",…}` |
+| 6 | `report.submitted` | worker | `report:task_ab12` | `{"ticket":"01","role":"builder","round":1,"verdict":"implemented","commit":"8128c41…","report_path":"/w/csv-export/.team/csv-export/reports/01-builder-r1.md",…}` |
 | 7 | `task.dispatched` | orchestrator | `task:csv-export:01:reviewer:1:1` | `{"ticket":"01","role":"reviewer","round":1,"orca_task_id":"task_cd34",…}` |
-| 8 | `report.submitted` | worker | `report:task_cd34` | `{"verdict":"pass","report_path":"reports/02-reviewer.md",…}` |
+| 8 | `report.submitted` | worker | `report:task_cd34` | `{"ticket":"01","role":"reviewer","round":1,"verdict":"pass","report_path":"/w/csv-export/.team/csv-export/reports/01-reviewer-r1.md",…}` |
 
 Hàng 8 cho ticket 01 `pass`, nên `team next` gợi ý dispatch builder cho ticket 02 (ticket này chỉ bị chặn bởi 01).
 
@@ -81,7 +81,7 @@ Mỗi bước trong chu trình là một type:
 | `gate.opened` | `team gate open` | `gate, material` | — |
 | `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason` | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
-| `report.submitted` | worker: `team submit` | `orca_task_id, verdict, commit, report_path` | `report:<orca_task_id>` |
+| `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `run.closed` | `team close` | `merged, branch_kept` | `close:<feature>` |
 

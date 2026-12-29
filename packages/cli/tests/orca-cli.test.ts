@@ -16,7 +16,7 @@ async function withOrca(reply: unknown, work: (fake: Fake) => Promise<void>, { e
     await writeFile(join(dir, 'reply'), JSON.stringify(reply));
     await writeFile(
       bin,
-      `#!/bin/sh\nprintf '%s\\n' "$@" > '${dir}/args'\n${reads ? `[ "$2" = task-create ] && cat > '${dir}/stdin'` : ''}\ncat '${dir}/reply'\nexit ${String(exit)}\n`,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${dir}/args'\n${reads ? `case "$2" in task-create | send) cat > '${dir}/stdin' ;; esac` : ''}\ncat '${dir}/reply'\nexit ${String(exit)}\n`,
     );
     await chmod(bin, 0o755);
     const read = (name: string) => readFile(join(dir, name), 'utf8');
@@ -50,6 +50,16 @@ void test('startWorker in an existing worktree, with the model left to the agent
   withOrca(started, async ({ orca, args }) => {
     await orca.startWorker('run_1', 'task_1', { worktree: { path: '/w/f' }, agent: 'pi' });
     assert.deepEqual((await args()).slice(6), ['--worktree', 'path:/w/f', '--agent', 'pi', ...local]);
+  }));
+
+void test('workerDone settles the Task by its ids, with the body on stdin', () =>
+  withOrca({ ok: true, result: { id: 'msg_1' } }, async ({ orca, args, stdin }) => {
+    const ids = { taskId: 'task_1', dispatchId: 'ctx_1', reportPath: '/w/f/r.md' };
+    const subject = '01 reviewer r1: changes requested';
+    await orca.workerDone({ ...ids, outcome: 'succeeded', subject, body: 'Verdict: `x`\nReport: /w/f/r.md\n' });
+    assert.equal(await stdin(), 'Verdict: `x`\nReport: /w/f/r.md\n');
+    const flags = ['--task-id', 'task_1', '--dispatch-id', 'ctx_1', '--report-path', '/w/f/r.md', '--subject', subject, '--body-file', '-'];
+    assert.deepEqual(await args(), ['orchestration', 'send', '--type', 'worker_done', '--outcome', 'succeeded', ...flags, ...local]);
   }));
 
 void test('a reply without the ids is an error', async () => {

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { configFile } from '../adapters/config-file.ts';
 import { exec } from '../adapters/exec.ts';
+import { isFile } from '../adapters/files.ts';
 import { gitCli } from '../adapters/git-cli.ts';
 import { noTracker, scriptHooks } from '../adapters/integrations.ts';
 import { orcaCli } from '../adapters/orca-cli.ts';
@@ -27,6 +28,7 @@ const deps: Omit<Deps, 'cwd'> = {
   tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
+  isFile,
   io: { out: String, err: String },
 };
 

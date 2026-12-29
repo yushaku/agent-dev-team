@@ -1,4 +1,4 @@
-import type { WorkerLaunch } from '../domain/plan.ts';
+import type { WorkerDone, WorkerLaunch } from '../domain/plan.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
 
 /**
@@ -13,4 +13,6 @@ export interface Orca {
   createTask(runId: string, title: string, spec: string): Promise<string>;
   /** `workspace` is the absolute path the worker runs in. */
   startWorker(runId: string, taskId: string, launch: WorkerLaunch): Promise<{ readonly dispatchId: string; readonly workspace: string }>;
+  /** From the worker's own session: Orca settles its Task and wakes the Orchestrator. */
+  workerDone(done: WorkerDone): Promise<void>;
 }

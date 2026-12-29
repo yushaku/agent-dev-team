@@ -33,6 +33,10 @@ export type ProjectConfig = {
   readonly hooks: Readonly<Partial<Record<EventType, readonly string[]>>>;
 };
 
+/** The role whose work `role` reviews; undefined for a role that does not review. */
+export const reviewedRole = (config: ProjectConfig, role: string): string | undefined =>
+  Object.hasOwn(config.roles, role) ? config.roles[role].reviews : undefined;
+
 export const defaultConfig: ProjectConfig = {
   base: 'main',
   catalog: {},

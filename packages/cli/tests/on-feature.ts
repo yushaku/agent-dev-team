@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isFile } from '../adapters/files.ts';
 import { noTracker, scriptHooks } from '../adapters/integrations.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
@@ -40,14 +41,23 @@ export async function onFeature(work: (team: Team) => Promise<void>, { config = 
         worktree: () => Promise.resolve(dir),
         commonDir: () => Promise.resolve(join(dir, '.git')),
         branch: () => Promise.resolve('feat/f'),
+        commit: (_cwd, ref) => Promise.resolve(ref === 'none' ? undefined : `full-${ref}`),
         ensureBranch: () => Promise.resolve(),
       },
-      orca: { createRun: () => Promise.resolve('run_1'), tasks: () => Promise.resolve([]), createTask: notUsed, startWorker: notUsed, ...orca },
+      orca: {
+        createRun: () => Promise.resolve('run_1'),
+        tasks: () => Promise.resolve([]),
+        createTask: notUsed,
+        startWorker: notUsed,
+        workerDone: notUsed,
+        ...orca,
+      },
       config: { load: () => Promise.resolve({ ...defaultConfig, ...config }) },
       telemetry: noopTelemetry,
       tracker: noTracker,
       hooks: scriptHooks,
       openStore: openSqliteStore,
+      isFile,
       io: { out: (text) => out.push(text), err: (text) => err.push(text) },
     };
     await runApp(deps, argv);
