@@ -2,7 +2,7 @@
 // CLI's own domain; spans (packages/telemetry's contract, its README) only add who ran a dispatch and in which session.
 import { checkRoles, reviewedRole, type ProjectConfig } from 'team-cli/domain/config';
 import { field, type TeamEvent } from 'team-cli/domain/events';
-import { gateWaits, ticketHistory, ticketNo } from 'team-cli/domain/state';
+import { gateWaits, ticketHistory, ticketNo, untilClosed } from 'team-cli/domain/state';
 import type { Span } from 'telemetry';
 import type { Bar, Dispatch, Gate, ProjectTotals, RunDetail, RunKey, RunSummary, Ticket, Totals, Usage, UsageTotal } from './protocol.ts';
 
@@ -157,7 +157,7 @@ function runsOf({ path, config, events }: Project, spans: StoredSpan[], usageOf:
   return events
     .filter((event) => event.type === 'run.started')
     .map((started) => {
-      const own = events.filter((event) => event.feature === started.feature && event.runId === started.runId);
+      const own = [...untilClosed(events.filter((event) => event.feature === started.feature && event.runId === started.runId))];
       return toRun(path, started, own, source);
     });
 }

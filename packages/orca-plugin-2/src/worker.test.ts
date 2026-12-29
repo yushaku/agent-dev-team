@@ -285,6 +285,25 @@ for (const voiding of [planned, dispatched(4, 't1', 'builder')]) {
   });
 }
 
+void test('a gate opened and work sent out after the close, as older builds allowed, are not shown', async () => {
+  const store = await over([
+    started,
+    gate(2, 'gate.opened', 'gate2'),
+    gate(3, 'gate.resolved', 'gate2'),
+    [4, 'run.closed', {}],
+    gate(6, 'gate.opened', 'gate1'),
+    dispatched(7, 't1', 'builder'),
+  ]);
+  const detail = await store.detail();
+  assert.equal(detail?.run.running, false);
+  assert.deepEqual(
+    detail.gates.map((g) => [g.gate, since(g.startMs), since(g.endMs), g.running]),
+    [['gate2', 2, 3, false]],
+  );
+  assert.equal(detail.run.attempts, 0);
+  await store.close();
+});
+
 void test('a planned ticket with no work yet is a ticket with an empty timeline', async () => {
   const two: Step = [3, 'tickets.planned', { tickets: [{ no: 1 }, { no: 2 }] }];
   const store = await over([started, two]);

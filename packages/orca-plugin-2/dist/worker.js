@@ -7826,11 +7826,15 @@ var noFacts = (feature, checkRoles2) => ({
   reports: [],
   overrides: []
 });
+function untilClosed(events) {
+  const closed = events.findIndex(({ type }) => type === "run.closed");
+  return closed === -1 ? events : events.slice(0, closed + 1);
+}
 function gateWaits(events) {
   const open = /* @__PURE__ */ new Map();
   const ended = [];
   let facts = noFacts("", []);
-  for (const event of events) {
+  for (const event of untilClosed(events)) {
     facts = apply(facts, event);
     for (const [gate2, opened] of open) {
       if (facts.closed || facts.gates[gate2] !== "open") {
@@ -7849,14 +7853,15 @@ function gateWaits(events) {
 function ticketHistory(events, checkRoles2) {
   const last = /* @__PURE__ */ new Map();
   let facts = noFacts("", checkRoles2);
-  for (const event of events) {
+  const counted = untilClosed(events);
+  for (const event of counted) {
     facts = apply(facts, event);
     for (const ticket of facts.tickets) {
       last.set(ticket.no, ticket);
     }
   }
   const planned2 = new Set(facts.tickets.map(({ no }) => no));
-  const worked = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => ticketNo(field(event, "ticket"))));
+  const worked = new Set(counted.filter(({ type }) => type === dispatchedType).map((event) => ticketNo(field(event, "ticket"))));
   return inOrder([...last.values()].filter(({ no }) => planned2.has(no) || worked.has(no)));
 }
 function apply(facts, event) {
@@ -8057,7 +8062,7 @@ function toRun(path, started, events, source) {
 function runsOf({ path, config, events }, spans2, usageOf2, now) {
   const source = { config, spans: spans2.filter((span) => projectOf(span) === path), usageOf: usageOf2, now };
   return events.filter((event) => event.type === "run.started").map((started) => {
-    const own = events.filter((event) => event.feature === started.feature && event.runId === started.runId);
+    const own = [...untilClosed(events.filter((event) => event.feature === started.feature && event.runId === started.runId))];
     return toRun(path, started, own, source);
   });
 }

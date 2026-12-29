@@ -26,6 +26,15 @@ void test('closing the Run ends every wait', () => {
   assert.deepEqual(waits(events(opened('gate1'), ['run.closed', {}])), [['gate1', 0, 1]]);
 });
 
+void test('nothing recorded after the close, as older builds allowed, is history', () => {
+  const list = events(plan(1), ['run.closed', {}], opened('gate1'), plan(1, 2), work('02'));
+  assert.deepEqual(waits(list), []);
+  assert.deepEqual(
+    ticketHistory(list, []).map(({ no }) => no),
+    ['01'],
+  );
+});
+
 void test('the history is the current plan and the dropped tickets that had work', () => {
   const history = ticketHistory(events(plan(1, 2, 3), work('01'), plan(3, 4)), []);
   assert.deepEqual(

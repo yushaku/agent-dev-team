@@ -107,12 +107,18 @@ export type GateWait = {
   readonly ended?: TeamEvent;
 };
 
+/** The events up to the Run's close. Older builds of `team` recorded writes after it; no history counts them. */
+export function untilClosed(events: readonly TeamEvent[]): readonly TeamEvent[] {
+  const closed = events.findIndex(({ type }) => type === 'run.closed');
+  return closed === -1 ? events : events.slice(0, closed + 1);
+}
+
 /** Every time a gate waited on the PO, oldest first. A gate waits exactly as long as the fold has it open. */
 export function gateWaits(events: readonly TeamEvent[]): GateWait[] {
   const open = new Map<string, TeamEvent>();
   const ended: GateWait[] = [];
   let facts = noFacts('', []);
-  for (const event of events) {
+  for (const event of untilClosed(events)) {
     facts = apply(facts, event);
     for (const [gate, opened] of open) {
       if (facts.closed || facts.gates[gate] !== 'open') {
@@ -133,14 +139,15 @@ export function gateWaits(events: readonly TeamEvent[]): GateWait[] {
 export function ticketHistory(events: readonly TeamEvent[], checkRoles: readonly string[]): TicketState[] {
   const last = new Map<string, TicketState>();
   let facts = noFacts('', checkRoles);
-  for (const event of events) {
+  const counted = untilClosed(events);
+  for (const event of counted) {
     facts = apply(facts, event);
     for (const ticket of facts.tickets) {
       last.set(ticket.no, ticket);
     }
   }
   const planned = new Set(facts.tickets.map(({ no }) => no));
-  const worked = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => ticketNo(field(event, 'ticket'))));
+  const worked = new Set(counted.filter(({ type }) => type === dispatchedType).map((event) => ticketNo(field(event, 'ticket'))));
   return inOrder([...last.values()].filter(({ no }) => planned.has(no) || worked.has(no)));
 }
 

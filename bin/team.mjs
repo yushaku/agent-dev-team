@@ -10431,8 +10431,7 @@ function integration(state, delivery, no) {
 var closeBeforeGate2 = {
   id: "close-before-gate2",
   severity: "deny",
-  // Once the Run is closed there is nothing for a policy to protect.
-  check: ({ state }) => !state.closed && state.gates.gate2 !== "approved" ? {
+  check: ({ state }) => state.gates.gate2 !== "approved" ? {
     message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
     fix: "team next lists what comes before it"
   } : void 0
@@ -10440,9 +10439,9 @@ var closeBeforeGate2 = {
 var workerRunning = {
   id: "worker-running",
   severity: "deny",
-  check: ({ state, tasks }) => {
+  check: ({ tasks }) => {
     const running = tasks.filter(({ status: status2 }) => status2 === "dispatched");
-    return !state.closed && running.length > 0 ? {
+    return running.length > 0 ? {
       message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
     } : void 0;
@@ -10459,7 +10458,7 @@ var ticketNotIntegrated = {
   id: "ticket-not-integrated",
   severity: "deny",
   check: ({ state, delivery }) => {
-    if (state.closed || !delivery) {
+    if (!delivery) {
       return;
     }
     const unverified = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, why: delivery.head && unverifiable(state, delivery, no) })).find(({ why }) => why);
@@ -10512,15 +10511,6 @@ var close = {
       throw new Error("team close: the snapshot has no delivery");
     }
     const { branch, head, worktrees } = delivery;
-    if (state.closed) {
-      const kept = removeWorktree ? worktrees.filter(({ head: head2, error }) => head2 || error) : [];
-      const unreadable = kept.filter(({ error }) => error).map(({ path }) => path);
-      const repair = unreadable.length > 0 ? `inspect or repair ${unreadable.join(", ")}, then ` : "";
-      return kept.length > 0 ? refuse(
-        `feature "${feature}" is already closed and kept its worktrees`,
-        repair + kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(" && ")
-      ) : plan([]);
-    }
     if (!head) {
       return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
     }
@@ -11274,6 +11264,7 @@ var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.
 var scopes = /* @__PURE__ */ new Set(["team", "project"]);
 var retroAdd = {
   name: "retro add",
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, mainCheckout, teamHome: teamHome2 }, { scope, key, problem, evidence, proposal }) => {
     if (!scopes.has(scope)) {
@@ -11847,6 +11838,9 @@ function runCommand2(deps2, useCase, input, options2) {
         if (!useCase.startsRun && snapshot.state.runId === "-") {
           return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
         }
+        if (snapshot.state.closed && !useCase.takesClosedRun) {
+          return refused(deps2, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun("<new-feature>"));
+        }
         const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
         if (verdict.denied) {
           return refused(deps2, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
@@ -12303,7 +12297,7 @@ var closeCommand = buildCommand({
   },
   docs: {
     brief: "Close the Run once every passed ticket is in the feature branch; never merges into the base branch",
-    fullDescription: "Close the Run; never merges into the base branch. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
+    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
   }
 });
 var initCommand = buildCommand({

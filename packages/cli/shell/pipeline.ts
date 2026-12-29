@@ -164,6 +164,9 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
         if (!useCase.startsRun && snapshot.state.runId === '-') {
           return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
         }
+        if (snapshot.state.closed && !useCase.takesClosedRun) {
+          return refused(deps, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun('<new-feature>'));
+        }
         const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
         if (verdict.denied) {
           return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);

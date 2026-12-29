@@ -11,9 +11,8 @@ export type CloseInput = { readonly removeWorktree: boolean };
 const closeBeforeGate2: Policy<CloseInput> = {
   id: 'close-before-gate2',
   severity: 'deny',
-  // Once the Run is closed there is nothing for a policy to protect.
   check: ({ state }) =>
-    !state.closed && state.gates.gate2 !== 'approved'
+    state.gates.gate2 !== 'approved'
       ? {
           message: `the PO has not approved gate2 (it is ${'gate2' in state.gates ? state.gates.gate2 : 'not opened'})`,
           fix: 'team next lists what comes before it',
@@ -24,9 +23,9 @@ const closeBeforeGate2: Policy<CloseInput> = {
 const workerRunning: Policy<CloseInput> = {
   id: 'worker-running',
   severity: 'deny',
-  check: ({ state, tasks }) => {
+  check: ({ tasks }) => {
     const running = tasks.filter(({ status }) => status === 'dispatched');
-    return !state.closed && running.length > 0
+    return running.length > 0
       ? {
           message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(', ')}`,
           fix: 'end the turn and wait for its team submit; if that worker is gone, stop it in Orca first',
@@ -48,7 +47,7 @@ const ticketNotIntegrated: Policy<CloseInput> = {
   id: 'ticket-not-integrated',
   severity: 'deny',
   check: ({ state, delivery }) => {
-    if (state.closed || !delivery) {
+    if (!delivery) {
       return;
     }
     const unverified = state.tickets
@@ -119,17 +118,6 @@ export const close: UseCase<CloseInput> = {
       throw new Error('team close: the snapshot has no delivery');
     }
     const { branch, head, worktrees } = delivery;
-    if (state.closed) {
-      const kept = removeWorktree ? worktrees.filter(({ head, error }) => head || error) : [];
-      const unreadable = kept.filter(({ error }) => error).map(({ path }) => path);
-      const repair = unreadable.length > 0 ? `inspect or repair ${unreadable.join(', ')}, then ` : '';
-      return kept.length > 0
-        ? refuse(
-            `feature "${feature}" is already closed and kept its worktrees`,
-            repair + kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(' && '),
-          )
-        : plan([]);
-    }
     if (!head) {
       return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
     }

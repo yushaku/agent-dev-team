@@ -11,5 +11,7 @@ export type UseCase<Input> = {
   readonly readsChanges?: boolean;
   /** Runs on a feature without a Run; every other command is refused there, before its policies. */
   readonly startsRun?: boolean;
+  /** Writes to a closed Run too; every other command is refused there, before its policies. */
+  readonly takesClosedRun?: boolean;
   readonly decide: (snapshot: Snapshot, input: Input) => Decision;
 };
