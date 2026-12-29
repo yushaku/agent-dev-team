@@ -1,6 +1,7 @@
 // `team gate resolve` from argv to the recorded events, on a real store with a fake Orca and Git.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { OrcaWorker } from '../domain/snapshot.ts';
 import { onFeature, type Result, type Team } from './on-feature.ts';
 
 const api = '.scratch/tickets/01-api.md';
