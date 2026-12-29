@@ -11,7 +11,8 @@ export const configFile: ConfigSource = {
   load: async (mainCheckout) => {
     const file = join(mainCheckout, '.team', 'config.yaml');
     try {
-      return toConfig(parse(await readFile(file, 'utf8')));
+      const source = await readFile(file, 'utf8');
+      return toConfig(parse(source), roleNames(source));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return defaultConfig;
@@ -21,7 +22,15 @@ export const configFile: ConfigSource = {
   },
 };
 
-function toConfig(source: unknown): ProjectConfig {
+/** The ids under models.roles as written: a Map keeps their order, an object does not. */
+function roleNames(source: string): string[] {
+  const root: unknown = parse(source, { mapAsMap: true });
+  const models: unknown = root instanceof Map ? root.get('models') : undefined;
+  const roles: unknown = models instanceof Map ? models.get('roles') : undefined;
+  return roles instanceof Map ? [...roles.keys()].map(String) : [];
+}
+
+function toConfig(source: unknown, listed: readonly string[]): ProjectConfig {
   const root = mapping(source, 'top level');
   const models = mapping(root.models, 'models');
   const everyEntry = entries(models.catalog, 'models.catalog', catalogEntry);
@@ -55,6 +64,7 @@ function toConfig(source: unknown): ProjectConfig {
     tiers: { fast: tiers.fast.filter(isEnabled), work: tiers.work.filter(isEnabled), top: tiers.top.filter(isEnabled) },
     // The file's order first (`next` suggests its first check), then the defaults it leaves out.
     roles: { ...roles, ...defaultConfig.roles, ...roles },
+    ...(listed.length > 0 && { roleOrder: [...new Set([...listed, ...Object.keys(defaultConfig.roles)])] }),
     policies: entries(root.policies, 'policies', (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, 'hooks', texts, eventTypes),
   };

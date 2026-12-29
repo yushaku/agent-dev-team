@@ -7374,7 +7374,7 @@ import { join } from "node:path";
 var severities = ["warn", "deny", "off"];
 var tierNames = ["fast", "work", "top"];
 var reviewedRole = (config, role) => Object.hasOwn(config.roles, role) ? config.roles[role].reviews : void 0;
-var checkRoles = (config) => Object.keys(config.roles).filter((role) => reviewedRole(config, role) !== void 0);
+var checkRoles = (config) => (config.roleOrder ?? Object.keys(config.roles)).filter((role) => reviewedRole(config, role) !== void 0);
 var defaultConfig = {
   base: "main",
   catalog: {},
@@ -7405,7 +7405,8 @@ var configFile = {
   load: async (mainCheckout) => {
     const file = join(mainCheckout, ".team", "config.yaml");
     try {
-      return toConfig((0, import_yaml.parse)(await readFile(file, "utf8")));
+      const source = await readFile(file, "utf8");
+      return toConfig((0, import_yaml.parse)(source), roleNames(source));
     } catch (error) {
       if (error.code === "ENOENT") {
         return defaultConfig;
@@ -7414,18 +7415,24 @@ var configFile = {
     }
   }
 };
-function toConfig(source) {
+function roleNames(source) {
+  const root = (0, import_yaml.parse)(source, { mapAsMap: true });
+  const models = root instanceof Map ? root.get("models") : void 0;
+  const roles = models instanceof Map ? models.get("roles") : void 0;
+  return roles instanceof Map ? [...roles.keys()].map(String) : [];
+}
+function toConfig(source, listed) {
   const root = mapping(source, "top level");
   const models = mapping(root.models, "models");
   const everyEntry = entries(models.catalog, "models.catalog", catalogEntry);
   const isEnabled = (alias) => everyEntry[alias].enabled;
   const aliases = (value, key) => {
-    const listed = texts(value, key);
-    const unknown = listed.find((alias) => !Object.hasOwn(everyEntry, alias));
+    const listed2 = texts(value, key);
+    const unknown = listed2.find((alias) => !Object.hasOwn(everyEntry, alias));
     if (unknown !== void 0) {
       throw new Error(`${key}: "${unknown}" is not in models.catalog`);
     }
-    return listed;
+    return listed2;
   };
   const tiers = { ...defaultConfig.tiers, ...entries(models.tiers, "models.tiers", aliases, tierNames) };
   const role = (value, key, id) => {
@@ -7445,6 +7452,7 @@ function toConfig(source) {
     tiers: { fast: tiers.fast.filter(isEnabled), work: tiers.work.filter(isEnabled), top: tiers.top.filter(isEnabled) },
     // The file's order first (`next` suggests its first check), then the defaults it leaves out.
     roles: { ...roles, ...defaultConfig.roles, ...roles },
+    ...listed.length > 0 && { roleOrder: [.../* @__PURE__ */ new Set([...listed, ...Object.keys(defaultConfig.roles)])] },
     policies: entries(root.policies, "policies", (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, "hooks", texts, eventTypes)
   };

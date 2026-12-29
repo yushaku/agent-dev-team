@@ -27,6 +27,8 @@ export type ProjectConfig = {
   /** Aliases of `catalog`, first choice first. */
   readonly tiers: Readonly<Record<Tier, readonly string[]>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
+  /** The ids of `roles` as the file lists them; object keys would put a number-like id first. Absent without a file list. */
+  readonly roleOrder?: readonly string[];
   /** A project's own severity for a policy id; 'off' skips it. */
   readonly policies: Readonly<Record<string, Severity | 'off'>>;
   /** By event type: `tracker.sync`, `pr.draft` or a script path under `.team/scripts/`. */
@@ -38,7 +40,8 @@ export const reviewedRole = (config: ProjectConfig, role: string): string | unde
   Object.hasOwn(config.roles, role) ? config.roles[role].reviews : undefined;
 
 /** The roles that check another's work, in config order. */
-export const checkRoles = (config: ProjectConfig): readonly string[] => Object.keys(config.roles).filter((role) => reviewedRole(config, role) !== undefined);
+export const checkRoles = (config: ProjectConfig): readonly string[] =>
+  (config.roleOrder ?? Object.keys(config.roles)).filter((role) => reviewedRole(config, role) !== undefined);
 
 export const defaultConfig: ProjectConfig = {
   base: 'main',

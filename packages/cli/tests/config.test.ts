@@ -13,7 +13,10 @@ import { orcaCli } from '../adapters/orca-cli.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { checkRoles, defaultConfig, type ProjectConfig } from '../domain/config.ts';
+import type { EventType, TeamEvent } from '../domain/events.ts';
+import { nextStep } from '../domain/next.ts';
 import { pickAlias } from '../domain/pick-alias.ts';
+import { fold } from '../domain/state.ts';
 import type { Deps } from '../shell/deps.ts';
 import { runQuery } from '../shell/pipeline.ts';
 
@@ -81,6 +84,7 @@ void test('a full file, without its disabled entry', async () => {
       'support-engineer': { tier: 'fast' },
       qc: { tier: 'fast', reviews: 'builder' },
     },
+    roleOrder: 'builder support-engineer qc reviewer'.split(' '),
     policies: { 'gate-open-once': 'off', other: 'deny' },
     hooks: { 'run.closed': ['pr.draft', '.team/scripts/done'] },
   });
@@ -100,6 +104,20 @@ void test('roles keep the order of the file, omitted defaults after them', async
   const config = await load('models: {roles: {qc: {tier: fast, reviews: builder}, reviewer: {tier: top}}}');
   assert.deepEqual(Object.keys(config.roles), ['qc', 'reviewer', 'builder', 'support-engineer']);
   assert.deepEqual(checkRoles(config), ['qc', 'reviewer']);
+});
+
+void test('after a build, next names the first check of the file, also before a role named like a number', async () => {
+  const config = await load("models: {roles: {qc: {tier: fast, reviews: builder}, '2': {tier: top, reviews: builder}}}");
+  const steps: [EventType, TeamEvent['data']][] = [
+    ['run.started', {}],
+    ['gate.opened', { gate: 'gate1' }],
+    ['gate.resolved', { gate: 'gate1', approved: true }],
+    ['tickets.planned', { tickets: [{ no: 1 }] }],
+    ['task.dispatched', { ticket: '01', role: 'builder', round: 1, attempt: 1, orca_task_id: 't' }],
+    ['report.submitted', { orca_task_id: 't', verdict: 'implemented' }],
+  ];
+  const events = steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'r', actor: 'orchestrator', seq: index + 1, at: '' }));
+  assert.equal(nextStep(fold('f', events, checkRoles(config))), 'team dispatch qc --ticket 01');
 });
 
 void test('a malformed file is an error with its path and key', async () => {
