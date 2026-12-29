@@ -30,10 +30,9 @@ stateDiagram-v2
 | `planning` | chưa mở gate1 | `team gate open gate1 --material <spec>` |
 | | PO trả lại gate1 | sửa spec, rồi `team gate open gate1 --material <spec>` |
 | `gate1` | gate1 đang mở | chờ PO, rồi `team gate resolve gate1` với `--approve --ticket …` hoặc `--reject` |
-| `building` | Task của builder đang chạy | `nothing to do; end the turn` |
-| | có ticket sẵn sàng (mọi `blocked_by` đã đạt) | `team dispatch builder --ticket <no>`, mỗi ticket một dòng, số nhỏ trước |
-| `reviewing` | Task của một check role đang chạy | `nothing to do; end the turn` |
-| | report gần nhất của builder là `implemented`, chưa check nào báo | `team dispatch <check role đầu trong config> --ticket <no>` (mặc định `reviewer`; role trong YAML giữ đúng thứ tự, role mặc định không khai báo xếp sau) |
+| `building` | có ticket sẵn sàng (mọi `blocked_by` đã đạt, chưa có Task) | `team dispatch builder --ticket <no>`, mỗi ticket một dòng, số nhỏ trước |
+| | không còn việc nào ngoài các Task đang chạy | `nothing to do; end the turn` |
+| `reviewing` | report gần nhất của builder là `implemented`, chưa check nào báo | `team dispatch <check role đầu trong config> --ticket <no>` (mặc định `reviewer`; role trong YAML giữ đúng thứ tự, role mặc định không khai báo xếp sau) |
 | `fixing` | một check báo `changes requested` | `team dispatch builder --ticket <no>` |
 | `judgement` | một check hoặc builder báo verdict khác (`partial`, `blocked`, `failed`, `inconclusive`), hoặc các ticket còn lại chặn nhau | Orchestrator quyết: gửi lại, đổi phạm vi hoặc hỏi PO |
 | | PO trả lại gate2 | Orchestrator quyết: dispatch builder sửa theo câu trả lời của PO, hoặc đổi phạm vi (mở lại gate1) |
@@ -42,8 +41,8 @@ stateDiagram-v2
 | `closed` | `run.closed` | `nothing to do; end the turn` |
 
 - Check role là mọi role có `reviews` trong config. Chỉ tính verdict mới nhất của mỗi check role kể từ report gần nhất của builder (report mới của builder làm mọi verdict cũ hết hiệu lực). Report của role không phải builder hay check (vd `support-engineer`) không che build. Theo thứ tự: có `changes requested` → `fixing`; có verdict khác `pass` → `judgement`; ít nhất một check và tất cả `pass` → ticket đạt.
-- Còn Task nào đang chạy (kể cả Task của ticket đã bị plan mới bỏ) thì chỉ còn các mục `judgement` (không kèm lệnh dispatch) và dòng chờ PO của gate đang mở; dispatch, mở gate và close chờ report. Gate đang mở không bao giờ bị ẩn. Hết Task và gate1 đã duyệt thì liệt kê việc của mọi ticket theo thứ tự `judgement`, `fixing`, `reviewing`, rồi build ticket mới; stage là loại đứng đầu.
-- Mỗi lệnh đọc Orca (`domain/reconcile.ts`), không ghi event nào. Task chưa có report mà Orca báo đã kết thúc (`docs/orca-contract.md` #11) thì không còn là đang chạy: `team next` liệt kê `<no> <role>: worker ended without team submit (<status>)` kèm lệnh đọc, và lệnh dispatch lại (`attempt` tăng) khi worktree rảnh, thay cho mục thường của ticket đó. Câu hỏi và permission prompt đang chờ cũng là mục, đứng đầu danh sách.
+- Nhiều ticket chạy song song, mỗi ticket tối đa một Task. Số lệnh dispatch được liệt kê không quá số chỗ trống: `flow.max_concurrent_agents` (mặc định 3) trừ số Task đang chạy, kể cả Task của ticket đã bị plan mới bỏ. Hết chỗ thì mục `judgement` không kèm lệnh dispatch. Còn Task đang chạy thì mở gate và close chờ report; gate đang mở không bao giờ bị ẩn. Thứ tự: `judgement`, `fixing`, `reviewing`, rồi build ticket mới.
+- Mỗi lệnh đọc Orca (`domain/reconcile.ts`), không ghi event nào. Task chưa có report mà Orca báo đã kết thúc (`docs/orca-contract.md` #11) thì không còn là đang chạy: `team next` liệt kê `<no> <role>: worker ended without team submit (<status>)` kèm lệnh đọc, và lệnh dispatch lại (`attempt` tăng) khi còn chỗ trống, thay cho mục thường của ticket đó. Câu hỏi và permission prompt đang chờ cũng là mục, đứng đầu danh sách.
 - `round` của ticket bắt đầu từ 1 và tăng một lần cho mỗi vòng sửa, dù bao nhiêu check báo `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
 - Sau khi PO trả lại gate2, spec của builder kèm câu trả lời của PO, cho tới khi có `tickets.planned` mới hoặc gate2 được duyệt.
 - Report của một Task đã bị dispatch sau thay thế thì không đổi stage.
@@ -59,7 +58,7 @@ stateDiagram-v2
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
 | `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file |
-| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi feature có một worktree cho worker: lần đầu tạo, các lần sau dùng lại; `deny` khi còn Task nào của feature đang chạy (`one-task-per-worktree`) |
+| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi ticket có một worktree: lần đầu tạo `<feature>-<NN>` từ branch của feature, các lần sau dùng lại; `deny` khi ticket còn Task đang chạy (`one-task-per-ticket`) hoặc đã đủ số Task (`max-concurrent-agents`) |
 | `team submit` | `report.submitted` | worker gọi, kèm verdict; ghi event rồi gửi `worker_done` để đánh thức Orchestrator. Gửi lỗi thì exit 1, chạy lại cùng lệnh sẽ gửi lại mà không ghi thêm. Trả lời đúng Task của `--round` và `--attempt` trong spec, cả khi Task đó đã bị thay; mỗi Task nhận đúng một report |
 | `team retry <role>` | `task.dispatched` | catalog khác, giữ Task |
 | `team close` | `run.closed` | fast-forward branch của feature tới `HEAD` của worktree worker, không bao giờ merge vào base. `deny` khi gate2 chưa duyệt (`close-before-gate2`), worker còn đang chạy (`worker-running`), hoặc worktree worker đã mất (`worker-worktree-gone`). Refuse khi không fast-forward được, hoặc branch đang được checkout ở một worktree khác. `--remove-worktree` xóa worktree worker sau đó; refuse khi chạy từ trong chính worktree đó |

@@ -603,8 +603,8 @@ var require_Node = __commonJS({
         };
         const res = toJS.toJS(this, "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
     };
@@ -712,13 +712,13 @@ var require_Alias = __commonJS({
         const anchor = anchors2 && source && anchors2.get(source);
         return anchor ? anchor.count * anchor.aliasCount : 0;
       } else if (identity.isCollection(node)) {
-        let count = 0;
+        let count2 = 0;
         for (const item of node.items) {
           const c = getAliasCount(doc, item, anchors2);
-          if (c > count)
-            count = c;
+          if (c > count2)
+            count2 = c;
         }
-        return count;
+        return count2;
       } else if (identity.isPair(node)) {
         const kc = getAliasCount(doc, node.key, anchors2);
         const vc = getAliasCount(doc, node.value, anchors2);
@@ -3671,8 +3671,8 @@ var require_Document = __commonJS({
         };
         const res = toJS.toJS(this.contents, jsonArg ?? "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count);
+          for (const { count: count2, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count2);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
       /**
@@ -3749,12 +3749,12 @@ var require_errors = __commonJS({
         lineStr = prev + lineStr;
       }
       if (/[^ ]/.test(lineStr)) {
-        let count = 1;
+        let count2 = 1;
         const end = error.linePos[1];
         if (end?.line === line && end.col > col) {
-          count = Math.max(1, Math.min(end.col - col, 80 - ci));
+          count2 = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
-        const pointer = " ".repeat(ci) + "^".repeat(count);
+        const pointer = " ".repeat(ci) + "^".repeat(count2);
         error.message += `:
 
 ${lineStr}
@@ -7378,6 +7378,7 @@ var checkRoles = (config) => (config.roleOrder ?? Object.keys(config.roles)).fil
 var unlistedSkill = (role) => role === "qc" ? "qc" : `team-${role}`;
 var defaultConfig = {
   base: "main",
+  maxAgents: 3,
   catalog: {},
   tiers: { fast: [], work: [], top: [] },
   roles: {
@@ -7452,6 +7453,7 @@ function toConfig(source, listed) {
   const roles = entries(models.roles, "models.roles", role);
   return {
     base: text(mapping(root.branches, "branches").base, "branches.base") ?? defaultConfig.base,
+    maxAgents: count(mapping(root.flow, "flow").max_concurrent_agents, "flow.max_concurrent_agents") ?? defaultConfig.maxAgents,
     catalog: Object.fromEntries(
       Object.entries(everyEntry).filter(([alias]) => isEnabled(alias)).map(([alias, { entry }]) => [alias, entry])
     ),
@@ -7509,6 +7511,15 @@ function text(value, key) {
   }
   if (typeof value !== "string" || value === "") {
     throw new TypeError(`${key}: expected a non-empty string`);
+  }
+  return value;
+}
+function count(value, key) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new TypeError(`${key}: expected a whole number from 1`);
   }
   return value;
 }
@@ -10136,6 +10147,8 @@ async function run2(app2, inputs, context) {
 
 // domain/plan.ts
 var workspaceKey = (workerKey) => `${workerKey}:workspace`;
+var startCommitKey = (workerKey) => `${workerKey}:start`;
+var isStartCommit = (key) => key.endsWith(":start");
 var plan = (events, options2 = {}) => ({
   ...options2,
   kind: "plan",
@@ -10260,17 +10273,14 @@ var noFacts = (feature, checkRoles2) => ({
 });
 function fold(feature, events, checkRoles2) {
   const facts = events.reduce(apply, noFacts(feature, checkRoles2));
-  const taskOut = taskOutOf(facts.tickets, events);
-  return { ...facts, ...taskOut && { taskOut }, waiting: [], stage: stageOf(facts) };
+  return { ...facts, tasksOut: tasksOutOf(events), waiting: [], stage: stageOf(facts) };
 }
-function taskOutOf(tickets, events) {
-  const ticket = tickets.find(({ taskOut }) => taskOut);
-  if (ticket?.taskOut) {
-    return { ...ticket.taskOut, ticket: ticket.no };
-  }
-  const latest = events.findLast(({ type }) => type === dispatchedType);
-  const id = latest && field(latest, "orca_task_id");
-  return !latest || !id || events.some((event) => event.type === "report.submitted" && field(event, "orca_task_id") === id) ? void 0 : { id, role: field(latest, "role"), ticket: ticketNo(field(latest, "ticket")) };
+function tasksOutOf(events) {
+  const reported2 = new Set(events.filter(({ type }) => type === "report.submitted").map((event) => field(event, "orca_task_id")));
+  const latest = new Map(events.filter(({ type }) => type === dispatchedType).map((event) => [ticketNo(field(event, "ticket")), event]));
+  return inOrder(
+    [...latest].map(([no, event]) => ({ no, id: field(event, "orca_task_id"), role: field(event, "role") })).filter(({ id }) => id && !reported2.has(id))
+  ).map(({ no, id, role }) => ({ id, role, ticket: no }));
 }
 function apply(facts, event) {
   switch (event.type) {
@@ -10422,37 +10432,39 @@ function waitingItem(waiting, runId) {
   const who = ticket && role ? `${ticket} ${role} (${dispatchId})` : `worker ${dispatchId}`;
   return { kind: "waiting", line: `${who} ${answer(waiting, runId)}`, ...ticket && { ticket }, ...role && { role } };
 }
-var endedItems = (tickets, busy) => tickets.flatMap(({ no, lost }) => {
-  if (!lost) {
-    return [];
-  }
-  const { role, status: status2, dispatchId } = lost;
-  const retry = busy ? "the worktree is busy, start it again later" : `then: ${dispatch(role, no)}`;
+var noSlot = "no agent slot is free";
+var endedItems = (tickets, free) => tickets.flatMap(({ no, lost }) => lost ? [{ no, ...lost }] : []).map(({ no, role, status: status2, dispatchId }, index) => {
+  const retry = index < free ? `then: ${dispatch(role, no)}` : `${noSlot}, start it again later`;
   const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, ${retry}`;
-  return [{ kind: "ended", line, ticket: no, role }];
+  return { kind: "ended", line, ticket: no, role };
 });
-function nextSteps(state) {
+var sendsOut = /* @__PURE__ */ new Set(["fix", "review", "build"]);
+function nextSteps(state, maxAgents) {
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
   }
   if (state.closed) {
     return [];
   }
-  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets, state.taskOut !== void 0)];
+  const free = Math.max(0, maxAgents - state.tasksOut.length);
+  const ended = endedItems(state.tickets, free);
+  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...ended];
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
-  const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));
-  return [...fromOrca, ...state.taskOut ? rest.filter(({ kind }) => kind === "judgement") : rest, ...waiting];
+  const rest = actionable(state, free).filter(({ line }) => waiting.every((gate) => gate.line !== line));
+  const dispatches = new Set(rest.filter(({ kind }) => sendsOut.has(kind)).slice(0, Math.max(0, free - ended.length)));
+  const allowed = rest.filter((item) => sendsOut.has(item.kind) ? dispatches.has(item) : item.kind === "judgement" || state.tasksOut.length === 0);
+  return [...fromOrca, ...allowed, ...waiting];
 }
-function actionable(state) {
+function actionable(state, free) {
   if (state.gates.gate1 !== "approved") {
     return [gate1Item(state)];
   }
   if (state.gates.gate2 === "rejected") {
     const rescope = `re-scope (${openGate1})`;
-    const choice = state.taskOut ? `${rescope}; the worktree is busy, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
+    const choice = free === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
     return [{ kind: "judgement", line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
-  return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state);
+  return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state, free);
 }
 function gate1Item({ gates: gates2 }) {
   if (gates2.gate1 === "open") {
@@ -10466,26 +10478,26 @@ function gate2Item({ gates: gates2 }) {
   }
   return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>" };
 }
-function ticketItems({ tickets, checkRoles: checkRoles2, taskOut }) {
+function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut }, free) {
   const work = openWork(tickets);
   const sendOut = (kind, role, list) => (
-    // A lost ticket's own item carries its dispatch.
-    list.filter(({ lost }) => !lost).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
+    // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
+    list.filter(({ lost, taskOut }) => !lost && !taskOut).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
   );
   const items = [
     // A ticket a worker still has was already sent back.
-    ...work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, taskOut !== void 0)),
+    ...work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, free === 0)),
     ...sendOut("fix", builder, work.fix),
     ...sendOut("review", checkRoles2[0], work.review),
     ...sendOut("build", builder, work.build)
   ];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  return items.length > 0 || taskOut || tickets.some(({ lost }) => lost) ? items : [{ kind: "judgement", line: stuck }];
+  return items.length > 0 || tasksOut.length > 0 || tickets.some(({ lost }) => lost) ? items : [{ kind: "judgement", line: stuck }];
 }
 function judgement({ no, checks, build, report }, busy) {
   const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
   const others = `re-scope (${openGate1}) or ask the PO`;
-  const choice = busy ? `${others}; the worktree is busy, send back later` : `send back (${dispatch(role, no)}), ${others}`;
+  const choice = busy ? `${others}; ${noSlot}, send back later` : `send back (${dispatch(role, no)}), ${others}`;
   const line = `decide on ticket ${no} (${role}: ${verdict}): ${choice}`;
   return { kind: "judgement", line, ticket: no, role, verdict };
 }
@@ -10584,14 +10596,25 @@ ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
 var implemented = "implemented";
 var taskIdField = "orca_task_id";
 var ticketOf = (state, input) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
-var oneTaskPerWorktree = {
-  id: "one-task-per-worktree",
+var oneTaskPerTicket = {
+  id: "one-task-per-ticket",
   severity: "deny",
-  check: ({ state }) => {
-    const out = state.taskOut;
+  check: ({ state }, input) => {
+    const out = state.tasksOut.find(({ ticket }) => ticket === ticketNo(input.ticket));
     return out ? {
-      message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the feature's worktree corrupt it`,
+      message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the ticket's worktree corrupt it`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
+    } : void 0;
+  }
+};
+var maxConcurrentAgents = {
+  id: "max-concurrent-agents",
+  severity: "deny",
+  check: ({ state, config }, input) => {
+    const others = state.tasksOut.filter(({ ticket }) => ticket !== ticketNo(input.ticket)).length;
+    return others >= config.maxAgents ? {
+      message: `workers out: ${String(others)}, the limit is ${String(config.maxAgents)} (flow.max_concurrent_agents)`,
+      fix: "end the turn and wait for a team submit"
     } : void 0;
   }
 };
@@ -10632,35 +10655,18 @@ var reviewWithoutBuild = {
 };
 var planOf = (events) => events.findLast(({ type }) => type === "tickets.planned")?.data.tickets ?? [];
 var dispatchesOf = (events, no) => events.filter((event) => event.type === dispatchedType && ticketNo(field(event, "ticket")) === no);
-function checkedBuilds({ reports, checkRoles: checkRoles2 }) {
-  const latest = /* @__PURE__ */ new Map();
-  const builds = /* @__PURE__ */ new Set();
-  const newBuild = (ticket, commit) => ({ ticket, commit, checks: /* @__PURE__ */ new Map(), verdicts: /* @__PURE__ */ new Map() });
-  for (const report of reports) {
-    const { ticket, role, verdict } = report;
-    if (role === builder) {
-      latest.set(ticket, newBuild(ticket, report.commit));
-    } else if (checkRoles2.includes(role)) {
-      const build = latest.get(ticket) ?? newBuild(ticket, "");
-      latest.set(ticket, build);
-      build.verdicts.set(role, verdict);
-      if (verdict === "pass" || verdict === changesRequested) {
-        builds.add(build);
-        build.checks.set(role, report);
-      }
+function settledChecks({ reports, checkRoles: checkRoles2 }, no) {
+  let build = /* @__PURE__ */ new Map();
+  let settled = build;
+  for (const report of reports.filter(({ ticket }) => ticket === no)) {
+    if (report.role === builder) {
+      build = /* @__PURE__ */ new Map();
+    } else if (checkRoles2.includes(report.role) && (report.verdict === "pass" || report.verdict === changesRequested)) {
+      build.set(report.role, report);
+      settled = build;
     }
   }
-  return [...builds];
-}
-var passesOf = (builds) => builds.filter(({ verdicts: verdicts2 }) => allPass(Object.fromEntries(verdicts2))).map(({ ticket, commit, checks }) => {
-  const reports = [...checks.values()];
-  return { ticket, commit: reports.findLast((report) => report.commit)?.commit ?? commit, seq: Math.max(...reports.map(({ seq }) => seq)) };
-}).toSorted((a, b) => a.seq - b.seq);
-function reviewFrom({ state, events }, no, built) {
-  const passes = passesOf(checkedBuilds(state));
-  const ownPass = passes.findLast(({ ticket, seq }) => ticket === no && built !== void 0 && seq < built.seq);
-  const began = dispatchesOf(events, no).find(({ seq }) => seq > (ownPass?.seq ?? 0))?.seq ?? Infinity;
-  return passes.filter(({ seq }) => seq < began).map(({ commit }) => commit).findLast(Boolean);
+  return [...settled.values()];
 }
 function rejectionOf(events) {
   const last = events.findLast((event) => event.type === "tickets.planned" || event.type === "gate.resolved" && field(event, "gate") === "gate2");
@@ -10674,20 +10680,20 @@ function workOf(snapshot, role, no) {
     return {
       kind: "review",
       of: reviewed,
-      from: reviewFrom(snapshot, no, built) ?? snapshot.state.base,
+      // The ticket's own branch: from where its worktree started.
+      from: dispatchesOf(snapshot.events, no).map((event) => field(event, "start_commit")).find(Boolean) ?? snapshot.state.base,
       ...built?.path && { report: built.path },
       ...built?.commit && { commit: built.commit }
     };
   }
-  const settled = checkedBuilds(snapshot.state).findLast(({ ticket }) => ticket === no);
-  const asked = [...settled?.checks.values() ?? []].filter(({ verdict }) => verdict === changesRequested).map(({ path }) => path);
+  const asked = settledChecks(snapshot.state, no).filter(({ verdict }) => verdict === changesRequested).map(({ path }) => path);
   const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
   return reviews.length > 0 || poAnswer ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
-function worktreeOf({ state, events }) {
-  const path = workerWorktree(events);
-  return path ? { path } : { newChild: state.feature, baseBranch: state.branch };
+function worktreeOf({ state, events }, no) {
+  const path = workerWorktree(dispatchesOf(events, no));
+  return path ? { path } : { newChild: `${state.feature}-${no}`, baseBranch: state.branch };
 }
 function pickNote(config, role, { alias, tier, fallback }) {
   const why = tier ? `tier ${tier}` : "--catalog";
@@ -10696,7 +10702,7 @@ function pickNote(config, role, { alias, tier, fallback }) {
 var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
 var dispatch2 = {
   name: "dispatch",
-  policies: [oneTaskPerWorktree, ticketBlocked, reviewWithoutBuild],
+  policies: [oneTaskPerTicket, maxConcurrentAgents, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
     const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
     const { feature, runId } = state;
@@ -10751,7 +10757,8 @@ var dispatch2 = {
             catalog: alias,
             ...tier && { tier },
             ...fallback && { fallback },
-            workspace: made.get(workspaceKey(workerKey))
+            workspace: made.get(workspaceKey(workerKey)),
+            ...made.has(startCommitKey(workerKey)) && { start_commit: made.get(startCommitKey(workerKey)) }
           }
         }
       ],
@@ -10762,7 +10769,7 @@ var dispatch2 = {
             kind: "orca.startWorker",
             key: workerKey,
             taskKey: key,
-            launch: { worktree: worktreeOf(snapshot), agent, ...model && { model }, ...effort && { effort } }
+            launch: { worktree: worktreeOf(snapshot, no), agent, ...model && { model }, ...effort && { effort } }
           }
         ],
         notes: [pickNote(config, role, picked)]
@@ -10915,16 +10922,16 @@ var log = ({ events }) => events;
 var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
 
 // usecases/next.ts
-var next = ({ state }) => nextSteps(state);
+var next = ({ state, config }) => nextSteps(state, config.maxAgents);
 
 // usecases/status.ts
-var status = ({ state, tasks }) => ({
+var status = ({ state, tasks, config }) => ({
   feature: state.feature,
   runId: state.runId,
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextSteps(state)
+  next: nextSteps(state, config.maxAgents)
 });
 
 // domain/policy.ts
@@ -10990,11 +10997,8 @@ function waitingOf(events, { workers, questions, prompts }) {
 }
 function reconcile(state, events, view) {
   const tickets = state.tickets.map((ticket) => reconcileTicket(ticket, events, view));
-  const { taskOut, ...rest } = state;
-  const out = tickets.find((ticket) => ticket.taskOut);
-  const dropped = taskOut && !endOf(taskOut.id, view) ? taskOut : void 0;
-  const stillOut = out?.taskOut ? { ...out.taskOut, ticket: out.no } : dropped;
-  const next2 = { ...rest, tickets, ...stillOut && { taskOut: stillOut }, waiting: waitingOf(events, view) };
+  const tasksOut = state.tasksOut.filter(({ id }) => !endOf(id, view));
+  const next2 = { ...state, tickets, tasksOut, waiting: waitingOf(events, view) };
   return { ...next2, stage: stageOf(next2) };
 }
 
@@ -11109,6 +11113,10 @@ async function applyOne(deps2, context, runId, effect, made) {
       const { dispatchId, workspace } = await deps2.orca.startWorker(runId, taskId, effect.launch);
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
+      const head = "newChild" in effect.launch.worktree ? await deps2.git.commit(workspace, "HEAD") : void 0;
+      if (head) {
+        made.set(startCommitKey(effect.key), head);
+      }
       return;
     }
     case "git.moveBranch": {
@@ -11226,7 +11234,7 @@ function runCommand2(deps2, useCase, input, options2) {
       return 1;
     }
     const { next: next2 } = outcome.decision;
-    deps2.io.out(next2 === void 0 ? itemLines(nextSteps(outcome.after)) : `next: ${next2}
+    deps2.io.out(next2 === void 0 ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents)) : `next: ${next2}
 `);
     return 0;
   });
@@ -11263,7 +11271,8 @@ function printRecorded(deps2, { warnings, recorded, existing, made, decision }) 
     deps2.io.out("no change: already recorded\n");
   }
   if (existing.length > 0 && made.size > 0) {
-    deps2.io.err(`team: another call did this step first; what this one made is not recorded: ${[...made.values()].join(", ")}
+    const stray = [...made].filter(([key]) => !isStartCommit(key)).map(([, id]) => id);
+    deps2.io.err(`team: another call did this step first; what this one made is not recorded: ${stray.join(", ")}
   fix: stop it in Orca
 `);
   }

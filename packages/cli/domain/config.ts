@@ -31,6 +31,8 @@ export type ProjectConfig = {
   readonly roles: Readonly<Record<string, RoleSpec>>;
   /** The ids of `roles` as the file lists them; object keys would put a number-like id first. Absent without a file list. */
   readonly roleOrder?: readonly string[];
+  /** How many Tasks of a Run may be out at once (`flow.max_concurrent_agents`). */
+  readonly maxAgents: number;
   /** A project's own severity for a policy id; 'off' skips it. */
   readonly policies: Readonly<Record<string, Severity | 'off'>>;
   /** By event type: `tracker.sync`, `pr.draft` or a script path under `.team/scripts/`. */
@@ -50,6 +52,7 @@ export const unlistedSkill = (role: string): string => (role === 'qc' ? 'qc' : `
 
 export const defaultConfig: ProjectConfig = {
   base: 'main',
+  maxAgents: 3,
   catalog: {},
   tiers: { fast: [], work: [], top: [] },
   roles: {

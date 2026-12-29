@@ -41,7 +41,7 @@ const decideFor = (ticket: string, role: string, verdict: string) =>
   `decide on ticket ${ticket} (${role}: ${verdict}): send back (team dispatch ${role} --ticket ${ticket}), re-scope (${openGate1}) or ask the PO`;
 
 const decideBusy = (ticket: string, role: string, verdict: string) =>
-  `decide on ticket ${ticket} (${role}: ${verdict}): re-scope (${openGate1}) or ask the PO; the worktree is busy, send back later`;
+  `decide on ticket ${ticket} (${role}: ${verdict}): re-scope (${openGate1}) or ask the PO; no agent slot is free, send back later`;
 
 const run = (...steps: Step[]) =>
   fold(
@@ -54,9 +54,9 @@ const run = (...steps: Step[]) =>
 const approved = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 2, blocked_by: [1] })];
 const oneTicket = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 })];
 
-function expectStep(steps: Step[], stage: string, next: string) {
+function expectStep(steps: Step[], stage: string, next: string, maxAgents = 3) {
   const state = run(...steps);
-  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state)) }, { stage, next: `${next}\n` });
+  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state, maxAgents)) }, { stage, next: `${next}\n` });
 }
 
 void test('planning until gate1 opens, then the PO answers', () => {
@@ -141,13 +141,14 @@ void test('a gate opened while a Task is out still waits for the PO', () => {
   expectStep([...approved, ...built('01'), sent('reviewer', '01'), opened('gate1')], 'reviewing', askGate1);
 });
 
-void test('with parallel tickets: wait while any Task is out, then decide, fix, review, build', () => {
+void test('with parallel tickets: fill the free slots while Tasks are out; decide, fix, review, build', () => {
   const start = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 2 }, { no: 3 }, { no: 4 })];
   const reviewing = [...start, ...built('03')];
   const fixing = [...reviewing, ...built('02'), ...reviewed(changes, '02')];
-  expectStep([...reviewing, sent('builder', '02')], 'building', endTurn);
-  expectStep(reviewing, 'reviewing', [review('03'), build('01'), build('02'), build('04')].join('\n'));
-  expectStep(fixing, 'fixing', [build('02'), review('03'), build('01'), build('04')].join('\n'));
+  expectStep([...reviewing, sent('builder', '02')], 'building', [review('03'), build('01')].join('\n'), 3);
+  expectStep([...reviewing, sent('builder', '02')], 'building', endTurn, 1);
+  expectStep(reviewing, 'reviewing', [review('03'), build('01'), build('02'), build('04')].join('\n'), 4);
+  expectStep(fixing, 'fixing', [build('02'), review('03'), build('01'), build('04')].join('\n'), 4);
   assert.equal(run(...fixing, sent('builder', '04'), report('blocked', 'builder', '04')).stage, 'judgement');
 });
 
@@ -232,16 +233,17 @@ void test('every actionable ticket is listed: judgement, then fix, review, build
     sent('builder', '04'),
     report('blocked', 'builder', '04'),
   ];
-  assert.deepEqual(nextSteps(run(...steps)), [
+  assert.deepEqual(nextSteps(run(...steps), 4), [
     { kind: 'judgement', line: decideFor('04', 'builder', 'blocked'), ticket: '04', role: 'builder', verdict: 'blocked' },
     { kind: 'fix', line: build('03'), ticket: '03', role: 'builder' },
     { kind: 'review', line: review('02'), ticket: '02', role: 'reviewer' },
     { kind: 'build', line: build('01'), ticket: '01', role: 'builder' },
   ]);
-  // One worker worktree: nothing else can start until the Task out reports, but the decision can be taken.
-  expectStep([...steps, sent('builder', '01')], 'building', decideBusy('04', 'builder', 'blocked'));
-  // A ticket already sent back is no longer to decide.
-  expectStep([...steps, sent('builder', '04', 1, 2)], 'building', endTurn);
+  // No free slot: nothing else can start, but the decision can be taken.
+  expectStep([...steps, sent('builder', '01')], 'building', decideBusy('04', 'builder', 'blocked'), 1);
+  // A ticket with a worker out is offered for nothing; the free slots go to the others in the same order.
+  expectStep([...steps, sent('builder', '04', 1, 2)], 'building', `${build('03')}\n${review('02')}`, 3);
+  expectStep([...steps, sent('builder', '03', 2)], 'building', `${decideFor('04', 'builder', 'blocked')}\n${review('02')}\n${build('01')}`);
 });
 
 void test('while a Task is out, a rejected gate2 can still be decided', () => {
@@ -249,7 +251,8 @@ void test('while a Task is out, a rejected gate2 can still be decided', () => {
   expectStep(
     steps,
     'building',
-    "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); the worktree is busy, dispatch fixes later",
+    "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); no agent slot is free, dispatch fixes later",
+    1,
   );
 });
 

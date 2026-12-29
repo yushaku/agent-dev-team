@@ -57,11 +57,7 @@ function waitingOf(events: readonly TeamEvent[], { workers, questions, prompts }
 
 export function reconcile(state: RunState, events: readonly TeamEvent[], view: OrcaView): RunState {
   const tickets = state.tickets.map((ticket) => reconcileTicket(ticket, events, view));
-  const { taskOut, ...rest } = state;
-  const out = tickets.find((ticket) => ticket.taskOut);
-  // Else the latest dispatch of a ticket a new plan dropped, unless it ended too.
-  const dropped = taskOut && !endOf(taskOut.id, view) ? taskOut : undefined;
-  const stillOut = out?.taskOut ? { ...out.taskOut, ticket: out.no } : dropped;
-  const next = { ...rest, tickets, ...(stillOut && { taskOut: stillOut }), waiting: waitingOf(events, view) };
+  const tasksOut = state.tasksOut.filter(({ id }) => !endOf(id, view));
+  const next = { ...state, tickets, tasksOut, waiting: waitingOf(events, view) };
   return { ...next, stage: stageOf(next) };
 }

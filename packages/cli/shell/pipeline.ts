@@ -4,7 +4,7 @@
 import { checkRoles } from '../domain/config.ts';
 import type { NewEvent } from '../domain/events.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
-import type { Decision, Made, Warning } from '../domain/plan.ts';
+import { type Decision, isStartCommit, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { reconcile } from '../domain/reconcile.ts';
 import { shapeErrors } from '../domain/event-data.ts';
@@ -118,7 +118,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       return 1;
     }
     const { next } = outcome.decision;
-    deps.io.out(next === undefined ? itemLines(nextSteps(outcome.after)) : `next: ${next}\n`);
+    deps.io.out(next === undefined ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents)) : `next: ${next}\n`);
     return 0;
   });
 }
@@ -154,7 +154,8 @@ function printRecorded(deps: Deps, { warnings, recorded, existing, made, decisio
   }
   if (existing.length > 0 && made.size > 0) {
     // Another call recorded the step while this one's effects ran.
-    deps.io.err(`team: another call did this step first; what this one made is not recorded: ${[...made.values()].join(', ')}\n  fix: stop it in Orca\n`);
+    const stray = [...made].filter(([key]) => !isStartCommit(key)).map(([, id]) => id);
+    deps.io.err(`team: another call did this step first; what this one made is not recorded: ${stray.join(', ')}\n  fix: stop it in Orca\n`);
   }
   for (const note of existing.length > 0 ? [] : (decision.notes ?? [])) {
     deps.io.out(`${note}\n`);

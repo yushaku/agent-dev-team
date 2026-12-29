@@ -9,7 +9,7 @@ Take one objective from request to delivery. Plan with the PO using Matt Pocock'
 
 ## Fixed rules
 
-- **`team` for state:** Run, worker worktree, Tasks, rounds, gates and close go through `team`. Order comes from `team next`; write commands and `team status` print the same list.
+- **`team` for state:** Run, ticket worktrees, Tasks, rounds, gates and close go through `team`. Order comes from `team next`; write commands and `team status` print the same list.
 - **`team dispatch` writes the worker's spec** from the ticket and the reports. What a worker must know goes in the ticket file before you dispatch.
 - **Matt skills for planning** (below). Load them by absolute path `$AGENT_SKILLS_DIR/<name>/SKILL.md` (default `~/.agents/skills`).
 - **PO owns** scope and business rules, Gate 1 (spec + tickets), Gate 2 (delivery), merge into the base branch, deploy and anything posted to clients. Approval is an explicit PO answer.
@@ -22,7 +22,7 @@ Take one objective from request to delivery. Plan with the PO using Matt Pocock'
 | Plan | `grill-with-docs` (loads `grilling`, `domain-modeling`) → `to-spec` → `to-tickets`. Pass config `matt.glossary`, `matt.adr`, `matt.tracker`; skip `setup-matt-pocock-skills`. |
 | Other | raw issue or external PR: `triage`; architecture scan on PO request: `improve-codebase-architecture` |
 
-Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.md` with `Blocked by:`. Commit glossary and ADR changes on the feature branch before the first dispatch, so workers start from them; then leave that branch checked out nowhere, or `team close` cannot move it. A small, fully specified change can skip the grill and get one ticket.
+Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.md` with `Blocked by:`. Commit glossary and ADR changes on the feature branch before the first dispatch, so workers start from them; then leave that branch checked out nowhere, or `team close` cannot move it. A small, fully specified change can skip the grill and get one ticket. Tickets without `Blocked by:` are built at the same time, each on its own branch: give two tickets that change the same code an order.
 
 ## Flow
 
@@ -45,7 +45,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 
 ## Defaults (change them when the job needs it)
 
-- One Builder, one Reviewer; research is a subagent call, not a role. Add a Support Engineer for read-only investigation. Workers run one at a time in the feature's one worktree.
+- One Builder, one Reviewer; research is a subagent call, not a role. Add a Support Engineer for read-only investigation.
 - A fix round answers the review's findings; new ideas become later tickets.
 - You read reports, config and `.team/` artifacts; workers read code and full logs.
 - Need Orca beyond `team` (browser, DEV terminal, relocating coordination): load `orca-cli`.

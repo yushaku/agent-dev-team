@@ -11,11 +11,11 @@ export type StatusView = {
   readonly next: readonly Item[];
 };
 
-export const status = ({ state, tasks }: Snapshot): StatusView => ({
+export const status = ({ state, tasks, config }: Snapshot): StatusView => ({
   feature: state.feature,
   runId: state.runId,
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextSteps(state),
+  next: nextSteps(state, config.maxAgents),
 });

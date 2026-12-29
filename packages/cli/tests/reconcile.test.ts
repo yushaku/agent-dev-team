@@ -9,6 +9,8 @@ type Seen = { tasks: OrcaTask[]; workers: OrcaWorker[]; questions: OrcaQuestion[
 const nothing = 'nothing to do; end the turn\n';
 const read = 'orca orchestration worker-read --dispatch ctx_1';
 const ended = (status: string): string => `01 builder: worker ended without team submit (${status}); read: ${read}, then: team dispatch builder --ticket 01\n`;
+// One agent slot, so a second Task out fills it.
+const maxAgents = 1;
 const task = (status: OrcaTask['status']): OrcaTask => ({ id: 'task_1', status, title: '01 builder r1: api' });
 const worker = (state: string, ...attention: string[]): OrcaWorker => ({ taskId: 'task_1', dispatchId: 'ctx_1', state, attention });
 const prompt = (id: string, approvable = false): OrcaPrompt => ({ id, dispatchId: 'ctx_1', title: 'Allow Bash?', approvable });
@@ -31,7 +33,8 @@ function onBuild(body: (run: Team & { readonly seen: Seen }) => Promise<void>, b
     startWorker: (_run: string, taskId: string) => Promise.resolve({ dispatchId: taskId.replace('task', 'ctx'), workspace: '/w/f' }),
   };
   const catalog = { 'claude-work': { agent: 'claude' } };
-  const config = { catalog, tiers: { fast: [], work: ['claude-work'], top: ['claude-work'] } };
+  const config = { maxAgents, catalog, tiers: { fast: [], work: ['claude-work'], top: ['claude-work'] } };
+  const git = { commit: () => Promise.resolve('c0') };
   return onFeature(
     async (run) => {
       await run.team('gate', 'open', 'gate1', '--material', 'm.md');
@@ -40,7 +43,7 @@ function onBuild(body: (run: Team & { readonly seen: Seen }) => Promise<void>, b
       during = beforeTasks && (() => beforeTasks(run));
       await body({ ...run, seen });
     },
-    { config, orca },
+    { config, orca, git },
   );
 }
 
@@ -119,7 +122,7 @@ void test('every open prompt is listed, and approve is offered only when Orca of
     assert.doesNotMatch(older, /approve/);
   }));
 
-void test('an ended ticket is offered for dispatch only once the worktree is free', () =>
+void test('an ended ticket is offered for dispatch only once an agent slot is free', () =>
   onBuild(async (run) => {
     run.seen.tasks = [task('failed')];
     await run.record({
@@ -127,7 +130,7 @@ void test('an ended ticket is offered for dispatch only once the worktree is fre
       data: { ticket: '02', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_2', dispatch_id: 'ctx_2', catalog: 'c', workspace: '/w/f' },
     });
     run.seen.tasks = [task('failed'), { id: 'task_2', status: 'dispatched', title: '02' }];
-    assert.equal(await listed(run), `01 builder: worker ended without team submit (failed); read: ${read}, the worktree is busy, start it again later\n`);
+    assert.equal(await listed(run), `01 builder: worker ended without team submit (failed); read: ${read}, no agent slot is free, start it again later\n`);
     await run.record({ type: 'report.submitted', idemKey: 'report:task_2', data: { orca_task_id: 'task_2', verdict: 'partial', report_path: 'r.md' } });
     assert.match(await listed(run), /, then: team dispatch builder --ticket 01\n/);
   }));

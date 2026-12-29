@@ -58,7 +58,7 @@ compliance: []               # e.g. [gdpr], [appi], [vn-pdpl]; its skills go in 
 perf_notes: <path>           # optional perf ledger for the Reviewer's perf check
 human_only: []               # steps agents only list for the PO, e.g. ["on-device testing"]
 flow:
-  max_concurrent_agents: 3
+  max_concurrent_agents: 3   # Tasks of a Run out at once, one per ticket
 docs:
   legacy: []                 # existing docs kept read-only
   html: on                   # render docs/diagrams/*.html; off = markdown only

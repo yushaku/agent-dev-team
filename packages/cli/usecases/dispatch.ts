@@ -1,8 +1,8 @@
-// `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the feature's one worker worktree.
+// `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the ticket's own worktree.
 import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
 import { type Picked, pickAlias } from '../domain/pick-alias.ts';
-import { plan, refuse, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
+import { plan, refuse, startCommitKey, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
 import {
@@ -27,16 +27,31 @@ const taskIdField = 'orca_task_id';
 
 const ticketOf = (state: RunState, input: DispatchInput) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
 
-/** The feature has one worker worktree. */
-const oneTaskPerWorktree: Policy<DispatchInput> = {
-  id: 'one-task-per-worktree',
+/** A ticket has one worktree. */
+const oneTaskPerTicket: Policy<DispatchInput> = {
+  id: 'one-task-per-ticket',
   severity: 'deny',
-  check: ({ state }) => {
-    const out = state.taskOut;
+  check: ({ state }, input) => {
+    const out = state.tasksOut.find(({ ticket }) => ticket === ticketNo(input.ticket));
     return out
       ? {
-          message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the feature's worktree corrupt it`,
+          message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the ticket's worktree corrupt it`,
           fix: 'end the turn and wait for its team submit; if that worker is gone, stop it in Orca first',
+        }
+      : undefined;
+  },
+};
+
+const maxConcurrentAgents: Policy<DispatchInput> = {
+  id: 'max-concurrent-agents',
+  severity: 'deny',
+  check: ({ state, config }, input) => {
+    // A second Task of this ticket takes the first one's slot; `one-task-per-ticket` is about that.
+    const others = state.tasksOut.filter(({ ticket }) => ticket !== ticketNo(input.ticket)).length;
+    return others >= config.maxAgents
+      ? {
+          message: `workers out: ${String(others)}, the limit is ${String(config.maxAgents)} (flow.max_concurrent_agents)`,
+          fix: 'end the turn and wait for a team submit',
         }
       : undefined;
   },
@@ -90,53 +105,19 @@ const planOf = (events: readonly TeamEvent[]): readonly PlannedTicket[] =>
 const dispatchesOf = (events: readonly TeamEvent[], no: string): readonly TeamEvent[] =>
   events.filter((event) => event.type === dispatchedType && ticketNo(field(event, 'ticket')) === no);
 
-/** One build of a ticket: what each check last settled on it, and each check's latest verdict of any kind. */
-type Build = { readonly ticket: string; readonly commit: string; readonly checks: Map<string, Report>; readonly verdicts: Map<string, string> };
-
-/** The reports split at each builder report, oldest first; builds no check settled are left out. */
-function checkedBuilds({ reports, checkRoles }: RunState): readonly Build[] {
-  const latest = new Map<string, Build>();
-  const builds = new Set<Build>();
-  const newBuild = (ticket: string, commit: string): Build => ({ ticket, commit, checks: new Map(), verdicts: new Map() });
-  for (const report of reports) {
-    const { ticket, role, verdict } = report;
-    if (role === builder) {
-      latest.set(ticket, newBuild(ticket, report.commit));
-    } else if (checkRoles.includes(role)) {
-      const build = latest.get(ticket) ?? newBuild(ticket, '');
-      latest.set(ticket, build);
-      build.verdicts.set(role, verdict);
-      if (verdict === 'pass' || verdict === changesRequested) {
-        builds.add(build);
-        build.checks.set(role, report);
-      }
+/** What the checks settled (pass or changes requested) on the ticket's latest build that any of them settled. */
+function settledChecks({ reports, checkRoles }: RunState, no: string): readonly Report[] {
+  let build = new Map<string, Report>();
+  let settled = build;
+  for (const report of reports.filter(({ ticket }) => ticket === no)) {
+    if (report.role === builder) {
+      build = new Map();
+    } else if (checkRoles.includes(report.role) && (report.verdict === 'pass' || report.verdict === changesRequested)) {
+      build.set(report.role, report);
+      settled = build;
     }
   }
-  return [...builds];
-}
-
-/** A passed build: the commit its checks covered (their `--commit`, else the build's) and when the last of them passed. */
-const passesOf = (builds: readonly Build[]) =>
-  builds
-    .filter(({ verdicts }) => allPass(Object.fromEntries(verdicts)))
-    .map(({ ticket, commit, checks }) => {
-      const reports = [...checks.values()];
-      return { ticket, commit: reports.findLast((report) => report.commit)?.commit ?? commit, seq: Math.max(...reports.map(({ seq }) => seq)) };
-    })
-    .toSorted((a, b) => a.seq - b.seq);
-
-/**
- * Where the work under review starts: at the last commit that passed before this ticket's work began, whichever ticket it was of.
- * Work on a ticket that had passed begins again after that pass. Undefined when nothing passed before.
- */
-function reviewFrom({ state, events }: Snapshot, no: string, built: Report | undefined): string | undefined {
-  const passes = passesOf(checkedBuilds(state));
-  const ownPass = passes.findLast(({ ticket, seq }) => ticket === no && built !== undefined && seq < built.seq);
-  const began = dispatchesOf(events, no).find(({ seq }) => seq > (ownPass?.seq ?? 0))?.seq ?? Infinity;
-  return passes
-    .filter(({ seq }) => seq < began)
-    .map(({ commit }) => commit)
-    .findLast(Boolean);
+  return [...settled.values()];
 }
 
 /** What the PO said when gate 2 was rejected, until a new plan or an approval; undefined otherwise. */
@@ -154,23 +135,28 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
     return {
       kind: 'review',
       of: reviewed,
-      from: reviewFrom(snapshot, no, built) ?? snapshot.state.base,
+      // The ticket's own branch: from where its worktree started.
+      from:
+        dispatchesOf(snapshot.events, no)
+          .map((event) => field(event, 'start_commit'))
+          .find(Boolean) ?? snapshot.state.base,
       ...(built?.path && { report: built.path }),
       ...(built?.commit && { commit: built.commit }),
     };
   }
   // The last build a check settled, so a retry in a fix round still finds its reviews, and work after a pass does not.
-  const settled = checkedBuilds(snapshot.state).findLast(({ ticket }) => ticket === no);
-  const asked = [...(settled?.checks.values() ?? [])].filter(({ verdict }) => verdict === changesRequested).map(({ path }) => path);
+  const asked = settledChecks(snapshot.state, no)
+    .filter(({ verdict }) => verdict === changesRequested)
+    .map(({ path }) => path);
   const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : undefined;
   return reviews.length > 0 || poAnswer ? { kind: 'fix', reports: reviews, ...(poAnswer && { poAnswer }) } : { kind: 'ticket' };
 }
 
-/** The worktree of the feature's earlier Tasks, else a new one off the feature branch. */
-function worktreeOf({ state, events }: Snapshot): WorkerLaunch['worktree'] {
-  const path = workerWorktree(events);
-  return path ? { path } : { newChild: state.feature, baseBranch: state.branch };
+/** The worktree of the ticket's earlier Tasks, else a new one off the feature branch. */
+function worktreeOf({ state, events }: Snapshot, no: string): WorkerLaunch['worktree'] {
+  const path = workerWorktree(dispatchesOf(events, no));
+  return path ? { path } : { newChild: `${state.feature}-${no}`, baseBranch: state.branch };
 }
 
 function pickNote(config: ProjectConfig, role: string, { alias, tier, fallback }: Picked): string {
@@ -182,7 +168,7 @@ const absolute = (root: string, path: string): string => (path.startsWith('/') ?
 
 export const dispatch: UseCase<DispatchInput> = {
   name: 'dispatch',
-  policies: [oneTaskPerWorktree, ticketBlocked, reviewWithoutBuild],
+  policies: [oneTaskPerTicket, maxConcurrentAgents, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
     const { state, events, config, mainCheckout, skillsDir, teamBin } = snapshot;
     const { feature, runId } = state;
@@ -238,6 +224,7 @@ export const dispatch: UseCase<DispatchInput> = {
             ...(tier && { tier }),
             ...(fallback && { fallback }),
             workspace: made.get(workspaceKey(workerKey)),
+            ...(made.has(startCommitKey(workerKey)) && { start_commit: made.get(startCommitKey(workerKey)) }),
           },
         },
       ],
@@ -248,7 +235,7 @@ export const dispatch: UseCase<DispatchInput> = {
             kind: 'orca.startWorker',
             key: workerKey,
             taskKey: key,
-            launch: { worktree: worktreeOf(snapshot), agent, ...(model && { model }), ...(effort && { effort }) },
+            launch: { worktree: worktreeOf(snapshot, no), agent, ...(model && { model }), ...(effort && { effort }) },
           },
         ],
         notes: [pickNote(config, role, picked)],

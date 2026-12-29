@@ -65,8 +65,8 @@ export type Waiting = { readonly dispatchId: string; readonly ticket?: string; r
 
 export type RunState = Facts & {
   readonly stage: Stage;
-  /** The Task a worker of the feature still has: it occupies the one worker worktree. */
-  readonly taskOut?: TaskOut;
+  /** The Tasks workers of the feature still have, in ticket order, also of tickets a new plan dropped. */
+  readonly tasksOut: readonly TaskOut[];
   /** Filled from Orca (domain/reconcile.ts); the events alone have none. */
   readonly waiting: readonly Waiting[];
 };
@@ -89,21 +89,16 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
 /** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
 export function fold(feature: string, events: readonly TeamEvent[], checkRoles: readonly string[]): RunState {
   const facts = events.reduce(apply, noFacts(feature, checkRoles));
-  const taskOut = taskOutOf(facts.tickets, events);
-  return { ...facts, ...(taskOut && { taskOut }), waiting: [], stage: stageOf(facts) };
+  return { ...facts, tasksOut: tasksOutOf(events), waiting: [], stage: stageOf(facts) };
 }
 
-/** The latest dispatch counts too when a new plan dropped its ticket. */
-function taskOutOf(tickets: readonly TicketState[], events: readonly TeamEvent[]): TaskOut | undefined {
-  const ticket = tickets.find(({ taskOut }) => taskOut);
-  if (ticket?.taskOut) {
-    return { ...ticket.taskOut, ticket: ticket.no };
-  }
-  const latest = events.findLast(({ type }) => type === dispatchedType);
-  const id = latest && field(latest, 'orca_task_id');
-  return !latest || !id || events.some((event) => event.type === 'report.submitted' && field(event, 'orca_task_id') === id)
-    ? undefined
-    : { id, role: field(latest, 'role'), ticket: ticketNo(field(latest, 'ticket')) };
+/** Each ticket's latest dispatch that has no report. */
+function tasksOutOf(events: readonly TeamEvent[]): TaskOut[] {
+  const reported = new Set(events.filter(({ type }) => type === 'report.submitted').map((event) => field(event, 'orca_task_id')));
+  const latest = new Map(events.filter(({ type }) => type === dispatchedType).map((event) => [ticketNo(field(event, 'ticket')), event]));
+  return inOrder(
+    [...latest].map(([no, event]) => ({ no, id: field(event, 'orca_task_id'), role: field(event, 'role') })).filter(({ id }) => id && !reported.has(id)),
+  ).map(({ no, id, role }) => ({ id, role, ticket: no }));
 }
 
 function apply(facts: Facts, event: TeamEvent): Facts {
@@ -141,7 +136,8 @@ const withoutGate2 = (gates: Facts['gates']): Facts['gates'] => Object.fromEntri
 /** `tickets.planned` numbers tickets 1, 2; `task.dispatched` names them '01', '02'. */
 export const ticketNo = (no: number | string): string => String(no).padStart(2, '0');
 
-const inOrder = (tickets: readonly TicketState[]): TicketState[] => tickets.toSorted((a, b) => a.no.localeCompare(b.no, 'en', { numeric: true }));
+const inOrder = <T extends { readonly no: string }>(tickets: readonly T[]): T[] =>
+  tickets.toSorted((a, b) => a.no.localeCompare(b.no, 'en', { numeric: true }));
 
 /** The new plan replaces the old one; a ticket in both keeps its progress. */
 function planned(tickets: readonly TicketState[], event: TeamEvent): TicketState[] {
@@ -191,7 +187,7 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   };
 }
 
-/** The one worktree the feature's workers run in; undefined when nothing was dispatched. */
+/** The worktree of the latest dispatch in `events`; undefined when there is none. */
 export const workerWorktree = (events: readonly TeamEvent[]): string | undefined =>
   events
     .filter(({ type }) => type === dispatchedType)

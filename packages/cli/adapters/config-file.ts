@@ -57,6 +57,7 @@ function toConfig(source: unknown, listed: readonly string[]): ProjectConfig {
   const roles = entries(models.roles, 'models.roles', role);
   return {
     base: text(mapping(root.branches, 'branches').base, 'branches.base') ?? defaultConfig.base,
+    maxAgents: count(mapping(root.flow, 'flow').max_concurrent_agents, 'flow.max_concurrent_agents') ?? defaultConfig.maxAgents,
     catalog: Object.fromEntries(
       Object.entries(everyEntry)
         .filter(([alias]) => isEnabled(alias))
@@ -122,6 +123,16 @@ function text(value: unknown, key: string): string | undefined {
   }
   if (typeof value !== 'string' || value === '') {
     throw new TypeError(`${key}: expected a non-empty string`);
+  }
+  return value;
+}
+
+function count(value: unknown, key: string): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new TypeError(`${key}: expected a whole number from 1`);
   }
   return value;
 }

@@ -76,6 +76,7 @@ hooks:
 void test('a full file, without its disabled entry', async () => {
   assert.deepEqual(await load(full), {
     base: 'develop',
+    maxAgents: 3,
     catalog: { quick: { agent: 'codex', model: 'm1', effort: 'low' }, plain: { agent: 'pi' }, deep: { agent: 'claude', model: 'm2' } },
     tiers: { fast: ['quick', 'plain'], work: ['quick', 'plain', 'deep'], top: ['deep'] },
     roles: {
@@ -100,6 +101,13 @@ void test('defaults for a missing file, an empty one and missing keys', async ()
   });
 });
 
+void test('flow.max_concurrent_agents is read, and must be a positive whole number', async () => {
+  assert.equal((await load('flow: {max_concurrent_agents: 5}')).maxAgents, 5);
+  assert.equal((await load('flow: {}')).maxAgents, 3);
+  const refused = (bad: string) => assert.rejects(load(`flow: {max_concurrent_agents: ${bad}}`), /flow\.max_concurrent_agents: expected a whole number from 1/);
+  await Promise.all(['0', '1.5', 'many'].map((bad) => refused(bad)));
+});
+
 void test('roles keep the order of the file, omitted defaults after them', async () => {
   const config = await load('models: {roles: {qc: {tier: fast, reviews: builder}, reviewer: {tier: top}}}');
   assert.deepEqual(Object.keys(config.roles), ['qc', 'reviewer', 'builder', 'support-engineer']);
@@ -118,7 +126,7 @@ void test('after a build, next names the first check of the file, also before a 
   ];
   const events = steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'r', actor: 'orchestrator', seq: index + 1, at: '' }));
   assert.deepEqual(
-    nextSteps(fold('f', events, checkRoles(config))).map(({ line }) => line),
+    nextSteps(fold('f', events, checkRoles(config)), config.maxAgents).map(({ line }) => line),
     ['team dispatch qc --ticket 01'],
   );
 });

@@ -28,7 +28,7 @@ flowchart TD
 
 ## Quy tắc chọn severity
 
-- `deny` chỉ dùng khi đi tiếp sẽ hỏng Run hoặc worktree, ví dụ close khi worker vẫn đang ghi vào worktree, hoặc dispatch khi feature còn một Task đang chạy (`one-task-per-worktree`: cả feature dùng chung một worktree).
+- `deny` chỉ dùng khi đi tiếp sẽ hỏng Run hoặc worktree, ví dụ close khi worker vẫn đang ghi vào worktree, hoặc dispatch khi ticket còn một Task đang chạy (`one-task-per-ticket`: mỗi ticket có một worktree) hay đã đủ `flow.max_concurrent_agents` Task (`max-concurrent-agents`).
 - Còn lại là `warn`. Mọi ca thật trong [problems.md](problems.md) (gate1 chưa có Task, reviewer cùng tier, accept khi có Task local-test) đều là `warn`.
 - Dự án tự nới hoặc siết trong `.team/config.yaml`:
 

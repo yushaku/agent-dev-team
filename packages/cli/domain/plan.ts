@@ -31,10 +31,16 @@ export type WorkerDone = {
 /** Runs once the events are committed, also when they had been recorded before: a rerun repeats it. */
 export type AfterEffect = { readonly kind: 'orca.workerDone'; readonly done: WorkerDone };
 
-/** The ids the effects made, by effect `key` (a Run, Task or Dispatch id); a started worker's path is at `workspaceKey(key)`. */
+/**
+ * The ids the effects made, by effect `key` (a Run, Task or Dispatch id); a started worker's path is at `workspaceKey(key)`,
+ * and the commit a new worktree started at is at `startCommitKey(key)`.
+ */
 export type Made = ReadonlyMap<string, string>;
 
 export const workspaceKey = (workerKey: string): string => `${workerKey}:workspace`;
+export const startCommitKey = (workerKey: string): string => `${workerKey}:start`;
+/** A commit is read, not made: nothing to clean up in Orca. */
+export const isStartCommit = (key: string): boolean => key.endsWith(':start');
 
 export type Warning = { readonly policy: string; readonly message: string; readonly fix: string };
 
