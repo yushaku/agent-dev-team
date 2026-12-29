@@ -6,6 +6,8 @@ import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
 import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
+import { inboxLines, inboxList } from '../usecases/inbox-list.ts';
+import { inboxTriage, type TriageInput } from '../usecases/inbox-triage.ts';
 import { integrate } from '../usecases/integrate.ts';
 import { log, logLine } from '../usecases/log.ts';
 import { retroAdd, type RetroAddInput } from '../usecases/retro-add.ts';
@@ -13,7 +15,7 @@ import { findingLines, retroList } from '../usecases/retro-list.ts';
 import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
-import { readEvents, refused, runCommand, runQuery, runQueryAll } from './pipeline.ts';
+import { readEvents, readInbox, refused, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
 import { runSubmit, type SubmitFlags } from './submit.ts';
 
 type AppContext = CommandContext & { readonly deps: Deps };
@@ -142,7 +144,8 @@ const retroAddCommand = buildCommand<RetroAddFlags, [], AppContext>({
     brief: "Record a retro finding for the feature's Run, open or closed",
     fullDescription:
       "Record a retro finding (event retro.finding) for the feature's Run; a closed Run needs --feature unless it is on the current branch. " +
-      'The same finding again is recorded once. Refused on another scope, a key that is not a lowercase slug, an empty text, or a feature without a Run.',
+      'The same finding again is recorded once. A team-scoped one also goes to the team inbox (team inbox); when that store cannot be written ' +
+      'the finding stays recorded and a rerun delivers it. Refused on another scope, a key that is not a lowercase slug, an empty text, or a feature without a Run.',
   },
 });
 
@@ -165,6 +168,46 @@ const retroListCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [
     flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every feature of this repo; refused with --feature', optional: true, withNegated: false } },
   },
   docs: { brief: 'Retro findings grouped by key, most frequent first' },
+});
+
+const inboxListCommand = buildCommand<{ readonly json?: boolean }, [], AppContext>({
+  func(flags) {
+    return reported(this, async () => {
+      const items = inboxList(await readInbox(this.deps));
+      this.deps.io.out(flags.json ? `${JSON.stringify(items)}\n` : inboxLines(items));
+      return 0;
+    });
+  },
+  parameters: { flags: { json: queryFlags.json } },
+  docs: {
+    brief: 'Team-scoped findings of every project, grouped by key, most frequent first',
+    fullDescription:
+      "List the team repo's inbox ($AGENT_TEAM_HOME, default ~/.agents/teams): team-scoped retro findings of every project, grouped by key, " +
+      'most frequent first. An item is open, triaged (a feature takes it) or handled (that Run is closed); declined ones are left out.',
+  },
+});
+
+type TriageFlags = { readonly feature?: string; readonly decline?: boolean; readonly because?: string };
+
+const inboxTriageCommand = buildCommand<TriageFlags, [string], AppContext>({
+  func({ feature, decline = false, because }, key) {
+    const input: TriageInput = { key, feature, decline, because };
+    return reported(this, () => runInbox(this.deps, 'inbox triage', (items) => inboxTriage(items, input)));
+  },
+  parameters: {
+    flags: {
+      feature: { kind: 'parsed', parse: String, brief: 'The feature of the team repo that handles it', optional: true },
+      decline: { kind: 'boolean', brief: 'Close it: nothing will be done', optional: true, withNegated: false },
+      because: { kind: 'parsed', parse: String, brief: 'With --decline: why', optional: true },
+    },
+    positional: { kind: 'tuple', parameters: [{ brief: 'A key team inbox lists', parse: String, placeholder: 'key' }] },
+  },
+  docs: {
+    brief: 'Give an inbox item to a feature, or decline it',
+    fullDescription:
+      'Record what happens to an inbox item; the latest triage of a key counts. ' +
+      'Refused on an unknown key, on both or neither of --feature and --decline, and on --decline without --because.',
+  },
 });
 
 const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string }, [string], AppContext>({
@@ -323,6 +366,12 @@ const app = buildApplication(
       next: nextCommand,
       log: logCommand,
       retro: buildRouteMap({ routes: { add: retroAddCommand, list: retroListCommand }, docs: { brief: 'Retro findings' } }),
+      // `team inbox` alone lists.
+      inbox: buildRouteMap({
+        routes: { list: inboxListCommand, triage: inboxTriageCommand },
+        defaultCommand: 'list',
+        docs: { brief: 'Feedback for the team repo' },
+      }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),
     },
     docs: { brief: 'team: run a dev team Run through Orca' },

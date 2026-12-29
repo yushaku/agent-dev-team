@@ -14,6 +14,8 @@ export type Deps = {
   /** What a worker's spec names: how to call `team`, and where the role skills are. */
   readonly teamBin: string;
   readonly skillsDir: string;
+  /** The team repo's main checkout. */
+  readonly teamHome: string;
   readonly git: Git;
   readonly orca: Orca;
   readonly config: ConfigSource;
@@ -22,5 +24,6 @@ export type Deps = {
   readonly hooks: (cwd: string) => HookRunner;
   readonly openStore: (path: string) => EventStore;
   readonly isFile: (path: string) => Promise<boolean>;
+  readonly isDirectory: (path: string) => Promise<boolean>;
   readonly io: Output;
 };

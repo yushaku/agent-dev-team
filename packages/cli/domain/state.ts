@@ -152,8 +152,10 @@ function apply(facts: Facts, event: TeamEvent): Facts {
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };
     }
-    // Read by `team retro list` alone: the Run goes on as before.
-    case 'retro.finding': {
+    // Findings and the team repo's inbox (domain/inbox.ts): the Run goes on as before.
+    case 'retro.finding':
+    case 'feedback.received':
+    case 'feedback.triaged': {
       return facts;
     }
     case 'run.closed': {

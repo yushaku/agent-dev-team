@@ -86,6 +86,8 @@ Mỗi bước trong chu trình là một type:
 | `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit đã pass của ticket, được merge) | `integrate:<feature>:<ticket>:<số lần đã ghi trước đó>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `retro.finding` | `team retro add` (Run đang mở hoặc đã close) | `scope` (`team` hoặc `project`), `key, problem, evidence, proposal` | `retro:<feature>:<JSON của data>`: ghi lại y hệt thì không tính thêm |
+| `feedback.received` | `team retro add --scope team` từ project khác team repo, ghi vào store của team repo (`$AGENT_TEAM_HOME`), feature `@inbox` (không phải slug, nên không Run nào trùng tên), run `-` | `key, problem, evidence, proposal, source: {project, feature, run_id}` | `feedback:<JSON của data>` |
+| `feedback.triaged` | `team inbox triage` (store của team repo, feature `@inbox`) | `key`, và `feature` hoặc `because` (decline) | — |
 | `run.closed` | `team close` | `merged` (luôn `false`: PO merge vào base), `branch, commit` (đầu branch của feature sau khi close, id đầy đủ), `worktree_removed` | `close:<feature>` |
 
 ## Chu trình đọc gì

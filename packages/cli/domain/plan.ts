@@ -44,7 +44,10 @@ export type WorkerDone = {
 };
 
 /** Runs once the events are committed, also when they had been recorded before: a rerun repeats it. */
-export type AfterEffect = { readonly kind: 'orca.workerDone'; readonly done: WorkerDone };
+export type AfterEffect =
+  | { readonly kind: 'orca.workerDone'; readonly done: WorkerDone }
+  /** Into the team repo's store; its `idemKey` keeps a rerun from counting twice. */
+  | { readonly kind: 'inbox.receive'; readonly event: NewEvent };
 
 /**
  * The ids the effects made, by effect `key` (a Run, Task or Dispatch id); a started worker's path is at `workspaceKey(key)`,

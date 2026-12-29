@@ -87,6 +87,8 @@ export type Snapshot = {
   readonly worktree: string;
   /** Planned ticket paths are relative to it. */
   readonly mainCheckout: string;
+  /** The team repo's main checkout: its store holds the inbox. */
+  readonly teamHome: string;
   readonly branch: string;
   readonly config: ProjectConfig;
   /** The absolute path of the running CLI, for a worker to call. */

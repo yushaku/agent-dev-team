@@ -7,3 +7,11 @@ export async function isFile(path: string): Promise<boolean> {
     return false;
   }
 }
+
+export async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
