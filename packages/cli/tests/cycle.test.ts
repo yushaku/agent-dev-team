@@ -109,6 +109,13 @@ void test('a retry replaces the Task: only its report counts', () => {
   expectStep([...retried, report('implemented', 'builder', '01', 1, 2)], 'reviewing', review('01'));
 });
 
+void test('a Task that is out comes before an open gate', () => {
+  const reopened = [...approved, sent('builder', '01'), opened('gate1')];
+  expectStep(reopened, 'building', endTurn);
+  expectStep([...reopened, report('implemented', 'builder', '01')], 'gate1', 'wait for the PO, then: team gate resolve gate1 --answer "<answer>"');
+  expectStep([...approved, ...built('01'), sent('reviewer', '01'), opened('gate1')], 'reviewing', endTurn);
+});
+
 void test('with parallel tickets: wait while any Task is out, then decide, fix, review, build', () => {
   const start = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 }, { no: 2 }, { no: 3 }, { no: 4 })];
   const reviewing = [...start, ...built('03')];

@@ -91,7 +91,7 @@ Mỗi bước trong chu trình là một type:
 |---|---|
 | Feature này có Run chưa | `run.started` |
 | Ticket nào còn lại, cái nào bị chặn | `tickets.planned` trừ đi các ticket đã có `report.submitted` với verdict `pass` |
-| Ticket đang ở round mấy | Đếm `task.dispatched` của ticket |
+| Ticket đang ở round mấy | Trường `round` của `task.dispatched` gần nhất của ticket |
 | Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
 | Lần trước dùng catalog nào | `task.dispatched` trước đó |
 | Còn worker đang chạy không | Orca |

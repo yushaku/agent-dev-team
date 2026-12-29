@@ -38,12 +38,12 @@ stateDiagram-v2
 | `closing` | gate2 đã trả lời | `team close` |
 | `closed` | `run.closed` | `-` |
 
-- Nhiều ticket song song: còn Task nào đang chạy thì chờ. Hết Task thì theo thứ tự `judgement`, `fixing`, `reviewing`, rồi mới build ticket mới.
+- Còn Task nào đang chạy thì chờ, kể cả khi một gate đang mở. Hết Task và không có gate1 đang mở thì theo thứ tự `judgement`, `fixing`, `reviewing`, rồi mới build ticket mới.
 - `round` của ticket bắt đầu từ 1 và tăng khi có `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
 - Report của một Task đã bị dispatch sau thay thế thì không đổi stage.
 - Dispatch sau gate2 làm câu trả lời gate2 cũ hết hiệu lực.
 - Mỗi lệnh ghi in ra `next: …`. `team status` cũng in ra dòng này.
-- Bảng "Report → Command" trong `skills/orchestrator/SKILL.md` là phần cơ học và đã nằm trong `next.ts`. Skill chỉ cần giữ ô **judgement**, tức các ca cần con người phán đoán: gửi lại, đổi phạm vi, hoặc hỏi PO.
+- Bảng "Report → Command" trong `skills/orchestrator/SKILL.md` là phần cơ học và sẽ chuyển sang `team next`. Khi đó skill chỉ giữ các ca **judgement**, tức các ca cần con người phán đoán: gửi lại, đổi phạm vi, hoặc hỏi PO.
 
 ## Lệnh tối thiểu (theo tần suất trong retro)
 

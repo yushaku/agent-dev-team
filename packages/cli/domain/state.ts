@@ -126,6 +126,11 @@ function positionOf({ closed, gates, tickets }: Facts): Position {
   if (closed) {
     return { stage: 'closed' };
   }
+  // Before any gate: the Orchestrator has nothing to do until the worker reports.
+  const out = tickets.find(({ taskOut }) => taskOut);
+  if (out) {
+    return { stage: out.taskOut?.role === 'reviewer' ? 'reviewing' : 'building', ticket: out };
+  }
   // Gate 1 resolved without a ticket list: the PO sent the plan back.
   if (gates.gate1 !== 'resolved' || tickets.length === 0) {
     return { stage: gates.gate1 === 'open' ? 'gate1' : 'planning' };
@@ -133,12 +138,8 @@ function positionOf({ closed, gates, tickets }: Facts): Position {
   return ticketPosition(tickets) ?? { stage: gates.gate2 === 'resolved' ? 'closing' : 'gate2' };
 }
 
-/** Wait for a Task that is out; then decide, fix and review what was started; then start a ticket. Undefined when every ticket passed. */
+/** With no Task out: decide, fix and review what was started, then start a ticket. Undefined when every ticket passed. */
 function ticketPosition(tickets: readonly TicketState[]): Position | undefined {
-  const out = tickets.find(({ taskOut }) => taskOut);
-  if (out) {
-    return { stage: out.taskOut?.role === 'reviewer' ? 'reviewing' : 'building', ticket: out };
-  }
   const left = tickets.filter((ticket) => !passed(ticket));
   if (left.length === 0) {
     return undefined;

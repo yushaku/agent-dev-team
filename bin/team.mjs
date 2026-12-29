@@ -2732,16 +2732,16 @@ function positionOf({ closed, gates: gates2, tickets }) {
   if (closed) {
     return { stage: "closed" };
   }
+  const out = tickets.find(({ taskOut }) => taskOut);
+  if (out) {
+    return { stage: out.taskOut?.role === "reviewer" ? "reviewing" : "building", ticket: out };
+  }
   if (gates2.gate1 !== "resolved" || tickets.length === 0) {
     return { stage: gates2.gate1 === "open" ? "gate1" : "planning" };
   }
   return ticketPosition(tickets) ?? { stage: gates2.gate2 === "resolved" ? "closing" : "gate2" };
 }
 function ticketPosition(tickets) {
-  const out = tickets.find(({ taskOut }) => taskOut);
-  if (out) {
-    return { stage: out.taskOut?.role === "reviewer" ? "reviewing" : "building", ticket: out };
-  }
   const left = tickets.filter((ticket) => !passed(ticket));
   if (left.length === 0) {
     return void 0;
