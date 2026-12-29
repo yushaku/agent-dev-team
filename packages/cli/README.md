@@ -23,7 +23,7 @@
 - **The store lives in the shared git dir** (`$(git rev-parse --git-common-dir)/team/team.db`): every worktree reaches it, git never tracks it.
 - **No session state.** `shell/context.ts` works out worktree and feature on every call; the Run comes from the feature's `run.started` event. Every Orca call passes `--run` and never `run-use`. What Orca does and returns: `docs/orca-contract.md`; rerun its spike before changing `adapters/orca-cli.ts`.
 - **Policy, not refusal.** Order and choice rules are `Policy` with `warn`; `deny` only where going on corrupts the Run or a worktree, and `--override <id> --because` records `policy.overridden`. A project sets severities in `.team/config.yaml` (`policies:`).
-- **Effects are idempotent** by `key`: applying a Plan twice reuses what the first made.
+- **Repeats are stopped by events.** Orca creates a new Run or Task on every call, so `decide` must see from the events that a step is done; Git effects reuse what exists. An effect's `key` names what it made for later effects and for the event.
 - **Integrations are hooks** on events (`hooks:` in config): the tracker, PR drafts and `.team/scripts/*` run after the commit; a failing hook is reported, never undoes the command.
 - **Telemetry observes only.** No decision reads it; unset `OTEL_EXPORTER_OTLP_ENDPOINT` means the no-op adapter. Each event stores the trace id.
 

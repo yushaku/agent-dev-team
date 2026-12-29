@@ -72,7 +72,7 @@ sequenceDiagram
     else
         Sh->>Dom: decide(snapshot, input) → Plan
         Sh->>Ex: applyEffects(Plan.effects)
-        Ex->>Orca: ensureTask / dispatch (idempotent theo key)
+        Ex->>Orca: createTask / startWorker
         Sh->>DB: append(events) rồi COMMIT
         Sh->>Ex: notify hooks (sau commit)
         Sh-->>O: warnings + "next: …"
@@ -91,13 +91,13 @@ Các điểm cần giữ:
 ```mermaid
 flowchart LR
     D["decide(snapshot, input)"] --> P{"Decision"}
-    P -- "plan" --> E["effects: Effect[]<br/>git.ensureBranch, orca.ensureTask, orca.dispatch"]
+    P -- "plan" --> E["effects: Effect[]<br/>git.ensureBranch, orca.createTask, orca.startWorker"]
     P -- "plan" --> V["events: NewEvent[]"]
     P -- "refusal" --> R["message + fix"]
     E --> X["executor: chạy lần lượt;<br/>effect sau dùng key của effect trước"]
 ```
 
-Mỗi effect có `key` mô tả thứ nó tạo, ví dụ `task:<feature>:<ticket>:<role>:<round>`. Adapter dùng lại thứ đã tồn tại có cùng key. Vì vậy chạy lại sau lỗi là an toàn, và `init --branch` dùng lại branch có sẵn thay vì tạo `-2`.
+Mỗi effect có `key` mô tả thứ nó tạo, ví dụ `task:<feature>:<ticket>:<role>:<round>`. Effect sau tìm id của effect trước qua key. Effect Git dùng lại thứ đã có: `init --branch` dùng lại branch có sẵn thay vì tạo `-2`. Orca không có key để dùng lại, nên mỗi lần gọi tạo một Run hoặc Task mới; event đã ghi và policy chặn việc gọi lặp. Nếu `worker-start` lỗi thì không event nào được ghi, Task vừa tạo nằm lại trong Orca, và lỗi in ra id cùng cách khôi phục của Orca.
 
 Chỗ mơ hồ được giải bằng quy tắc có thứ tự, không refuse. Ví dụ chọn alias (`domain/pick-alias.ts`): `--catalog`, rồi alias đầu tiên của tier (ưu tiên `prefer` của role). Tier là `--tier`, rồi tier mặc định của role, rồi tier đầu tiên có alias theo thứ tự `work`, `top`, `fast`. Riêng `--tier` chỉ vào tier rỗng thì refuse, vì đó là lựa chọn rõ ràng của người gọi. Lệnh in ra lựa chọn đã dùng.
 

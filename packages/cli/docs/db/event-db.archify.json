@@ -217,6 +217,14 @@
      "type": "JSON"
     },
     {
+     "name": "fallback",
+     "type": "JSON"
+    },
+    {
+     "name": "workspace",
+     "type": "JSON"
+    },
+    {
      "name": "retry_reason",
      "type": "JSON"
     },

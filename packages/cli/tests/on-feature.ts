@@ -1,0 +1,75 @@
+// A feature on a real store, with a fake Git and Orca: what the command tests run on.
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { noTracker, scriptHooks } from '../adapters/integrations.ts';
+import { openSqliteStore } from '../adapters/sqlite-store.ts';
+import { noopTelemetry } from '../adapters/telemetry-noop.ts';
+import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
+import type { NewEvent, TeamEvent } from '../domain/events.ts';
+import type { Orca } from '../ports/orca.ts';
+import { runApp } from '../shell/app.ts';
+import type { Deps } from '../shell/deps.ts';
+
+export type Result = { readonly code: number; readonly out: string; readonly err: string };
+export type Team = {
+  /** The main checkout. */
+  readonly dir: string;
+  /** Runs one command line. */
+  readonly team: (...argv: string[]) => Promise<Result>;
+  /** Appends an event a command that does not exist yet would record; returns the feature's events. */
+  readonly record: (...events: Pick<NewEvent, 'type' | 'data'>[]) => Promise<readonly TeamEvent[]>;
+};
+
+type Options = { readonly config?: Partial<ProjectConfig>; readonly orca?: Partial<Orca> };
+
+/** A feature `f` after `team init`. */
+export async function onFeature(work: (team: Team) => Promise<void>, { config = {}, orca = {} }: Options = {}): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
+  const notUsed = () => Promise.reject(new Error('not used'));
+  const team: Team['team'] = async (...argv) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const deps: Deps = {
+      cwd: dir,
+      featureFromEnv: 'f',
+      teamBin: '/bin/team',
+      skillsDir: '/skills',
+      git: {
+        worktree: () => Promise.resolve(dir),
+        commonDir: () => Promise.resolve(join(dir, '.git')),
+        branch: () => Promise.resolve('feat/f'),
+        ensureBranch: () => Promise.resolve(),
+      },
+      orca: { createRun: () => Promise.resolve('run_1'), tasks: () => Promise.resolve([]), createTask: notUsed, startWorker: notUsed, ...orca },
+      config: { load: () => Promise.resolve({ ...defaultConfig, ...config }) },
+      telemetry: noopTelemetry,
+      tracker: noTracker,
+      hooks: scriptHooks,
+      openStore: openSqliteStore,
+      io: { out: (text) => out.push(text), err: (text) => err.push(text) },
+    };
+    await runApp(deps, argv);
+    const code = Number(process.exitCode ?? 0);
+    process.exitCode = 0;
+    return { code, out: out.join(''), err: err.join('') };
+  };
+  const record: Team['record'] = async (...events) => {
+    const store = openSqliteStore(join(dir, '.git', 'team', 'team.db'));
+    try {
+      return await store.transaction((tx) => {
+        tx.append(events.map((event) => ({ ...event, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator' })));
+        return Promise.resolve(tx.read('f'));
+      });
+    } finally {
+      store.close();
+    }
+  };
+  try {
+    assert.equal((await team('init', 'f', '--objective', 'o')).code, 0);
+    await work({ dir, team, record });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+}

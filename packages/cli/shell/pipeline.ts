@@ -29,7 +29,9 @@ async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (l
       const events = tx.read(context.feature);
       const state = fold(context.feature, events);
       const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.mainCheckout)]);
-      return work({ context, snapshot: { state, events, tasks, worktree: context.worktree, branch: context.branch, config }, tx });
+      const { worktree, mainCheckout, branch } = context;
+      const { teamBin, skillsDir } = deps;
+      return work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin, skillsDir }, tx });
     });
   } finally {
     store.close();
@@ -66,13 +68,13 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       }
       const recorded = tx.append(toRecord);
       const after = fold(context.feature, tx.read(context.feature));
-      return { context, snapshot, recorded, after, warnings: verdict.warnings };
+      return { context, snapshot, recorded, after, warnings: verdict.warnings, notes: decision.notes };
     });
     if (typeof outcome === 'number') {
       return outcome;
     }
     await notify(deps, outcome.context, outcome.snapshot.config, outcome.recorded);
-    printDone(deps, outcome.warnings, outcome.recorded, nextStep(outcome.after));
+    printDone(deps, outcome, nextStep(outcome.after));
     return 0;
   });
 }
@@ -91,7 +93,9 @@ const overrideEvent = (context: Context, runId: string, command: string, policy:
   data: { policy, because, command },
 });
 
-function printDone(deps: Deps, warnings: readonly Warning[], recorded: readonly TeamEvent[], next: string): void {
+type Done = { readonly warnings: readonly Warning[]; readonly recorded: readonly TeamEvent[]; readonly notes: readonly string[] };
+
+function printDone(deps: Deps, { warnings, recorded, notes }: Done, next: string): void {
   for (const warning of warnings) {
     deps.io.err(`team: warning [${warning.policy}] ${warning.message}\n  fix: ${warning.fix}\n`);
   }
@@ -100,6 +104,9 @@ function printDone(deps: Deps, warnings: readonly Warning[], recorded: readonly 
   }
   if (recorded.length === 0) {
     deps.io.out('no change: already recorded\n');
+  }
+  for (const note of notes) {
+    deps.io.out(`${note}\n`);
   }
   deps.io.out(`next: ${next}\n`);
 }

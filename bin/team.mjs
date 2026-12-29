@@ -1002,14 +1002,14 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text2, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text3, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
-        return text2;
+        return text3;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
       const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
-      if (text2.length <= endStep)
-        return text2;
+      if (text3.length <= endStep)
+        return text3;
       const folds = [];
       const escapedFolds = {};
       let end = lineWidth - indent.length;
@@ -1026,14 +1026,14 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text2, i, indent.length);
+        i = consumeMoreIndentedLines(text3, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
-      for (let ch; ch = text2[i += 1]; ) {
+      for (let ch; ch = text3[i += 1]; ) {
         if (mode === FOLD_QUOTED && ch === "\\") {
           escStart = i;
-          switch (text2[i + 1]) {
+          switch (text3[i + 1]) {
             case "x":
               i += 3;
               break;
@@ -1050,12 +1050,12 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text2, i, indent.length);
+            i = consumeMoreIndentedLines(text3, i, indent.length);
           end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text2[i + 1];
+            const next = text3[i + 1];
             if (next && next !== " " && next !== "\n" && next !== "	")
               split = i;
           }
@@ -1067,12 +1067,12 @@ var require_foldFlowLines = __commonJS({
             } else if (mode === FOLD_QUOTED) {
               while (prev === " " || prev === "	") {
                 prev = ch;
-                ch = text2[i += 1];
+                ch = text3[i += 1];
                 overflow = true;
               }
               const j = i > escEnd + 1 ? i - 2 : escStart - 1;
               if (escapedFolds[j])
-                return text2;
+                return text3;
               folds.push(j);
               escapedFolds[j] = true;
               end = j + endStep;
@@ -1087,39 +1087,39 @@ var require_foldFlowLines = __commonJS({
       if (overflow && onOverflow)
         onOverflow();
       if (folds.length === 0)
-        return text2;
+        return text3;
       if (onFold)
         onFold();
-      let res = text2.slice(0, folds[0]);
+      let res = text3.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
         const fold2 = folds[i2];
-        const end2 = folds[i2 + 1] || text2.length;
+        const end2 = folds[i2 + 1] || text3.length;
         if (fold2 === 0)
           res = `
-${indent}${text2.slice(0, end2)}`;
+${indent}${text3.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold2])
-            res += `${text2[fold2]}\\`;
+            res += `${text3[fold2]}\\`;
           res += `
-${indent}${text2.slice(fold2 + 1, end2)}`;
+${indent}${text3.slice(fold2 + 1, end2)}`;
         }
       }
       return res;
     }
-    function consumeMoreIndentedLines(text2, i, indent) {
+    function consumeMoreIndentedLines(text3, i, indent) {
       let end = i;
       let start = i + 1;
-      let ch = text2[start];
+      let ch = text3[start];
       while (ch === " " || ch === "	") {
         if (i < start + indent) {
-          ch = text2[++i];
+          ch = text3[++i];
         } else {
           do {
-            ch = text2[++i];
+            ch = text3[++i];
           } while (ch && ch !== "\n");
           end = i;
           start = i + 1;
-          ch = text2[start];
+          ch = text3[start];
         }
       }
       return end;
@@ -7511,9 +7511,13 @@ function oneOf(value, key, allowed) {
 }
 
 // adapters/env.ts
+import { homedir } from "node:os";
+import { join as join2 } from "node:path";
 var env = process.env;
 var featureFromEnv = () => env.TEAM_FEATURE;
 var orcaBin = () => env.TEAM_ORCA_BIN ?? "orca";
+var teamBin = () => env.TEAM_SELF ?? "team";
+var skillsDir = () => env.AGENT_SKILLS_DIR ?? join2(homedir(), ".agents", "skills");
 
 // adapters/git-cli.ts
 import { resolve } from "node:path";
@@ -7522,8 +7526,14 @@ import { resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 var run = promisify(execFile);
-async function exec(bin, args, cwd) {
-  const { stdout } = await run(bin, args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+async function exec(bin, args, cwd, input) {
+  const running = run(bin, args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  if (input !== void 0) {
+    running.child.stdin?.on("error", () => {
+    });
+    running.child.stdin?.end(input);
+  }
+  const { stdout } = await running;
   return stdout.trim();
 }
 
@@ -7559,7 +7569,6 @@ var scriptHooks = (worktree) => ({
 });
 
 // adapters/orca-cli.ts
-var notWired = (call) => new Error(`orca adapter: ${call} is not wired yet`);
 var statuses = /* @__PURE__ */ new Set(["pending", "ready", "dispatched", "completed", "failed", "blocked"]);
 function toTask(row) {
   if (typeof row !== "object" || row === null) {
@@ -7568,13 +7577,33 @@ function toTask(row) {
   const { id, status: status2, title } = row;
   return typeof id === "string" && typeof status2 === "string" && statuses.has(status2) ? { id, status: status2, title: typeof title === "string" ? title : "" } : void 0;
 }
+function text2(command, result, name) {
+  const value = result[name];
+  if (typeof value !== "string" || value === "") {
+    throw new TypeError(`orca ${command}: no ${name} in the reply`);
+  }
+  return value;
+}
+function workspacePath(workspace) {
+  const [, path] = /^.*?::(.+)$/.exec(workspace) ?? [];
+  if (!path) {
+    throw new Error(`orca worker-start: workspace "${workspace}" is not <repoId>::<path>`);
+  }
+  return path;
+}
+var flag = (name, value) => value === void 0 ? [] : [name, value];
+var worktreeArgs = (worktree) => "path" in worktree ? ["--worktree", `path:${worktree.path}`] : ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.baseBranch];
+var failure = (error) => {
+  const { message, stdout } = error;
+  return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
+};
 function orcaCli(bin) {
-  async function call(command, args) {
+  async function call(command, args, input) {
     let stdout;
     try {
-      stdout = await exec(bin, ["orchestration", command, ...args, "--environment", "local", "--json"]);
+      stdout = await exec(bin, ["orchestration", command, ...args, "--environment", "local", "--json"], void 0, input);
     } catch (error) {
-      throw new Error(`orca ${command} failed: ${error.message}`, { cause: error });
+      throw new Error(`orca ${command} failed: ${failure(error)}`, { cause: error });
     }
     const reply = JSON.parse(stdout);
     if (!reply.ok || !reply.result) {
@@ -7584,18 +7613,21 @@ function orcaCli(bin) {
   }
   return {
     async createRun(objective) {
-      const { runId } = await call("run-create", ["--objective", objective]);
-      if (typeof runId !== "string") {
-        throw new TypeError("orca run-create: no runId in the reply");
-      }
-      return runId;
+      return text2("run-create", await call("run-create", ["--objective", objective]), "runId");
     },
     async tasks(runId) {
       const { tasks } = await call("task-list", ["--run", runId]);
       return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== void 0) : [];
     },
-    ensureTask: () => Promise.reject(notWired("ensureTask")),
-    dispatch: () => Promise.reject(notWired("dispatch"))
+    async createTask(runId, title, spec) {
+      return text2("task-create", await call("task-create", ["--run", runId, "--task-title", title, "--spec-file", "-"], spec), "taskId");
+    },
+    async startWorker(runId, taskId, { worktree, agent, model, effort }) {
+      const command = "worker-start";
+      const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag("--model", model), ...flag("--effort", effort)];
+      const result = await call(command, args);
+      return { dispatchId: text2(command, result, "dispatchId"), workspace: workspacePath(text2(command, result, "workspace")) };
+    }
   };
 }
 
@@ -7951,8 +7983,8 @@ function formatMessageForArgumentScannerError(error, formatter) {
 }
 function resolveAllowedNegationForFlags(flags) {
   return Object.fromEntries(
-    Object.entries(flags).map(([internalFlagName, flag]) => {
-      return [internalFlagName, flag.kind === "boolean" && flag.withNegated !== false];
+    Object.entries(flags).map(([internalFlagName, flag2]) => {
+      return [internalFlagName, flag2.kind === "boolean" && flag2.withNegated !== false];
     })
   );
 }
@@ -7960,12 +7992,12 @@ function resolveAliases(flags, aliases, scannerCaseStyle) {
   return Object.fromEntries(
     Object.entries(aliases).map(([alias, internalFlagName_]) => {
       const internalFlagName = internalFlagName_;
-      const flag = flags[internalFlagName];
-      if (!flag) {
+      const flag2 = flags[internalFlagName];
+      if (!flag2) {
         const externalFlagName = asExternal(internalFlagName, scannerCaseStyle);
         throw new FlagNotFoundError(externalFlagName, [], alias);
       }
-      return [alias, [internalFlagName, flag]];
+      return [alias, [internalFlagName, flag2]];
     })
   );
 }
@@ -8160,44 +8192,44 @@ function undoNegation(flagName) {
 }
 function findInternalFlagMatch(externalFlagName, flags, allowsNegation, config) {
   const internalFlagName = externalFlagName;
-  let flag = flags[internalFlagName];
+  let flag2 = flags[internalFlagName];
   let foundFlagWithNegatedFalse;
   let foundFlagWithNegatedFalseFromKebabConversion = false;
-  if (!flag) {
+  if (!flag2) {
     const internalWithoutNegation = undoNegation(internalFlagName);
     if (internalWithoutNegation) {
-      flag = flags[internalWithoutNegation];
-      if (flag) {
+      flag2 = flags[internalWithoutNegation];
+      if (flag2) {
         if (allowsNegation[internalWithoutNegation]) {
-          return [internalWithoutNegation, flag, true];
+          return [internalWithoutNegation, flag2, true];
         } else {
           foundFlagWithNegatedFalse = internalWithoutNegation;
-          flag = void 0;
+          flag2 = void 0;
         }
       }
     }
   }
   const camelCaseFlagName = convertKebabCaseToCamelCase(externalFlagName);
-  if (config.caseStyle === "allow-kebab-for-camel" && !flag) {
-    flag = flags[camelCaseFlagName];
-    if (flag) {
-      return [camelCaseFlagName, flag];
+  if (config.caseStyle === "allow-kebab-for-camel" && !flag2) {
+    flag2 = flags[camelCaseFlagName];
+    if (flag2) {
+      return [camelCaseFlagName, flag2];
     }
     const camelCaseWithoutNegation = undoNegation(camelCaseFlagName);
     if (camelCaseWithoutNegation) {
-      flag = flags[camelCaseWithoutNegation];
-      if (flag) {
+      flag2 = flags[camelCaseWithoutNegation];
+      if (flag2) {
         if (allowsNegation[camelCaseWithoutNegation]) {
-          return [camelCaseWithoutNegation, flag, true];
+          return [camelCaseWithoutNegation, flag2, true];
         } else {
           foundFlagWithNegatedFalse = camelCaseWithoutNegation;
           foundFlagWithNegatedFalseFromKebabConversion = true;
-          flag = void 0;
+          flag2 = void 0;
         }
       }
     }
   }
-  if (!flag) {
+  if (!flag2) {
     if (foundFlagWithNegatedFalse) {
       let correction = foundFlagWithNegatedFalse;
       if (foundFlagWithNegatedFalseFromKebabConversion && externalFlagName.includes("-")) {
@@ -8215,7 +8247,7 @@ function findInternalFlagMatch(externalFlagName, flags, allowsNegation, config) 
     const corrections = filterClosestAlternatives(internalFlagName, Object.keys(flags), config.distanceOptions);
     throw new FlagNotFoundError(externalFlagName, corrections);
   }
-  return [internalFlagName, flag];
+  return [internalFlagName, flag2];
 }
 function isNiladic(namedFlagWithNegation) {
   if (namedFlagWithNegation[1].kind === "boolean" || namedFlagWithNegation[1].kind === "counter") {
@@ -8284,42 +8316,42 @@ function findFlagByArgumentWithInput(arg, flags, allowsNegation, resolvedAliases
     return [namedFlag, valueText];
   }
 }
-async function parseInputsForFlag(externalFlagName, flag, inputs, config, context) {
+async function parseInputsForFlag(externalFlagName, flag2, inputs, config, context) {
   if (!inputs) {
-    if ("default" in flag && typeof flag.default !== "undefined") {
-      if (flag.kind === "boolean") {
-        return flag.default;
+    if ("default" in flag2 && typeof flag2.default !== "undefined") {
+      if (flag2.kind === "boolean") {
+        return flag2.default;
       }
-      if (flag.kind === "enum") {
-        if ("variadic" in flag && flag.variadic && Array.isArray(flag.default)) {
-          const defaultArray = flag.default;
+      if (flag2.kind === "enum") {
+        if ("variadic" in flag2 && flag2.variadic && Array.isArray(flag2.default)) {
+          const defaultArray = flag2.default;
           for (const value of defaultArray) {
-            if (!flag.values.includes(value)) {
-              const corrections = filterClosestAlternatives(value, flag.values, config.distanceOptions);
-              throw new EnumValidationError(externalFlagName, value, flag.values, corrections);
+            if (!flag2.values.includes(value)) {
+              const corrections = filterClosestAlternatives(value, flag2.values, config.distanceOptions);
+              throw new EnumValidationError(externalFlagName, value, flag2.values, corrections);
             }
           }
-          return flag.default;
+          return flag2.default;
         }
-        return flag.default;
+        return flag2.default;
       }
-      if ("variadic" in flag && flag.variadic && Array.isArray(flag.default)) {
-        const defaultArray = flag.default;
-        return Promise.all(defaultArray.map((input2) => parseInput(externalFlagName, flag, input2, context)));
+      if ("variadic" in flag2 && flag2.variadic && Array.isArray(flag2.default)) {
+        const defaultArray = flag2.default;
+        return Promise.all(defaultArray.map((input2) => parseInput(externalFlagName, flag2, input2, context)));
       }
-      return parseInput(externalFlagName, flag, flag.default, context);
+      return parseInput(externalFlagName, flag2, flag2.default, context);
     }
-    if (flag.optional) {
+    if (flag2.optional) {
       return;
     }
-    if (flag.kind === "boolean") {
+    if (flag2.kind === "boolean") {
       return false;
-    } else if (flag.kind === "counter") {
+    } else if (flag2.kind === "counter") {
       return 0;
     }
     throw new UnsatisfiedFlagError(externalFlagName);
   }
-  if (flag.kind === "counter") {
+  if (flag2.kind === "counter") {
     return inputs.reduce((total, input2) => {
       try {
         return total + numberParser.call(context, input2);
@@ -8328,34 +8360,34 @@ async function parseInputsForFlag(externalFlagName, flag, inputs, config, contex
       }
     }, 0);
   }
-  if ("variadic" in flag && flag.variadic) {
-    if (flag.kind === "enum") {
+  if ("variadic" in flag2 && flag2.variadic) {
+    if (flag2.kind === "enum") {
       for (const input2 of inputs) {
-        if (!flag.values.includes(input2)) {
-          const corrections = filterClosestAlternatives(input2, flag.values, config.distanceOptions);
-          throw new EnumValidationError(externalFlagName, input2, flag.values, corrections);
+        if (!flag2.values.includes(input2)) {
+          const corrections = filterClosestAlternatives(input2, flag2.values, config.distanceOptions);
+          throw new EnumValidationError(externalFlagName, input2, flag2.values, corrections);
         }
       }
       return inputs;
     }
-    return Promise.all(inputs.map((input2) => parseInput(externalFlagName, flag, input2, context)));
+    return Promise.all(inputs.map((input2) => parseInput(externalFlagName, flag2, input2, context)));
   }
   const input = inputs[0];
-  if (flag.kind === "boolean") {
+  if (flag2.kind === "boolean") {
     try {
       return looseBooleanParser.call(context, input);
     } catch (exc) {
       throw new ArgumentParseError(externalFlagName, input, exc);
     }
   }
-  if (flag.kind === "enum") {
-    if (!flag.values.includes(input)) {
-      const corrections = filterClosestAlternatives(input, flag.values, config.distanceOptions);
-      throw new EnumValidationError(externalFlagName, input, flag.values, corrections);
+  if (flag2.kind === "enum") {
+    if (!flag2.values.includes(input)) {
+      const corrections = filterClosestAlternatives(input, flag2.values, config.distanceOptions);
+      throw new EnumValidationError(externalFlagName, input, flag2.values, corrections);
     }
     return input;
   }
-  return parseInput(externalFlagName, flag, input, context);
+  return parseInput(externalFlagName, flag2, input, context);
 }
 var UnexpectedFlagError = class extends ArgumentScannerError {
   /**
@@ -8377,23 +8409,23 @@ var UnexpectedFlagError = class extends ArgumentScannerError {
     this.input = input;
   }
 };
-function isVariadicFlag(flag) {
-  if (flag.kind === "counter") {
+function isVariadicFlag(flag2) {
+  if (flag2.kind === "counter") {
     return true;
   }
-  if ("variadic" in flag) {
-    return Boolean(flag.variadic);
+  if ("variadic" in flag2) {
+    return Boolean(flag2.variadic);
   }
   return false;
 }
-function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag], input) {
+function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag2], input) {
   const inputs = flagInputs.get(internalFlagName) ?? [];
-  if (inputs.length > 0 && !isVariadicFlag(flag)) {
+  if (inputs.length > 0 && !isVariadicFlag(flag2)) {
     const externalFlagName = asExternal(internalFlagName, scannerCaseStyle);
     throw new UnexpectedFlagError(externalFlagName, inputs[0], input);
   }
-  if ("variadic" in flag && typeof flag.variadic === "string") {
-    const multipleInputs = input.split(flag.variadic);
+  if ("variadic" in flag2 && typeof flag2.variadic === "string") {
+    const multipleInputs = input.split(flag2.variadic);
     flagInputs.set(internalFlagName, [...inputs, ...multipleInputs]);
   } else {
     flagInputs.set(internalFlagName, [...inputs, input]);
@@ -8402,8 +8434,8 @@ function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag], inpu
 function isFlagSatisfiedByInputs(flags, flagInputs, key) {
   const inputs = flagInputs.get(key);
   if (inputs) {
-    const flag = flags[key];
-    if (isVariadicFlag(flag)) {
+    const flag2 = flags[key];
+    if (isVariadicFlag(flag2)) {
       return false;
     }
     return true;
@@ -8539,13 +8571,13 @@ function buildArgumentScanner(parameters, config) {
       }
       const flagEntries_p = allSettledOrElse(
         Object.entries(flags).map(async (entry) => {
-          const [internalFlagName, flag] = entry;
+          const [internalFlagName, flag2] = entry;
           const externalFlagName = asExternal(internalFlagName, config.caseStyle);
           if (activeFlag && activeFlag[0] === internalFlagName) {
             throw new UnsatisfiedFlagError(externalFlagName);
           }
           const inputs = flagInputs.get(internalFlagName);
-          const value = await parseInputsForFlag(externalFlagName, flag, inputs, config, context);
+          const value = await parseInputsForFlag(externalFlagName, flag2, inputs, config, context);
           return [internalFlagName, value];
         })
       );
@@ -8572,7 +8604,7 @@ function buildArgumentScanner(parameters, config) {
       const parsedFlags = Object.fromEntries(flagEntriesResult.value);
       return { success: true, arguments: [parsedFlags, ...positionalValuesResult.value] };
     },
-    proposeCompletions: async ({ partial, completionConfig, text: text2, context }) => {
+    proposeCompletions: async ({ partial, completionConfig, text: text3, context }) => {
       if (activeFlag) {
         return proposeFlagCompletionsForPartialInput(activeFlag[1], context, partial);
       }
@@ -8585,12 +8617,12 @@ function buildArgumentScanner(parameters, config) {
               (entry) => !isFlagSatisfiedByInputs(flags, flagInputs, entry[1])
             );
             for (const [alias] of incompleteAliases) {
-              const flag = resolvedAliases[alias];
-              if (flag) {
+              const flag2 = resolvedAliases[alias];
+              if (flag2) {
                 completions.push({
                   kind: "argument:flag",
                   completion: `-${alias}`,
-                  brief: flag[1].brief
+                  brief: flag2[1].brief
                 });
               }
             }
@@ -8628,12 +8660,12 @@ function buildArgumentScanner(parameters, config) {
               )
             );
             for (const [alias] of incompleteAliases) {
-              const flag = resolvedAliases[alias];
-              if (flag) {
+              const flag2 = resolvedAliases[alias];
+              if (flag2) {
                 completions.push({
                   kind: "argument:flag",
                   completion: `${partial}${alias}`,
-                  brief: flag[1].brief
+                  brief: flag2[1].brief
                 });
               }
             }
@@ -8644,7 +8676,7 @@ function buildArgumentScanner(parameters, config) {
             completions.push({
               kind: "argument:flag",
               completion: "--",
-              brief: text2.briefs.argumentEscapeSequence
+              brief: text3.briefs.argumentEscapeSequence
             });
           }
           let incompleteFlags = Object.entries(flags).filter(
@@ -8704,17 +8736,17 @@ function buildArgumentScanner(parameters, config) {
     }
   };
 }
-async function proposeFlagCompletionsForPartialInput(flag, context, partial) {
-  if (typeof flag.variadic === "string") {
-    if (partial.endsWith(flag.variadic)) {
-      return proposeFlagCompletionsForPartialInput(flag, context, "");
+async function proposeFlagCompletionsForPartialInput(flag2, context, partial) {
+  if (typeof flag2.variadic === "string") {
+    if (partial.endsWith(flag2.variadic)) {
+      return proposeFlagCompletionsForPartialInput(flag2, context, "");
     }
   }
   let values;
-  if (flag.kind === "enum") {
-    values = flag.values;
-  } else if (flag.proposeCompletions) {
-    values = await flag.proposeCompletions.call(context, partial);
+  if (flag2.kind === "enum") {
+    values = flag2.values;
+  } else if (flag2.proposeCompletions) {
+    values = await flag2.proposeCompletions.call(context, partial);
   } else {
     values = [];
   }
@@ -8722,7 +8754,7 @@ async function proposeFlagCompletionsForPartialInput(flag, context, partial) {
     return {
       kind: "argument:value",
       completion: value,
-      brief: flag.brief
+      brief: flag2.brief
     };
   }).filter(({ completion }) => completion.startsWith(partial));
 }
@@ -9022,7 +9054,7 @@ function help({
       ...config,
       global: true,
       aliases: alias === false ? [] : [alias],
-      async run(app2, { text: text2, ansiColorByStream, result, additionalFlags }) {
+      async run(app2, { text: text3, ansiColorByStream, result, additionalFlags }) {
         this.process.stdout.write(
           result.target.formatHelp({
             prefix: result.prefix,
@@ -9031,7 +9063,7 @@ function help({
             includeHidden,
             config: formatting,
             aliases: result.aliases[formatting.caseStyle],
-            text: text2,
+            text: text3,
             ansiColor: ansiColorByStream.stdout
           })
         );
@@ -9048,7 +9080,7 @@ function version({
   let versionCheck;
   if (info.getLatestVersion) {
     const getLatestVersion = info.getLatestVersion;
-    versionCheck = async function({ text: text2, ansiColorByStream }) {
+    versionCheck = async function({ text: text3, ansiColorByStream }) {
       if (checkEnvironmentVariable(this.process, "STRICLI_SKIP_VERSION_CHECK")) {
         return;
       }
@@ -9060,7 +9092,7 @@ function version({
       }
       const latestVersion = await getLatestVersion.call(this, currentVersion);
       if (latestVersion && currentVersion !== latestVersion) {
-        const warningMessage = text2.currentVersionIsNotLatest({
+        const warningMessage = text3.currentVersionIsNotLatest({
           currentVersion,
           latestVersion,
           upgradeCommand: info.upgradeCommand,
@@ -9194,17 +9226,17 @@ function validateIntegrations(integrations, root, config) {
     }
   }
 }
-function gatherDefaultIntegrations(config, text2) {
+function gatherDefaultIntegrations(config, text3) {
   const integrations = {
     help: help({
-      brief: text2.briefs.help,
+      brief: text3.briefs.help,
       alias: "h",
       defaultForRouteMap: true,
       includeHidden: false,
       formatting: config.documentation
     }),
     helpAll: help({
-      brief: text2.briefs.helpAll,
+      brief: text3.briefs.helpAll,
       alias: "H",
       hidden: !config.documentation.alwaysShowHelpAllFlag,
       includeHidden: true,
@@ -9213,7 +9245,7 @@ function gatherDefaultIntegrations(config, text2) {
   };
   if (config.versionInfo) {
     integrations["version"] = version({
-      brief: text2.briefs.version,
+      brief: text3.briefs.version,
       info: config.versionInfo,
       alias: "v",
       hook: "app:start"
@@ -9223,13 +9255,13 @@ function gatherDefaultIntegrations(config, text2) {
 }
 async function runApplication(app2, rawInputs, context) {
   const ansiColorByStream = shouldUseAnsiColorForStreams(context.process, app2.config.documentation);
-  let text2 = app2.defaultText;
+  let text3 = app2.defaultText;
   if (context.locale && "loadText" in app2.config.localization) {
     const localeText = app2.config.localization.loadText(context.locale);
     if (localeText) {
-      text2 = localeText;
+      text3 = localeText;
     } else {
-      const warningMessage = text2.noTextAvailableForLocale({
+      const warningMessage = text3.noTextAvailableForLocale({
         requestedLocale: context.locale,
         defaultLocale: app2.config.localization.defaultLocale,
         ansiColor: ansiColorByStream.stderr
@@ -9242,15 +9274,15 @@ async function runApplication(app2, rawInputs, context) {
     }
   }
   const hookStartExitCode = await runHook(app2.integrations, "app:start", context, {
-    text: text2,
+    text: text3,
     ansiColorByStream
   });
   if (typeof hookStartExitCode === "number") {
     return hookStartExitCode;
   }
-  const exitCode = await scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColorByStream);
+  const exitCode = await scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColorByStream);
   const hookEndExitCode = await runHook(app2.integrations, "app:end", context, {
-    text: text2,
+    text: text3,
     ansiColorByStream,
     exitCode
   });
@@ -9259,7 +9291,7 @@ async function runApplication(app2, rawInputs, context) {
   }
   return exitCode;
 }
-async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColorByStream) {
+async function scanInputsAndRunTarget(app2, rawInputs, context, text3, ansiColorByStream) {
   const additionalFlags = gatherAdditionalFlagsFromIntegrations(app2.integrations);
   const inputs = rawInputs.slice();
   const scanner = buildRouteScanner(app2.root, app2.config.scanner, [app2.config.name], additionalFlags);
@@ -9277,7 +9309,7 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColor
     const corrections = filterClosestAlternatives(error.input, routeNames, app2.config.scanner.distanceOptions).map(
       (str) => `\`${str}\``
     );
-    const errorMessage = text2.noCommandRegisteredForInput({
+    const errorMessage = text3.noCommandRegisteredForInput({
       input: error.input,
       corrections,
       ansiColor: ansiColorByStream.stderr
@@ -9292,22 +9324,22 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColor
   let { activeFlag, ...result } = scanner.finish();
   if (activeFlag || result.target.kind === RouteMapSymbol) {
     if (!activeFlag) {
-      activeFlag = additionalFlags.find((flag) => flag.defaultForRouteMap);
+      activeFlag = additionalFlags.find((flag2) => flag2.defaultForRouteMap);
     }
     if (activeFlag) {
       let additionalFlagsForTarget = additionalFlags;
       if (result.target !== app2.root) {
-        additionalFlagsForTarget = additionalFlagsForTarget.filter((flag) => flag.global);
+        additionalFlagsForTarget = additionalFlagsForTarget.filter((flag2) => flag2.global);
       }
       try {
         await activeFlag.run.call(context, app2, {
-          text: text2,
+          text: text3,
           ansiColorByStream,
           result,
           additionalFlags: additionalFlagsForTarget
         });
       } catch (exc) {
-        const errorMessage = text2.exceptionWhileRunningIntegrationFlag({
+        const errorMessage = text3.exceptionWhileRunningIntegrationFlag({
           exception: exc,
           ansiColor: ansiColorByStream.stderr,
           integration: activeFlag.name
@@ -9327,7 +9359,7 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColor
     try {
       commandContext = await context.forCommand({ prefix: result.prefix });
     } catch (exc) {
-      const errorMessage = text2.exceptionWhileLoadingCommandContext(exc, ansiColorByStream.stderr);
+      const errorMessage = text3.exceptionWhileLoadingCommandContext(exc, ansiColorByStream.stderr);
       context.process.stderr.write(
         ansiColorByStream.stderr ? `\x1B[1m\x1B[31m${errorMessage}\x1B[39m\x1B[22m` : errorMessage
       );
@@ -9337,7 +9369,7 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColor
     commandContext = context;
   }
   const hookStartExitCode = await runHook(app2.integrations, "command:start", commandContext, {
-    text: text2,
+    text: text3,
     ansiColorByStream,
     result
   });
@@ -9348,12 +9380,12 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColor
     context: commandContext,
     inputs: result.unprocessedInputs,
     scannerConfig: app2.config.scanner,
-    errorFormatting: text2,
+    errorFormatting: text3,
     determineExitCode: app2.config.determineExitCode,
     ansiColorByStream
   });
   const hookEndExitCode = await runHook(app2.integrations, "command:end", commandContext, {
-    text: text2,
+    text: text3,
     ansiColorByStream,
     result,
     exitCode
@@ -9363,11 +9395,11 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text2, ansiColor
   }
   return exitCode;
 }
-function hasDefault(flag) {
-  return "default" in flag && typeof flag.default !== "undefined";
+function hasDefault(flag2) {
+  return "default" in flag2 && typeof flag2.default !== "undefined";
 }
-function isOptionalAtRuntime(flag) {
-  return flag.optional ?? hasDefault(flag);
+function isOptionalAtRuntime(flag2) {
+  return flag2.optional ?? hasDefault(flag2);
 }
 function withDefaultFormattingConfiguration(config, scannerCaseStyle) {
   let displayCaseStyle;
@@ -9385,34 +9417,34 @@ function withDefaultFormattingConfiguration(config, scannerCaseStyle) {
     caseStyle: displayCaseStyle
   };
 }
-function wrapRequiredFlag(text2) {
-  return `(${text2})`;
+function wrapRequiredFlag(text3) {
+  return `(${text3})`;
 }
-function wrapOptionalFlag(text2) {
-  return `[${text2}]`;
+function wrapOptionalFlag(text3) {
+  return `[${text3}]`;
 }
-function wrapVariadicFlag(text2) {
-  return `${text2}...`;
+function wrapVariadicFlag(text3) {
+  return `${text3}...`;
 }
-function wrapRequiredParameter(text2) {
-  return `<${text2}>`;
+function wrapRequiredParameter(text3) {
+  return `<${text3}>`;
 }
-function wrapOptionalParameter(text2) {
-  return `[<${text2}>]`;
+function wrapOptionalParameter(text3) {
+  return `[<${text3}>]`;
 }
-function wrapVariadicParameter(text2) {
-  return `<${text2}>...`;
+function wrapVariadicParameter(text3) {
+  return `<${text3}>...`;
 }
 function formatUsageLineForParameters(parameters, args) {
-  const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag]) => {
-    if (flag.hidden) {
+  const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag2]) => {
+    if (flag2.hidden) {
       return false;
     }
-    if (args.config.onlyRequiredInUsageLine && isOptionalAtRuntime(flag)) {
+    if (args.config.onlyRequiredInUsageLine && isOptionalAtRuntime(flag2)) {
       return false;
     }
     return true;
-  }).map(([name, flag]) => {
+  }).map(([name, flag2]) => {
     let displayName = args.config.caseStyle === "convert-camel-to-kebab" ? `--${convertCamelCaseToKebabCase(name)}` : `--${name}`;
     if (parameters.aliases && args.config.useAliasInUsageLine) {
       const aliases = Object.entries(parameters.aliases).filter((entry) => entry[1] === name);
@@ -9420,22 +9452,22 @@ function formatUsageLineForParameters(parameters, args) {
         displayName = `-${aliases[0][0]}`;
       }
     }
-    if (flag.kind === "boolean") {
-      return [flag, displayName];
+    if (flag2.kind === "boolean") {
+      return [flag2, displayName];
     }
-    if (flag.kind === "enum" && typeof flag.placeholder !== "string") {
-      return [flag, `${displayName} ${flag.values.join("|")}`];
+    if (flag2.kind === "enum" && typeof flag2.placeholder !== "string") {
+      return [flag2, `${displayName} ${flag2.values.join("|")}`];
     }
-    const placeholder = flag.placeholder ?? "value";
-    return [flag, `${displayName} ${placeholder}`];
-  }).map(([flag, usage]) => {
-    if (flag.kind === "parsed" && flag.variadic) {
-      if (isOptionalAtRuntime(flag)) {
+    const placeholder = flag2.placeholder ?? "value";
+    return [flag2, `${displayName} ${placeholder}`];
+  }).map(([flag2, usage]) => {
+    if (flag2.kind === "parsed" && flag2.variadic) {
+      if (isOptionalAtRuntime(flag2)) {
         return wrapVariadicFlag(wrapOptionalFlag(usage));
       }
       return wrapVariadicFlag(wrapRequiredFlag(usage));
     }
-    if (isOptionalAtRuntime(flag)) {
+    if (isOptionalAtRuntime(flag2)) {
       return wrapOptionalFlag(usage);
     }
     return wrapRequiredFlag(usage);
@@ -9513,11 +9545,11 @@ function buildApplication(root, appConfig, integrations) {
   if ("text" in config.localization) {
     defaultText = config.localization.text;
   } else {
-    const text2 = config.localization.loadText(config.localization.defaultLocale);
-    if (!text2) {
+    const text3 = config.localization.loadText(config.localization.defaultLocale);
+    if (!text3) {
       throw new InternalError(`No text available for the default locale "${config.localization.defaultLocale}"`);
     }
-    defaultText = text2;
+    defaultText = text3;
   }
   if (integrations) {
     checkIntegrationsForCollisions(integrations, config.scanner.caseStyle);
@@ -9534,76 +9566,76 @@ function buildApplication(root, appConfig, integrations) {
     integrations
   };
 }
-function formatRowForAdditionalFlag(flag, caseStyle) {
+function formatRowForAdditionalFlag(flag2, caseStyle) {
   return {
-    aliases: flag.aliases ? flag.aliases.map((alias) => `-${alias}`).join(" ") : "",
-    flagName: `--${formatForDisplay(flag.name, caseStyle)}`,
-    brief: flag.brief,
-    hidden: flag.hidden
+    aliases: flag2.aliases ? flag2.aliases.map((alias) => `-${alias}`).join(" ") : "",
+    flagName: `--${formatForDisplay(flag2.name, caseStyle)}`,
+    brief: flag2.brief,
+    hidden: flag2.hidden
   };
 }
 function formatDocumentationForFlagParameters(flags, aliases, args) {
   const { keywords } = args.text;
-  const visibleFlags = Object.entries(flags).filter(([, flag]) => {
-    if (flag.hidden && !args.includeHidden) {
+  const visibleFlags = Object.entries(flags).filter(([, flag2]) => {
+    if (flag2.hidden && !args.includeHidden) {
       return false;
     }
     return true;
   });
-  const atLeastOneOptional = visibleFlags.some(([, flag]) => isOptionalAtRuntime(flag));
-  const rows = visibleFlags.map(([name, flag]) => {
+  const atLeastOneOptional = visibleFlags.some(([, flag2]) => isOptionalAtRuntime(flag2));
+  const rows = visibleFlags.map(([name, flag2]) => {
     const aliasStrings = Object.entries(aliases).filter((entry) => entry[1] === name).map(([alias]) => `-${alias}`);
     let flagName = "--" + formatForDisplay(name, args.config.caseStyle);
-    if (flag.kind === "boolean" && flag.default !== false && flag.withNegated !== false) {
+    if (flag2.kind === "boolean" && flag2.default !== false && flag2.withNegated !== false) {
       const negatedFlagName = formatAsNegated(name, args.config.caseStyle);
       flagName = `${flagName}/--${negatedFlagName}`;
     }
-    if (isOptionalAtRuntime(flag)) {
+    if (isOptionalAtRuntime(flag2)) {
       flagName = `[${flagName}]`;
     } else if (atLeastOneOptional) {
       flagName = ` ${flagName}`;
     }
-    if (flag.kind === "parsed" && flag.variadic) {
+    if (flag2.kind === "parsed" && flag2.variadic) {
       flagName = `${flagName}...`;
     }
     const suffixParts = [];
-    if (flag.kind === "enum") {
-      const choices = flag.values.join("|");
+    if (flag2.kind === "enum") {
+      const choices = flag2.values.join("|");
       suffixParts.push(choices);
     }
-    if (hasDefault(flag)) {
+    if (hasDefault(flag2)) {
       const defaultKeyword = args.ansiColor ? `\x1B[2m${keywords.default}\x1B[22m` : keywords.default;
       let defaultValue;
-      if (Array.isArray(flag.default)) {
-        if (flag.default.length === 0) {
+      if (Array.isArray(flag2.default)) {
+        if (flag2.default.length === 0) {
           defaultValue = "[]";
         } else {
-          const separator = "variadic" in flag && typeof flag.variadic === "string" ? flag.variadic : " ";
-          defaultValue = flag.default.join(separator);
+          const separator = "variadic" in flag2 && typeof flag2.variadic === "string" ? flag2.variadic : " ";
+          defaultValue = flag2.default.join(separator);
         }
       } else {
-        defaultValue = flag.default === "" ? `""` : String(flag.default);
+        defaultValue = flag2.default === "" ? `""` : String(flag2.default);
       }
       suffixParts.push(`${defaultKeyword} ${defaultValue}`);
     }
-    if ("variadic" in flag && typeof flag.variadic === "string") {
+    if ("variadic" in flag2 && typeof flag2.variadic === "string") {
       const separatorKeyword = args.ansiColor ? `\x1B[2m${keywords.separator}\x1B[22m` : keywords.separator;
-      suffixParts.push(`${separatorKeyword} ${flag.variadic}`);
+      suffixParts.push(`${separatorKeyword} ${flag2.variadic}`);
     }
     const suffix = suffixParts.length > 0 ? `[${suffixParts.join(", ")}]` : void 0;
     return {
       aliases: aliasStrings.join(" "),
       flagName,
-      brief: flag.brief,
+      brief: flag2.brief,
       suffix,
-      hidden: flag.hidden
+      hidden: flag2.hidden
     };
   });
-  for (const flag of args.additionalFlags) {
-    if (flag.hidden && !args.includeHidden) {
+  for (const flag2 of args.additionalFlags) {
+    if (flag2.hidden && !args.includeHidden) {
       continue;
     }
-    const row = formatRowForAdditionalFlag(flag, args.config.caseStyle);
+    const row = formatRowForAdditionalFlag(flag2, args.config.caseStyle);
     rows.push({
       ...row,
       flagName: atLeastOneOptional ? ` ${row.flagName}` : row.flagName
@@ -9632,14 +9664,14 @@ function formatDocumentationForFlagParameters(flags, aliases, args) {
   );
 }
 function* generateUsageLinesForAdditionalFlags(flags, includeHidden, caseStyle, useAliasInUsageLine) {
-  for (const flag of flags) {
-    if (flag.hidden && !includeHidden) {
+  for (const flag2 of flags) {
+    if (flag2.hidden && !includeHidden) {
       continue;
     }
-    if (useAliasInUsageLine && flag.aliases && flag.aliases.length > 0) {
-      yield `-${flag.aliases[0]}`;
+    if (useAliasInUsageLine && flag2.aliases && flag2.aliases.length > 0) {
+      yield `-${flag2.aliases[0]}`;
     } else {
-      yield `--${formatForDisplay(flag.name, caseStyle)}`;
+      yield `--${formatForDisplay(flag2.name, caseStyle)}`;
     }
   }
 }
@@ -9729,7 +9761,7 @@ function* asNegationFlagNames(flagName) {
   yield `no${flagName[0].toUpperCase()}${flagName.slice(1)}`;
 }
 function checkForNegationCollisions(flags) {
-  const flagsAllowingNegation = Object.entries(flags).filter(([, flag]) => flag.kind === "boolean" && !flag.optional);
+  const flagsAllowingNegation = Object.entries(flags).filter(([, flag2]) => flag2.kind === "boolean" && !flag2.optional);
   for (const [internalFlagName] of flagsAllowingNegation) {
     for (const negatedFlagName of asNegationFlagNames(internalFlagName)) {
       if (negatedFlagName in flags) {
@@ -9741,16 +9773,16 @@ function checkForNegationCollisions(flags) {
   }
 }
 function checkForInvalidVariadicSeparators(flags) {
-  for (const [internalFlagName, flag] of Object.entries(flags)) {
-    if ("variadic" in flag && typeof flag.variadic === "string") {
-      if (flag.variadic.length < 1) {
+  for (const [internalFlagName, flag2] of Object.entries(flags)) {
+    if ("variadic" in flag2 && typeof flag2.variadic === "string") {
+      if (flag2.variadic.length < 1) {
         throw new InternalError(
           `Unable to use "" as variadic separator for --${internalFlagName} as it is empty`
         );
       }
-      if (/\s/.test(flag.variadic)) {
+      if (/\s/.test(flag2.variadic)) {
         throw new InternalError(
-          `Unable to use "${flag.variadic}" as variadic separator for --${internalFlagName} as it contains whitespace`
+          `Unable to use "${flag2.variadic}" as variadic separator for --${internalFlagName} as it contains whitespace`
         );
       }
     }
@@ -9784,8 +9816,8 @@ function buildCommand(builderArgs) {
       const lines = [
         ...generateCommandHelpLines(builderArgs.parameters, builderArgs.docs, args)
       ];
-      const text2 = lines.join("\n");
-      return text2 + "\n";
+      const text3 = lines.join("\n");
+      return text3 + "\n";
     },
     usesFlag: (flagName, caseStyle) => {
       if (caseStyle === "allow-kebab-for-camel") {
@@ -9910,8 +9942,8 @@ function buildRouteMap({
     },
     formatHelp: (args) => {
       const lines = [...generateRouteMapHelpLines(routes, docs, args)];
-      const text2 = lines.join("\n");
-      return text2 + "\n";
+      const text3 = lines.join("\n");
+      return text3 + "\n";
     },
     getDefaultCommand: () => {
       return defaultCommand;
@@ -9975,78 +10007,40 @@ async function run2(app2, inputs, context) {
   context.process.exitCode ??= exitCode;
 }
 
-// domain/next.ts
-var endTurn = "end the turn; the worker wakes you with team submit";
-var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
-var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
-var openGate1 = "team gate open gate1 --material <spec>";
-var dispatch = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
-function nextStep(state) {
-  switch (state.stage) {
-    case "planning": {
-      return state.gates.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
-    }
-    case "gate1": {
-      return askPo("gate1");
-    }
-    case "building":
-    case "fixing": {
-      return state.ticket.taskOut ? endTurn : dispatch("builder", state.ticket.no);
-    }
-    case "reviewing": {
-      return state.ticket.taskOut ? endTurn : dispatch("reviewer", state.ticket.no);
-    }
-    case "judgement": {
-      return state.gates.gate2 === "rejected" ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch("builder", "<no>")}) or re-scope (${openGate1})` : judgement(state.ticket);
-    }
-    case "gate2": {
-      return state.gates.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>";
-    }
-    case "closing": {
-      return "team close";
-    }
-    case "closed": {
-      return "-";
-    }
+// domain/pick-alias.ts
+var fallbackOrder = ["work", "top", "fast"];
+function pickAlias(config, role, flags = {}) {
+  const spec = Object.hasOwn(config.roles, role) ? config.roles[role] : void 0;
+  if (!spec) {
+    return { message: `role "${role}" is unknown`, fix: `use one of: ${names(Object.keys(config.roles))}, or add it under models.roles in .team/config.yaml` };
   }
-}
-function judgement(ticket) {
-  if (!ticket?.report) {
-    return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+  if (flags.catalog !== void 0) {
+    return Object.hasOwn(config.catalog, flags.catalog) ? { alias: flags.catalog, ...config.catalog[flags.catalog], fallback: false } : { message: `catalog alias "${flags.catalog}" is unknown or disabled`, fix: `--catalog with one of: ${names(Object.keys(config.catalog))}` };
   }
-  const { role, verdict } = ticket.report;
-  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
+  const asked = tierNames.find((name) => name === flags.tier);
+  if (flags.tier !== void 0 && !asked) {
+    return { message: `tier "${flags.tier}" is unknown`, fix: `--tier with one of: ${names(tierNames)}` };
+  }
+  const own = asked ?? spec.tier;
+  const tier = [own, ...asked ? [] : fallbackOrder].find((name) => config.tiers[name].length > 0);
+  if (!tier) {
+    return asked ? { message: `tier "${asked}" has no enabled catalog alias`, fix: `add one to models.tiers.${asked} in .team/config.yaml, or leave out --tier` } : { message: "no tier has an enabled catalog alias", fix: `add one to models.tiers.${own} in .team/config.yaml, or pass --catalog` };
+  }
+  const aliases = config.tiers[tier];
+  const alias = spec.prefer?.find((name) => aliases.includes(name)) ?? aliases[0];
+  return { alias, ...config.catalog[alias], tier, fallback: tier !== own };
 }
+var names = (list) => list.join(", ") || "(none)";
 
 // domain/plan.ts
-var plan = (events, effects = []) => ({
+var workspaceKey = (workerKey) => `${workerKey}:workspace`;
+var plan = (events, effects = [], notes = []) => ({
   kind: "plan",
   effects,
+  notes,
   record: typeof events === "function" ? events : () => events
 });
 var refuse = (message, fix) => ({ kind: "refusal", message, fix });
-
-// usecases/gate-open.ts
-var gates = /* @__PURE__ */ new Set(["gate1", "gate2"]);
-var notOpenAlready = {
-  id: "gate-open-once",
-  severity: "warn",
-  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate) } : void 0
-};
-var gateOpen = {
-  name: "gate open",
-  policies: [notOpenAlready],
-  decide: ({ state }, { gate, material }) => gates.has(gate) ? plan([
-    {
-      type: "gate.opened",
-      v: 1,
-      feature: state.feature,
-      runId: state.runId,
-      actor: "orchestrator",
-      data: { gate, material }
-    }
-  ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
-};
 
 // domain/state.ts
 var noFacts = (feature) => ({
@@ -10055,6 +10049,7 @@ var noFacts = (feature) => ({
   closed: false,
   gates: {},
   tickets: [],
+  reports: [],
   overrides: []
 });
 function fold(feature, events) {
@@ -10079,7 +10074,7 @@ function apply(facts, event) {
       return { ...facts, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
-      return { ...facts, tickets: facts.tickets.map((ticket) => reported(ticket, event)) };
+      return withReport(facts, event);
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
@@ -10106,21 +10101,28 @@ function planned(tickets, event) {
 function dispatched(tickets, event) {
   const no = ticketNo(field(event, "ticket"));
   const ticket = {
-    // A Task may go out for a ticket the plan does not list: order is a policy, not a refusal.
+    // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
     ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [] },
     round: event.data.round,
     taskOut: { id: field(event, "orca_task_id"), role: field(event, "role") }
   };
   return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
 }
-function reported(ticket, event) {
-  const { taskOut, ...rest } = ticket;
-  if (taskOut?.id !== field(event, "orca_task_id")) {
-    return ticket;
+function withReport(facts, event) {
+  const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
+  if (!ticket?.taskOut) {
+    return facts;
   }
+  const { taskOut, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, "verdict") };
-  return { ...rest, report, round: isReport(report, "reviewer", "changes requested") ? ticket.round + 1 : ticket.round };
+  const after = { ...rest, report, round: isReport(report, "reviewer", changesRequested) ? ticket.round + 1 : ticket.round };
+  return {
+    ...facts,
+    tickets: facts.tickets.map((known) => known === ticket ? after : known),
+    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
+  };
 }
+var changesRequested = "changes requested";
 var isReport = (report, role, verdict) => report?.role === role && report.verdict === verdict;
 var passed = ({ report }) => isReport(report, "reviewer", "pass");
 function positionOf({ closed, gates: gates2, tickets }) {
@@ -10144,7 +10146,7 @@ function ticketPosition(tickets) {
   if (left.length === 0) {
     return void 0;
   }
-  const toFix = left.filter(({ report }) => isReport(report, "reviewer", "changes requested"));
+  const toFix = left.filter(({ report }) => isReport(report, "reviewer", changesRequested));
   const toReview = left.filter(({ report }) => isReport(report, "builder", "implemented"));
   const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
   if (toDecide) {
@@ -10161,15 +10163,296 @@ function ticketPosition(tickets) {
   return ready ? { stage: "building", ticket: ready } : { stage: "judgement" };
 }
 
+// domain/worker-spec.ts
+var verdicts = {
+  work: ["implemented", "partial", "blocked", "failed"],
+  review: ["pass", "'changes requested'", "inconclusive"]
+};
+var reportFile = ({ feature, ticket, role, round }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
+function workerSpec(input) {
+  const { feature, ticket, role, round, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
+  const report = reportFile(input);
+  const review = work.kind === "review";
+  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
+  return `# Ticket ${ticket}: ${role}, round ${String(round)}
+
+- Role: ${role}. Load the skill \`${skillsDir2}/team-${role}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.
+- Round: ${String(round)}.
+
+## Work
+
+${workText(work)}
+
+## Report
+
+Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --verdict <verdict> --report ${report} [--commit ${commit}]
+\`\`\`
+
+- \`<verdict>\` is one of: ${verdicts[review ? "review" : "work"].join(", ")}.
+- \`--commit\` is ${review ? "the commit you reviewed" : "your last commit; leave it out when you made none"}.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`;
+}
+function workText(work) {
+  switch (work.kind) {
+    case "ticket": {
+      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
+    }
+    case "fix": {
+      return `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report. Commit on this worktree's branch.`;
+    }
+    case "review": {
+      const to = work.commit ?? "HEAD";
+      return `Review the ${work.of}'s work; change no code.
+
+- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
+- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
+- Range: \`${work.from}..${to}\` (\`git log ${work.from}..${to}\`, \`git diff ${work.from}...${to}\`).`;
+    }
+  }
+}
+var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+
+// usecases/dispatch.ts
+var builder = "builder";
+var implemented = "implemented";
+var dispatchedType = "task.dispatched";
+var ticketOf = (state, input) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
+var reviewedRole = (config, role) => Object.hasOwn(config.roles, role) ? config.roles[role].reviews : void 0;
+var oneTaskPerTicket = {
+  id: "one-task-per-ticket",
+  severity: "deny",
+  check: ({ state }, input) => {
+    const ticket = ticketOf(state, input);
+    return ticket?.taskOut ? {
+      message: `ticket ${ticket.no} is still with a worker (${ticket.taskOut.role} ${ticket.taskOut.id}); two workers in one worktree corrupt it`,
+      fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
+    } : void 0;
+  }
+};
+var ticketBlocked = {
+  id: "ticket-blocked",
+  severity: "warn",
+  check: ({ state }, input) => {
+    const ticket = ticketOf(state, input);
+    const done = new Set(state.tickets.filter((known) => passed(known)).map(({ no }) => no));
+    const waitsFor = ticket?.blockedBy.filter((no) => !done.has(no)) ?? [];
+    return ticket && input.role === builder && waitsFor.length > 0 ? {
+      message: `ticket ${ticket.no} is blocked by tickets that have not passed: ${waitsFor.join(", ")}`,
+      fix: "finish those first (team status prints the next step)"
+    } : void 0;
+  }
+};
+var reviewWithoutBuild = {
+  id: "review-without-build",
+  severity: "warn",
+  check: ({ state, config }, input) => {
+    const reviewed = reviewedRole(config, input.role);
+    const ticket = ticketOf(state, input);
+    if (reviewed === void 0 || !ticket || isReport(ticket.report, reviewed, implemented)) {
+      return;
+    }
+    const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : "nothing was reported";
+    return {
+      message: `ticket ${ticket.no} has no new ${reviewed} work to review: ${latest}`,
+      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first, unless this repeats a review that did not finish`
+    };
+  }
+};
+var planOf = (events) => events.findLast(({ type }) => type === "tickets.planned")?.data.tickets ?? [];
+var dispatchesOf = (events, no) => events.filter((event) => event.type === dispatchedType && ticketNo(field(event, "ticket")) === no);
+var isPass = (report) => isReport(report, "reviewer", "pass");
+var passedCommit = (reports, pass) => pass.commit || (reports.findLast(({ ticket, role, seq }) => ticket === pass.ticket && role === builder && seq < pass.seq)?.commit ?? "");
+function reviewFrom({ state, events }, no, built) {
+  const passes = state.reports.filter((report) => isPass(report));
+  const ownPass = passes.findLast(({ ticket, seq }) => ticket === no && built !== void 0 && seq < built.seq);
+  const began = dispatchesOf(events, no).find(({ seq }) => seq > (ownPass?.seq ?? 0))?.seq ?? Infinity;
+  return passes.filter(({ seq }) => seq < began).map((pass) => passedCommit(state.reports, pass)).findLast(Boolean);
+}
+function workOf(snapshot, role, no, base) {
+  const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
+  const reviewed = reviewedRole(snapshot.config, role);
+  if (reviewed !== void 0) {
+    const built = reports.findLast((report) => report.role === reviewed);
+    return {
+      kind: "review",
+      of: reviewed,
+      from: reviewFrom(snapshot, no, built) ?? base,
+      ...built?.path && { report: built.path },
+      ...built?.commit && { commit: built.commit }
+    };
+  }
+  const review = reports.findLast((report) => isPass(report) || isReport(report, "reviewer", changesRequested));
+  return role === builder && review && !isPass(review) ? { kind: "fix", report: review.path } : { kind: "ticket" };
+}
+function worktreeOf({ state, events }, branch) {
+  const path = events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")).findLast(Boolean);
+  return path ? { path } : { newChild: state.feature, baseBranch: branch };
+}
+function pickNote(config, role, { alias, tier, fallback }) {
+  const why = tier ? `tier ${tier}` : "--catalog";
+  return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ""})`;
+}
+var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
+var dispatch = {
+  name: "dispatch",
+  policies: [oneTaskPerTicket, ticketBlocked, reviewWithoutBuild],
+  decide: (snapshot, input) => {
+    const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
+    const { feature, runId } = state;
+    const { role } = input;
+    const started = events.find(({ type }) => type === "run.started");
+    if (!started) {
+      return refuse(`feature "${feature}" has no Run`, `team init ${feature} --objective "<text>"`);
+    }
+    const no = ticketNo(input.ticket);
+    const planned2 = planOf(events);
+    const ticket = planned2.find((known) => ticketNo(known.no) === no);
+    if (!ticket) {
+      const known = planned2.map((one) => ticketNo(one.no)).join(", ");
+      return refuse(
+        `ticket ${no} is not in the plan`,
+        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : "approve a plan first: team status prints the next step"
+      );
+    }
+    const picked = pickAlias(config, role, input);
+    if ("message" in picked) {
+      return refuse(picked.message, picked.fix);
+    }
+    const round = ticketOf(state, input)?.round ?? 1;
+    const attempt = 1 + dispatchesOf(events, no).filter((event) => field(event, "role") === role && event.data.round === round).length;
+    const key = `task:${feature}:${no}:${role}:${String(round)}:${String(attempt)}`;
+    const workerKey = `worker:${key}`;
+    const { alias, agent, model, effort, tier, fallback } = picked;
+    const spec = workerSpec({
+      feature,
+      ticket: no,
+      role,
+      round,
+      ticketFile: absolute(mainCheckout, ticket.path),
+      skillsDir: skillsDir2,
+      teamBin: teamBin2,
+      work: workOf(snapshot, role, no, field(started, "base"))
+    });
+    return plan(
+      (made) => [
+        {
+          type: dispatchedType,
+          v: 1,
+          feature,
+          runId,
+          actor: "orchestrator",
+          idemKey: key,
+          data: {
+            ticket: no,
+            role,
+            round,
+            attempt,
+            orca_task_id: made.get(key),
+            dispatch_id: made.get(workerKey),
+            catalog: alias,
+            ...tier && { tier },
+            ...fallback && { fallback },
+            workspace: made.get(workspaceKey(workerKey))
+          }
+        }
+      ],
+      [
+        { kind: "orca.createTask", key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
+        {
+          kind: "orca.startWorker",
+          key: workerKey,
+          taskKey: key,
+          launch: { worktree: worktreeOf(snapshot, field(started, "branch")), agent, ...model && { model }, ...effort && { effort } }
+        }
+      ],
+      [pickNote(config, role, picked)]
+    );
+  }
+};
+
+// domain/next.ts
+var endTurn = "end the turn; the worker wakes you with team submit";
+var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
+var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
+var openGate1 = "team gate open gate1 --material <spec>";
+var dispatch2 = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
+function nextStep(state) {
+  switch (state.stage) {
+    case "planning": {
+      return state.gates.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
+    }
+    case "gate1": {
+      return askPo("gate1");
+    }
+    case "building":
+    case "fixing": {
+      return state.ticket.taskOut ? endTurn : dispatch2("builder", state.ticket.no);
+    }
+    case "reviewing": {
+      return state.ticket.taskOut ? endTurn : dispatch2("reviewer", state.ticket.no);
+    }
+    case "judgement": {
+      return state.gates.gate2 === "rejected" ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch2("builder", "<no>")}) or re-scope (${openGate1})` : judgement(state.ticket);
+    }
+    case "gate2": {
+      return state.gates.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>";
+    }
+    case "closing": {
+      return "team close";
+    }
+    case "closed": {
+      return "-";
+    }
+  }
+}
+function judgement(ticket) {
+  if (!ticket?.report) {
+    return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+  }
+  const { role, verdict } = ticket.report;
+  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch2(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
+}
+
+// usecases/gate-open.ts
+var gates = /* @__PURE__ */ new Set(["gate1", "gate2"]);
+var notOpenAlready = {
+  id: "gate-open-once",
+  severity: "warn",
+  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate) } : void 0
+};
+var gateOpen = {
+  name: "gate open",
+  policies: [notOpenAlready],
+  decide: ({ state }, { gate, material }) => gates.has(gate) ? plan([
+    {
+      type: "gate.opened",
+      v: 1,
+      feature: state.feature,
+      runId: state.runId,
+      actor: "orchestrator",
+      data: { gate, material }
+    }
+  ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
+};
+
 // usecases/gate-resolve.ts
 var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
 function readTickets(flags) {
   const tickets = [];
-  for (const flag of flags) {
-    const { path, no, slug: slug2, blockers } = ticketFlag.exec(flag)?.groups ?? {};
+  for (const flag2 of flags) {
+    const { path, no, slug: slug2, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
     if (!path) {
       return {
-        message: `--ticket "${flag}" does not name a NN-slug.md file`,
+        message: `--ticket "${flag2}" does not name a NN-slug.md file`,
         fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
       };
     }
@@ -10324,7 +10607,8 @@ var required = {
     attempt: "number",
     orca_task_id: "string",
     dispatch_id: "string",
-    catalog: "string"
+    catalog: "string",
+    workspace: "string"
   },
   "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
   "policy.overridden": { policy: "string", because: "string", command: "string" },
@@ -10342,13 +10626,13 @@ function shapeErrors(event) {
 }
 
 // shell/context.ts
-import { dirname as dirname2, join as join2 } from "node:path";
+import { dirname as dirname2, join as join3 } from "node:path";
 async function resolveContext(deps2, feature) {
   const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
   return {
     worktree,
     mainCheckout: dirname2(commonDir),
-    storePath: join2(commonDir, "team", "team.db"),
+    storePath: join3(commonDir, "team", "team.db"),
     branch,
     feature: feature ?? deps2.featureFromEnv ?? (branch.split("/").pop() || branch)
   };
@@ -10373,16 +10657,18 @@ async function applyOne(deps2, context, runId, effect, made) {
       await deps2.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
     }
-    case "orca.ensureTask": {
-      made.set(effect.key, await deps2.orca.ensureTask(runId, effect.key, effect.role, effect.ticket));
+    case "orca.createTask": {
+      made.set(effect.key, await deps2.orca.createTask(runId, effect.title, effect.spec));
       return;
     }
-    case "orca.dispatch": {
+    case "orca.startWorker": {
       const taskId = made.get(effect.taskKey);
       if (!taskId) {
         throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
       }
-      await deps2.orca.dispatch(runId, taskId, effect.catalog);
+      const { dispatchId, workspace } = await deps2.orca.startWorker(runId, taskId, effect.launch);
+      made.set(effect.key, dispatchId);
+      made.set(workspaceKey(effect.key), workspace);
     }
   }
 }
@@ -10409,7 +10695,9 @@ async function withSnapshot(deps2, feature, work) {
       const events = tx.read(context.feature);
       const state = fold(context.feature, events);
       const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.mainCheckout)]);
-      return work({ context, snapshot: { state, events, tasks, worktree: context.worktree, branch: context.branch, config }, tx });
+      const { worktree, mainCheckout, branch } = context;
+      const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
+      return work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 }, tx });
     });
   } finally {
     store.close();
@@ -10442,13 +10730,13 @@ function runCommand2(deps2, useCase, input, options2) {
       }
       const recorded = tx.append(toRecord);
       const after = fold(context.feature, tx.read(context.feature));
-      return { context, snapshot, recorded, after, warnings: verdict.warnings };
+      return { context, snapshot, recorded, after, warnings: verdict.warnings, notes: decision.notes };
     });
     if (typeof outcome === "number") {
       return outcome;
     }
     await notify(deps2, outcome.context, outcome.snapshot.config, outcome.recorded);
-    printDone(deps2, outcome.warnings, outcome.recorded, nextStep(outcome.after));
+    printDone(deps2, outcome, nextStep(outcome.after));
     return 0;
   });
 }
@@ -10466,7 +10754,7 @@ var overrideEvent = (context, runId, command, policy, because) => ({
   actor: "orchestrator",
   data: { policy, because, command }
 });
-function printDone(deps2, warnings, recorded, next) {
+function printDone(deps2, { warnings, recorded, notes }, next) {
   for (const warning of warnings) {
     deps2.io.err(`team: warning [${warning.policy}] ${warning.message}
   fix: ${warning.fix}
@@ -10478,6 +10766,10 @@ function printDone(deps2, warnings, recorded, next) {
   }
   if (recorded.length === 0) {
     deps2.io.out("no change: already recorded\n");
+  }
+  for (const note of notes) {
+    deps2.io.out(`${note}
+`);
   }
   deps2.io.out(`next: ${next}
 `);
@@ -10500,7 +10792,7 @@ function options(flags) {
   }
   return { feature: flags.feature, overrides };
 }
-async function reported2(context, work) {
+async function reported(context, work) {
   try {
     process.exitCode = await work() ?? 0;
   } catch (error) {
@@ -10511,7 +10803,7 @@ async function reported2(context, work) {
 }
 var statusCommand = buildCommand({
   func(flags) {
-    return reported2(this, async () => {
+    return reported(this, async () => {
       const view = await runQuery(this.deps, "status", status, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(view)}
 ` : `${view.feature} (${view.runId}): ${view.stage}
@@ -10525,7 +10817,7 @@ next: ${view.next}
 });
 var logCommand = buildCommand({
   func(flags) {
-    return reported2(this, async () => {
+    return reported(this, async () => {
       const events = await runQuery(this.deps, "log", log, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(events)}
 ` : events.map((event) => `${logLine(event)}
@@ -10538,7 +10830,7 @@ var logCommand = buildCommand({
 });
 var gateOpenCommand = buildCommand({
   func(flags, gate) {
-    return reported2(this, () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
+    return reported(this, () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
   },
   parameters: {
     flags: { ...commandFlags, material: { kind: "parsed", parse: String, brief: "What the PO decides on" } },
@@ -10549,7 +10841,7 @@ var gateOpenCommand = buildCommand({
 var gateResolveCommand = buildCommand({
   func(flags, gate) {
     const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
-    return reported2(this, () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+    return reported(this, () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
   },
   parameters: {
     flags: {
@@ -10570,9 +10862,25 @@ var gateResolveCommand = buildCommand({
   },
   docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" }
 });
+var dispatchCommand = buildCommand({
+  func(flags, role) {
+    const { ticket, catalog, tier } = flags;
+    return reported(this, () => runCommand2(this.deps, dispatch, { role, ticket, catalog, tier }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      ticket: { kind: "parsed", parse: String, brief: "Ticket number in the plan, e.g. 01", placeholder: "NN" },
+      catalog: { kind: "parsed", parse: String, brief: "Catalog alias to launch on, whatever its tier", optional: true },
+      tier: { kind: "parsed", parse: String, brief: "fast, work or top (default: the role's tier)", optional: true }
+    },
+    positional: { kind: "tuple", parameters: [{ brief: "A role of .team/config.yaml, e.g. builder", parse: String, placeholder: "role" }] }
+  },
+  docs: { brief: "Start a worker on a ticket's next step, in the feature's worker worktree" }
+});
 var initCommand = buildCommand({
   func({ objective, branch, base }, feature) {
-    return reported2(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
+    return reported(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
   },
   parameters: {
     flags: {
@@ -10588,6 +10896,7 @@ var app = buildApplication(
   buildRouteMap({
     routes: {
       init: initCommand,
+      dispatch: dispatchCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })
@@ -10604,6 +10913,8 @@ async function runApp(deps2, argv) {
 var deps = {
   cwd: process.cwd(),
   featureFromEnv: featureFromEnv(),
+  teamBin: teamBin(),
+  skillsDir: skillsDir(),
   git: gitCli,
   orca: orcaCli(orcaBin()),
   config: configFile,
@@ -10611,7 +10922,7 @@ var deps = {
   tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
-  io: { out: (text2) => process.stdout.write(text2), err: (text2) => process.stderr.write(text2) }
+  io: { out: (text3) => process.stdout.write(text3), err: (text3) => process.stderr.write(text3) }
 };
 try {
   await runApp(deps, process.argv.slice(2));

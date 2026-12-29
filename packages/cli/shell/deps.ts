@@ -11,6 +11,9 @@ type Output = { readonly out: (text: string) => void; readonly err: (text: strin
 export type Deps = {
   readonly cwd: string;
   readonly featureFromEnv: string | undefined;
+  /** What a worker's spec names: how to call `team`, and where the role skills are. */
+  readonly teamBin: string;
+  readonly skillsDir: string;
   readonly git: Git;
   readonly orca: Orca;
   readonly config: ConfigSource;

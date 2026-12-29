@@ -18,6 +18,8 @@ import { runQuery } from '../shell/pipeline.ts';
 
 const deps: Omit<Deps, 'cwd'> = {
   featureFromEnv: undefined,
+  teamBin: 'team',
+  skillsDir: '/skills',
   git: gitCli,
   orca: orcaCli('orca-is-not-called'),
   config: configFile,
@@ -153,6 +155,7 @@ void test('pickAlias: what cannot be picked comes with its fix', async () => {
     message: 'role "designer" is unknown',
     fix: 'use one of: builder, reviewer, support-engineer, qc, or add it under models.roles in .team/config.yaml',
   });
+  assert.ok('message' in pickAlias(config, 'designer', { catalog: 'quick' }), '--catalog does not make a role known');
   assert.deepEqual(pickAlias(defaultConfig, 'reviewer'), {
     message: 'no tier has an enabled catalog alias',
     fix: 'add one to models.tiers.top in .team/config.yaml, or pass --catalog',

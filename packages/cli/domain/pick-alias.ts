@@ -15,18 +15,18 @@ export type NotPicked = { readonly message: string; readonly fix: string };
 const fallbackOrder: readonly Tier[] = ['work', 'top', 'fast'];
 
 /**
- * `--catalog`, else the first alias of the tier, the role's `prefer` first. The tier: `--tier`, which must have an
+ * The role must be in the config. `--catalog`, else the first alias of the tier, the role's `prefer` first. The tier: `--tier`, which must have an
  * alias, else the role's own, else the first of `fallbackOrder` that has one.
  */
 export function pickAlias(config: ProjectConfig, role: string, flags: { readonly catalog?: string; readonly tier?: string } = {}): Picked | NotPicked {
+  const spec = Object.hasOwn(config.roles, role) ? config.roles[role] : undefined;
+  if (!spec) {
+    return { message: `role "${role}" is unknown`, fix: `use one of: ${names(Object.keys(config.roles))}, or add it under models.roles in .team/config.yaml` };
+  }
   if (flags.catalog !== undefined) {
     return Object.hasOwn(config.catalog, flags.catalog)
       ? { alias: flags.catalog, ...config.catalog[flags.catalog], fallback: false }
       : { message: `catalog alias "${flags.catalog}" is unknown or disabled`, fix: `--catalog with one of: ${names(Object.keys(config.catalog))}` };
-  }
-  const spec = Object.hasOwn(config.roles, role) ? config.roles[role] : undefined;
-  if (!spec) {
-    return { message: `role "${role}" is unknown`, fix: `use one of: ${names(Object.keys(config.roles))}, or add it under models.roles in .team/config.yaml` };
   }
   const asked = tierNames.find((name) => name === flags.tier);
   if (flags.tier !== undefined && !asked) {

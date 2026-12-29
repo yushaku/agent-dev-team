@@ -20,7 +20,7 @@ Tài liệu thiết kế của `packages/cli`: vì sao viết lại, kiến trú
 3. Luật thứ tự và lựa chọn là policy `warn`; `deny` chỉ khi đi tiếp sẽ hỏng dữ liệu, và luôn override được kèm lý do.
 4. Event chỉ ghi thêm, có version; đổi format bằng upcaster.
 5. Domain và use case là logic thuần; I/O đi qua port.
-6. Effect idempotent theo `key`: chạy lại không tạo trùng.
+6. Effect Git dùng lại thứ đã có; effect Orca được event đã ghi chặn tạo trùng.
 7. Role, policy, hook là config; tích hợp chạy sau commit.
 8. Telemetry chỉ để quan sát; không quyết định nào đọc lại nó.
 

@@ -1,3 +1,4 @@
+import type { WorkerLaunch } from '../domain/plan.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
 
 /**
@@ -8,7 +9,8 @@ export interface Orca {
   /** A new Run; the caller's other Runs stay bound. */
   createRun(objective: string): Promise<string>;
   tasks(runId: string): Promise<OrcaTask[]>;
-  /** Returns the Task id; an existing Task with the same key is reused. */
-  ensureTask(runId: string, key: string, role: string, ticket: string): Promise<string>;
-  dispatch(runId: string, taskId: string, catalog: string): Promise<void>;
+  /** Returns the new Task's id. Each call makes one: Orca has no key to reuse it by. */
+  createTask(runId: string, title: string, spec: string): Promise<string>;
+  /** `workspace` is the absolute path the worker runs in. */
+  startWorker(runId: string, taskId: string, launch: WorkerLaunch): Promise<{ readonly dispatchId: string; readonly workspace: string }>;
 }

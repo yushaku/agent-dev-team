@@ -1,72 +1,7 @@
 // `team gate resolve` from argv to the recorded events, on a real store with a fake Orca and Git.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { noTracker, scriptHooks } from '../adapters/integrations.ts';
-import { openSqliteStore } from '../adapters/sqlite-store.ts';
-import { noopTelemetry } from '../adapters/telemetry-noop.ts';
-import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
-import type { NewEvent, TeamEvent } from '../domain/events.ts';
-import { runApp } from '../shell/app.ts';
-import type { Deps } from '../shell/deps.ts';
-
-type Result = { readonly code: number; readonly out: string; readonly err: string };
-type Team = {
-  /** Runs one command line. */
-  readonly team: (...argv: string[]) => Promise<Result>;
-  /** Appends an event a command that does not exist yet would record; returns the feature's events. */
-  readonly record: (...events: Pick<NewEvent, 'type' | 'data'>[]) => Promise<readonly TeamEvent[]>;
-};
-
-/** A feature `f` after `team init`. */
-async function onFeature(work: (team: Team) => Promise<void>, policies: ProjectConfig['policies'] = {}): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
-  const notUsed = () => Promise.reject(new Error('not used'));
-  const team: Team['team'] = async (...argv) => {
-    const out: string[] = [];
-    const err: string[] = [];
-    const deps: Deps = {
-      cwd: dir,
-      featureFromEnv: 'f',
-      git: {
-        worktree: () => Promise.resolve(dir),
-        commonDir: () => Promise.resolve(join(dir, '.git')),
-        branch: () => Promise.resolve('feat/f'),
-        ensureBranch: () => Promise.resolve(),
-      },
-      orca: { createRun: () => Promise.resolve('run_1'), tasks: () => Promise.resolve([]), ensureTask: notUsed, dispatch: notUsed },
-      config: { load: () => Promise.resolve({ ...defaultConfig, policies }) },
-      telemetry: noopTelemetry,
-      tracker: noTracker,
-      hooks: scriptHooks,
-      openStore: openSqliteStore,
-      io: { out: (text) => out.push(text), err: (text) => err.push(text) },
-    };
-    await runApp(deps, argv);
-    const code = Number(process.exitCode ?? 0);
-    process.exitCode = 0;
-    return { code, out: out.join(''), err: err.join('') };
-  };
-  const record: Team['record'] = async (...events) => {
-    const store = openSqliteStore(join(dir, '.git', 'team', 'team.db'));
-    try {
-      return await store.transaction((tx) => {
-        tx.append(events.map((event) => ({ ...event, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator' })));
-        return Promise.resolve(tx.read('f'));
-      });
-    } finally {
-      store.close();
-    }
-  };
-  try {
-    assert.equal((await team('init', 'f', '--objective', 'o')).code, 0);
-    await work({ team, record });
-  } finally {
-    await rm(dir, { recursive: true });
-  }
-}
+import { onFeature, type Result, type Team } from './on-feature.ts';
 
 const api = '.scratch/tickets/01-api.md';
 const ui = '.scratch/tickets/02-ui.md';
@@ -206,5 +141,5 @@ void test('a project can deny that plan, and --override passes it with the reaso
       assert.equal(passed.code, 0);
       assert.deepEqual((await run.record()).at(-1)?.data, { policy: 'plan-drops-ticket-in-flight', because: 'cut', command: 'gate resolve' });
     },
-    { 'plan-drops-ticket-in-flight': 'deny' },
+    { config: { policies: { 'plan-drops-ticket-in-flight': 'deny' } } },
   ));

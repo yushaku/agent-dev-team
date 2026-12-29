@@ -1,5 +1,6 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run } from '@stricli/core';
+import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
 import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
@@ -112,6 +113,25 @@ const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>(
   docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" },
 });
 
+type DispatchFlags = CommandFlags & { readonly ticket: string; readonly catalog?: string; readonly tier?: string };
+
+const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
+  func(flags, role) {
+    const { ticket, catalog, tier } = flags;
+    return reported(this, () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      ticket: { kind: 'parsed', parse: String, brief: 'Ticket number in the plan, e.g. 01', placeholder: 'NN' },
+      catalog: { kind: 'parsed', parse: String, brief: 'Catalog alias to launch on, whatever its tier', optional: true },
+      tier: { kind: 'parsed', parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+    },
+    positional: { kind: 'tuple', parameters: [{ brief: 'A role of .team/config.yaml, e.g. builder', parse: String, placeholder: 'role' }] },
+  },
+  docs: { brief: "Start a worker on a ticket's next step, in the feature's worker worktree" },
+});
+
 type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string };
 
 const initCommand = buildCommand<InitFlags, [string], AppContext>({
@@ -133,6 +153,7 @@ const app = buildApplication(
   buildRouteMap({
     routes: {
       init: initCommand,
+      dispatch: dispatchCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),

@@ -9,13 +9,15 @@ Mọi lệnh đều truyền `--environment local --json`, và truyền `--run <
 | Bước | Lệnh Orca | Trả về (`result`) |
 |---|---|---|
 | Tạo Run | `run-create --objective <text>` | `runId, objective` |
-| Tạo Task | `task-create --run <id> --spec-file <path> --task-title <text>` | `taskId, status: "ready"` |
+| Tạo Task | `task-create --run <id> --task-title <text> --spec-file -` (spec qua stdin) | `taskId, status: "ready"` |
 | Liệt kê Task | `task-list --run <id>` | `tasks[]: {id, status, title}`; status là một trong `pending, ready, dispatched, completed, failed, blocked` |
-| Start worker | `worker-start --run <id> --task <id> --worktree current\|new-child --name <n> --agent <a> --model <m>` | `dispatchId, taskId, runId, agent, model, terminal, workspace`; `new-child` có thêm `baseRef, keptOpen` |
+| Start worker | `worker-start --run <id> --task <id> --worktree new-child --name <n> --base-branch <b>` hoặc `--worktree path:<p>`, rồi `--agent <a> [--model <m>] [--effort <e>]` | `dispatchId, taskId, runId, agent, model, terminal, workspace` (`<repoId>::<path>`); `new-child` có thêm `baseRef, keptOpen` |
 | Worker báo xong | (worker) `send --type worker_done --outcome succeeded\|failed --report-path <p> --body-file <f>` | Mail tới Run: `payload: {taskId, dispatchId, outcome, reportPath}` |
 | Gửi tiếp việc cho worker đã xong | `send --to dispatch:<id> --subject <s> --body-file <f>` | `delivery: "follow_up"` cùng **`taskId` và `dispatchId` mới** |
 | Worker còn sống không | `worker-list --run <id>` | Mỗi dòng có `state, liveness, terminalState` |
 | Dọn | `worker-release --dispatch <id>`, `worktree rm --worktree path:<p>` | |
+
+`--spec-file -`, `--worktree path:`, `--effort` lấy từ `--help` của Orca, chưa chạy trong spike.
 
 ## Điều đã kiểm chứng và hệ quả cho thiết kế
 

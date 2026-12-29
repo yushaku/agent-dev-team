@@ -1,0 +1,248 @@
+// `team dispatch` from argv to the Orca calls and the recorded event.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ProjectConfig } from '../domain/config.ts';
+import type { WorkerLaunch } from '../domain/plan.ts';
+import { onFeature, type Result, type Team } from './on-feature.ts';
+
+const work = { agent: 'claude', model: 'sonnet', effort: 'medium' };
+const config: Partial<ProjectConfig> = {
+  catalog: { 'claude-work': work, plain: { agent: 'pi' } },
+  tiers: { fast: ['plain'], work: ['claude-work'], top: [] },
+  roles: { builder: { tier: 'work' }, reviewer: { tier: 'top', reviews: 'builder' }, qc: { tier: 'fast', reviews: 'builder' } },
+};
+const changes = 'changes requested';
+const newWorktree = { newChild: 'f', baseBranch: 'feat/f' };
+
+type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch };
+type Run = Team & {
+  /** What Orca got, oldest first; its nth Task is `task_<n>`. */
+  readonly sent: Sent[];
+  readonly dispatch: (role: string, ticket: string, ...flags: string[]) => Promise<Result>;
+  /** The report on the latest Task. */
+  readonly report: (verdict: string, commit?: string) => Promise<unknown>;
+};
+
+async function approvePlan(team: Team['team'], ...tickets: string[]): Promise<void> {
+  await team('gate', 'open', 'gate1', '--material', 'm.md');
+  await team('gate', 'resolve', 'gate1', '--approve', '--answer', 'ok', ...tickets.flatMap((ticket) => ['--ticket', ticket]));
+}
+
+/** Gate 1 approved with tickets 01 and 02, where 02 waits for 01. */
+const onPlan = (body: (run: Run) => Promise<void>, options: Partial<ProjectConfig> = {}): Promise<void> => {
+  const sent: Sent[] = [];
+  const orca = {
+    createTask: (_run: string, title: string, spec: string) => Promise.resolve(`task_${String(sent.push({ title, spec }))}`),
+    startWorker: (_run: string, taskId: string, launch: WorkerLaunch) => {
+      sent[sent.length - 1] = { ...sent[sent.length - 1], launch };
+      return Promise.resolve({ dispatchId: `ctx_of_${taskId}`, workspace: '/w/f' });
+    },
+  };
+  return onFeature(
+    async (team) => {
+      await approvePlan(team.team, './t/01-api.md', '/abs/02-ui.md:01');
+      const report: Run['report'] = (verdict, commit) => {
+        const task = String(sent.length);
+        const data = { orca_task_id: `task_${task}`, verdict, report_path: `r${task}.md`, ...(commit && { commit }) };
+        return team.record({ type: 'report.submitted', data });
+      };
+      await body({ ...team, sent, report, dispatch: (role, ticket, ...flags) => team.team('dispatch', role, '--ticket', ticket, ...flags) });
+    },
+    { config: { ...config, ...options }, orca },
+  );
+};
+
+async function sendAndReport(run: Run, role: string, ticket: string, verdict: string, commit?: string): Promise<void> {
+  const done = await run.dispatch(role, ticket);
+  assert.deepEqual({ code: done.code, err: done.err }, { code: 0, err: '' });
+  await run.report(verdict, commit);
+}
+const latest = async ({ record }: Run) => (await record()).at(-1);
+const specOf = ({ sent }: Run): string => sent.at(-1)?.spec ?? '';
+
+void test('builder, round 1: a new worktree, the recorded event, the pick and next', () =>
+  onPlan(async (run) => {
+    assert.deepEqual(await run.dispatch('builder', '1'), {
+      code: 0,
+      out: 'recorded task.dispatched #5\nbuilder on claude-work (tier work)\nnext: end the turn; the worker wakes you with team submit\n',
+      err: '',
+    });
+    const event = await latest(run);
+    assert.equal(event?.idemKey, 'task:f:01:builder:1:1');
+    assert.deepEqual(event.data, {
+      ticket: '01',
+      role: 'builder',
+      round: 1,
+      attempt: 1,
+      orca_task_id: 'task_1',
+      dispatch_id: 'ctx_of_task_1',
+      catalog: 'claude-work',
+      tier: 'work',
+      workspace: '/w/f',
+    });
+    assert.equal(run.sent[0].title, '01 builder r1: api');
+    assert.deepEqual(run.sent[0].launch, { worktree: newWorktree, ...work });
+    assert.equal(
+      specOf(run),
+      `# Ticket 01: builder, round 1
+
+- Role: builder. Load the skill \`/skills/team-builder/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${run.dir}/t/01-api.md\`. Read it in full.
+- Round: 1.
+
+## Work
+
+Do your role's part of the ticket. Commit code changes on this worktree's branch.
+
+## Report
+
+Write \`.team/f/reports/01-builder-r1.md\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+/bin/team submit --feature f --ticket 01 --role builder --verdict <verdict> --report .team/f/reports/01-builder-r1.md [--commit <sha>]
+\`\`\`
+
+- \`<verdict>\` is one of: implemented, partial, blocked, failed.
+- \`--commit\` is your last commit; leave it out when you made none.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`,
+    );
+  }));
+
+void test('reviewer: the same worktree, what to review, and the fallback in event and output', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    const { out, err } = await run.dispatch('reviewer', '01');
+    assert.equal(err, '');
+    assert.match(out, /^reviewer on claude-work \(tier work, fallback from top\)$/m);
+    assert.equal((await latest(run))?.data.fallback, true);
+    assert.deepEqual(run.sent[1].launch?.worktree, { path: '/w/f' });
+    const spec = specOf(run);
+    assert.match(spec, /- Report: `r1\.md`\.\n- Commit: `c1`\.\n- Range: `main\.\.c1` \(`git log main\.\.c1`, `git diff main\.\.\.c1`\)/);
+    assert.match(spec, /--role reviewer --verdict <verdict> --report \.team\/f\/reports\/01-reviewer-r1\.md \[--commit c1\]/);
+    assert.match(spec, /one of: pass, 'changes requested', inconclusive\./);
+  }));
+
+void test('a fix round names the review to fix, also when it is retried', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', changes, 'c1');
+    await sendAndReport(run, 'builder', '01', 'blocked');
+    assert.equal(run.sent[2].title, '01 builder r2: api');
+    assert.match(specOf(run), /asked for changes: `r2\.md`[^]*01-builder-r2\.md/);
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c2');
+    assert.match(specOf(run), /asked for changes: `r2\.md`/);
+    assert.equal((await run.record()).at(-2)?.idemKey, 'task:f:01:builder:2:2');
+    await run.dispatch('reviewer', '01');
+    assert.match(specOf(run), /Range: `main\.\.c2`/);
+  }));
+
+void test('attempts count per ticket, role and round', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'failed');
+    await sendAndReport(run, 'builder', '01', 'implemented');
+    assert.equal((await run.record()).at(-2)?.data.attempt, 2);
+    await run.dispatch('reviewer', '01');
+    assert.equal((await latest(run))?.data.attempt, 1);
+    assert.match(specOf(run), /none was reported; review `HEAD`.\n- Range: `main\.\.HEAD`/);
+  }));
+
+void test('a review starts where the last pass before the ticket ended', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass');
+    await sendAndReport(run, 'builder', '02', 'implemented', 'c2');
+    await sendAndReport(run, 'reviewer', '02', 'pass', 'c2');
+    assert.match(specOf(run), /Range: `c1\.\.c2`/, "without --commit on the pass: the build's");
+    await run.team('gate', 'open', 'gate2', '--material', 'm.md');
+    await run.team('gate', 'resolve', 'gate2', '--reject', '--answer', 'no');
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c3');
+    assert.match(specOf(run), /Do your role's part/);
+    await run.dispatch('reviewer', '01');
+    assert.match(specOf(run), /Range: `c2\.\.c3`/, 'rework of a passed ticket');
+  }));
+
+void test('a plan that drops a passed ticket keeps the range', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
+    await approvePlan(run.team, 't/03-docs.md');
+    await sendAndReport(run, 'builder', '03', 'implemented', 'c3');
+    await run.dispatch('reviewer', '03');
+    assert.match(specOf(run), /Range: `c1\.\.c3`/);
+  }));
+
+void test('--catalog is recorded without a tier, and an entry without a model leaves it to the agent', () =>
+  onPlan(async (run) => {
+    const { out } = await run.dispatch('builder', '01', '--catalog', 'plain');
+    assert.match(out, /^builder on plain \(--catalog\)$/m);
+    const data = (await latest(run))?.data ?? {};
+    assert.deepEqual([data.catalog, 'tier' in data], ['plain', false]);
+    assert.deepEqual(run.sent[0].launch, { worktree: newWorktree, agent: 'pi' });
+  }));
+
+const refusals: readonly (readonly [string, string[], RegExp])[] = [
+  ['a ticket outside the plan', ['builder', '--ticket', '07'], /ticket 07 is not in the plan\n {2}fix: --ticket with one of: 01, 02/],
+  ['an unknown role', ['designer', '--ticket', '01'], /role "designer" is unknown/],
+  ['an unknown role with --catalog', ['designer', '--ticket', '01', '--catalog', 'plain'], /role "designer" is unknown/],
+  ['no alias to pick', ['builder', '--ticket', '01', '--tier', 'top'], /tier "top" has no enabled catalog alias/],
+  ['a feature without a Run', ['builder', '--ticket', '01', '--feature', 'other'], /feature "other" has no Run\n {2}fix: team init other --objective/],
+];
+for (const [name, argv, message] of refusals) {
+  void test(`refused, nothing sent or recorded: ${name}`, () =>
+    onPlan(async (run) => {
+      const { code, err } = await run.team('dispatch', ...argv);
+      assert.equal(code, 1);
+      assert.match(err, message);
+      assert.equal(run.sent.length, 0);
+      assert.equal((await run.record()).length, 4);
+    }));
+}
+
+void test('refused before a plan is approved', () =>
+  onFeature(async ({ team }) => {
+    assert.match((await team('dispatch', 'builder', '--ticket', '01')).err, /not in the plan\n {2}fix: approve a plan first/);
+  }));
+
+void test('one-task-per-ticket denies while a Task is out, and can be overridden', () =>
+  onPlan(async (run) => {
+    await run.dispatch('builder', '01');
+    const denied = await run.dispatch('reviewer', '01');
+    assert.equal(denied.code, 1);
+    assert.match(denied.err, /ticket 01 is still with a worker \(builder task_1\).*\n.*--override one-task-per-ticket --because/);
+    assert.equal(run.sent.length, 1);
+    assert.equal((await run.dispatch('builder', '01', '--override', 'one-task-per-ticket', '--because', 'it died')).code, 0);
+    assert.equal((await run.record()).at(-2)?.data.attempt, 2);
+  }));
+
+void test('ticket-blocked warns until the blocker passed', () =>
+  onPlan(async (run) => {
+    const early = await run.dispatch('builder', '02');
+    assert.equal(early.code, 0);
+    assert.match(early.err, /\[ticket-blocked\] ticket 02 is blocked by tickets that have not passed: 01/);
+  }));
+
+void test('review-without-build warns for every role that reviews', () =>
+  onPlan(async (run) => {
+    const early = await run.dispatch('reviewer', '01');
+    assert.equal(early.code, 0);
+    assert.match(early.err, /\[review-without-build\] ticket 01 has no new builder work to review: nothing was reported/);
+    assert.match(specOf(run), /Report: none was submitted/);
+    await run.report('inconclusive');
+    assert.match((await run.dispatch('qc', '01')).err, /the latest report is reviewer: inconclusive/);
+  }));
+
+void test('a worker that does not start leaves no event', () =>
+  onFeature(
+    async ({ team, record }) => {
+      await approvePlan(team, '01-api.md');
+      const { code, err } = await team('dispatch', 'builder', '--ticket', '01');
+      assert.deepEqual({ code, err }, { code: 1, err: 'team: no worker\n' });
+      assert.equal((await record()).length, 4);
+    },
+    { config, orca: { createTask: () => Promise.resolve('task_1'), startWorker: () => Promise.reject(new Error('no worker')) } },
+  ));

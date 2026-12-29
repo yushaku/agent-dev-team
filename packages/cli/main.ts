@@ -1,6 +1,6 @@
 // `team`: the composition root. The one file that picks real adapters for the ports.
 import { configFile } from './adapters/config-file.ts';
-import { featureFromEnv, orcaBin } from './adapters/env.ts';
+import { featureFromEnv, orcaBin, skillsDir, teamBin } from './adapters/env.ts';
 import { gitCli } from './adapters/git-cli.ts';
 import { noTracker, scriptHooks } from './adapters/integrations.ts';
 import { orcaCli } from './adapters/orca-cli.ts';
@@ -12,6 +12,8 @@ import type { Deps } from './shell/deps.ts';
 const deps: Deps = {
   cwd: process.cwd(),
   featureFromEnv: featureFromEnv(),
+  teamBin: teamBin(),
+  skillsDir: skillsDir(),
   git: gitCli,
   orca: orcaCli(orcaBin()),
   config: configFile,

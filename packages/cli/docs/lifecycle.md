@@ -57,7 +57,7 @@ stateDiagram-v2
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
 | `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file |
-| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; `review`, `fix`, `rereview` là recipe trên lệnh này |
+| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi feature có một worktree cho worker: lần đầu tạo, các lần sau dùng lại |
 | `team submit` | `report.submitted` | worker gọi, kèm verdict |
 | `team retry <role>` | `task.dispatched` | catalog khác, giữ Task |
 | `team close` | `run.closed` | `deny` khi worker còn đang chạy |

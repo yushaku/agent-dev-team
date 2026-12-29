@@ -15,6 +15,16 @@ type TicketState = {
   readonly report?: { readonly role: string; readonly verdict: string };
 };
 
+/** A report that counted: its Task was the ticket's latest. `commit` is '' when none was given. */
+export type Report = {
+  readonly seq: number;
+  readonly ticket: string;
+  readonly role: string;
+  readonly verdict: string;
+  readonly path: string;
+  readonly commit: string;
+};
+
 /** Where the Run stands, with the ticket the next step is about. A `judgement` without a ticket: gate 2 was rejected, or no ticket can start. */
 type Position =
   | { readonly stage: 'planning' | 'gate1' | 'gate2' | 'closing' | 'closed' }
@@ -28,6 +38,8 @@ type Facts = {
   readonly gates: Readonly<Record<string, GateStatus>>;
   /** In ticket order. */
   readonly tickets: readonly TicketState[];
+  /** Oldest first, also of tickets a later plan dropped. */
+  readonly reports: readonly Report[];
   readonly overrides: readonly string[];
 };
 
@@ -39,6 +51,7 @@ const noFacts = (feature: string): Facts => ({
   closed: false,
   gates: {},
   tickets: [],
+  reports: [],
   overrides: [],
 });
 
@@ -66,7 +79,7 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       return { ...facts, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case 'report.submitted': {
-      return { ...facts, tickets: facts.tickets.map((ticket) => reported(ticket, event)) };
+      return withReport(facts, event);
     }
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };
@@ -101,7 +114,7 @@ function planned(tickets: readonly TicketState[], event: TeamEvent): TicketState
 function dispatched(tickets: readonly TicketState[], event: TeamEvent): TicketState[] {
   const no = ticketNo(field(event, 'ticket'));
   const ticket: TicketState = {
-    // A Task may go out for a ticket the plan does not list: order is a policy, not a refusal.
+    // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
     ...(tickets.find((known) => known.no === no) ?? { no, blockedBy: [] }),
     round: event.data.round as number,
     taskOut: { id: field(event, 'orca_task_id'), role: field(event, 'role') },
@@ -110,18 +123,26 @@ function dispatched(tickets: readonly TicketState[], event: TeamEvent): TicketSt
 }
 
 /** A report on a Task that a later dispatch replaced changes nothing. */
-function reported(ticket: TicketState, event: TeamEvent): TicketState {
-  const { taskOut, ...rest } = ticket;
-  if (taskOut?.id !== field(event, 'orca_task_id')) {
-    return ticket;
+function withReport(facts: Facts, event: TeamEvent): Facts {
+  const ticket = facts.tickets.find(({ taskOut }) => taskOut?.id === field(event, 'orca_task_id'));
+  if (!ticket?.taskOut) {
+    return facts;
   }
+  const { taskOut, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, 'verdict') };
-  return { ...rest, report, round: isReport(report, 'reviewer', 'changes requested') ? ticket.round + 1 : ticket.round };
+  const after = { ...rest, report, round: isReport(report, 'reviewer', changesRequested) ? ticket.round + 1 : ticket.round };
+  return {
+    ...facts,
+    tickets: facts.tickets.map((known) => (known === ticket ? after : known)),
+    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, 'report_path'), commit: field(event, 'commit') }],
+  };
 }
 
-const isReport = (report: TicketState['report'], role: string, verdict: string): boolean => report?.role === role && report.verdict === verdict;
+export const changesRequested = 'changes requested';
 
-const passed = ({ report }: TicketState): boolean => isReport(report, 'reviewer', 'pass');
+export const isReport = (report: TicketState['report'], role: string, verdict: string): boolean => report?.role === role && report.verdict === verdict;
+
+export const passed = ({ report }: TicketState): boolean => isReport(report, 'reviewer', 'pass');
 
 function positionOf({ closed, gates, tickets }: Facts): Position {
   if (closed) {
@@ -148,7 +169,7 @@ function ticketPosition(tickets: readonly TicketState[]): Position | undefined {
   if (left.length === 0) {
     return undefined;
   }
-  const toFix = left.filter(({ report }) => isReport(report, 'reviewer', 'changes requested'));
+  const toFix = left.filter(({ report }) => isReport(report, 'reviewer', changesRequested));
   const toReview = left.filter(({ report }) => isReport(report, 'builder', 'implemented'));
   const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
   if (toDecide) {

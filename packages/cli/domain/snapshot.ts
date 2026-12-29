@@ -18,6 +18,12 @@ export type Snapshot = {
   readonly events: readonly TeamEvent[];
   readonly tasks: readonly OrcaTask[];
   readonly worktree: string;
+  /** Planned ticket paths are relative to it. */
+  readonly mainCheckout: string;
   readonly branch: string;
   readonly config: ProjectConfig;
+  /** The absolute path of the running CLI, for a worker to call. */
+  readonly teamBin: string;
+  /** Holds `team-<role>/SKILL.md`. */
+  readonly skillsDir: string;
 };

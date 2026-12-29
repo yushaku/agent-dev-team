@@ -1,11 +1,10 @@
 // Orca through its CLI, as docs/orca-contract.md records it: always --environment local --json, the Run passed explicitly.
+import type { WorkerLaunch } from '../domain/plan.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
 import type { Orca } from '../ports/orca.ts';
 import { exec } from './exec.ts';
 
 type Reply = { ok?: boolean; result?: Record<string, unknown>; error?: { code?: string; message?: string } };
-
-const notWired = (call: string) => new Error(`orca adapter: ${call} is not wired yet`);
 
 const statuses = new Set(['pending', 'ready', 'dispatched', 'completed', 'failed', 'blocked']);
 
@@ -19,13 +18,42 @@ function toTask(row: unknown): OrcaTask | undefined {
     : undefined;
 }
 
+/** A field the reply must have. */
+function text(command: string, result: Record<string, unknown>, name: string): string {
+  const value = result[name];
+  if (typeof value !== 'string' || value === '') {
+    throw new TypeError(`orca ${command}: no ${name} in the reply`);
+  }
+  return value;
+}
+
+/** `<repoId>::<path>` → the path. */
+function workspacePath(workspace: string): string {
+  const [, path] = /^.*?::(.+)$/.exec(workspace) ?? [];
+  if (!path) {
+    throw new Error(`orca worker-start: workspace "${workspace}" is not <repoId>::<path>`);
+  }
+  return path;
+}
+
+const flag = (name: string, value: string | undefined): string[] => (value === undefined ? [] : [name, value]);
+
+const worktreeArgs = (worktree: WorkerLaunch['worktree']): string[] =>
+  'path' in worktree ? ['--worktree', `path:${worktree.path}`] : ['--worktree', 'new-child', '--name', worktree.newChild, '--base-branch', worktree.baseBranch];
+
+/** Orca prints why a call failed, and how to recover, as JSON on stdout. */
+const failure = (error: unknown): string => {
+  const { message, stdout } = error as Error & { stdout?: string };
+  return [message.trim(), stdout?.trim()].filter(Boolean).join('\n');
+};
+
 export function orcaCli(bin: string): Orca {
-  async function call(command: string, args: readonly string[]): Promise<Record<string, unknown>> {
+  async function call(command: string, args: readonly string[], input?: string): Promise<Record<string, unknown>> {
     let stdout: string;
     try {
-      stdout = await exec(bin, ['orchestration', command, ...args, '--environment', 'local', '--json']);
+      stdout = await exec(bin, ['orchestration', command, ...args, '--environment', 'local', '--json'], undefined, input);
     } catch (error) {
-      throw new Error(`orca ${command} failed: ${(error as Error).message}`, { cause: error });
+      throw new Error(`orca ${command} failed: ${failure(error)}`, { cause: error });
     }
     const reply = JSON.parse(stdout) as Reply;
     if (!reply.ok || !reply.result) {
@@ -36,17 +64,20 @@ export function orcaCli(bin: string): Orca {
 
   return {
     async createRun(objective) {
-      const { runId } = await call('run-create', ['--objective', objective]);
-      if (typeof runId !== 'string') {
-        throw new TypeError('orca run-create: no runId in the reply');
-      }
-      return runId;
+      return text('run-create', await call('run-create', ['--objective', objective]), 'runId');
     },
     async tasks(runId) {
       const { tasks } = await call('task-list', ['--run', runId]);
       return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== undefined) : [];
     },
-    ensureTask: () => Promise.reject(notWired('ensureTask')),
-    dispatch: () => Promise.reject(notWired('dispatch')),
+    async createTask(runId, title, spec) {
+      return text('task-create', await call('task-create', ['--run', runId, '--task-title', title, '--spec-file', '-'], spec), 'taskId');
+    },
+    async startWorker(runId, taskId, { worktree, agent, model, effort }) {
+      const command = 'worker-start';
+      const args = ['--run', runId, '--task', taskId, ...worktreeArgs(worktree), '--agent', agent, ...flag('--model', model), ...flag('--effort', effort)];
+      const result = await call(command, args);
+      return { dispatchId: text(command, result, 'dispatchId'), workspace: workspacePath(text(command, result, 'workspace')) };
+    },
   };
 }

@@ -1,0 +1,83 @@
+// The spec a worker gets: all it needs to do one Task and hand it in. Pure text, built from what `team` recorded.
+export type SpecInput = {
+  readonly feature: string;
+  readonly ticket: string;
+  readonly role: string;
+  readonly round: number;
+  /** Absolute. */
+  readonly ticketFile: string;
+  readonly skillsDir: string;
+  /** The absolute path of the running CLI. */
+  readonly teamBin: string;
+  readonly work: Work;
+};
+
+export type Work =
+  | { readonly kind: 'ticket' }
+  /** A fix round: `report` is the review that asked for changes. */
+  | { readonly kind: 'fix'; readonly report: string }
+  /** `from` is a commit or a branch; `report` and `commit` are of the work under review, absent when it was not reported. */
+  | { readonly kind: 'review'; readonly of: string; readonly from: string; readonly report?: string; readonly commit?: string };
+
+const verdicts = {
+  work: ['implemented', 'partial', 'blocked', 'failed'],
+  review: ['pass', "'changes requested'", 'inconclusive'],
+};
+
+/** Inside the worker's workspace. */
+const reportFile = ({ feature, ticket, role, round }: SpecInput): string => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
+
+export function workerSpec(input: SpecInput): string {
+  const { feature, ticket, role, round, ticketFile, skillsDir, teamBin, work } = input;
+  const report = reportFile(input);
+  const review = work.kind === 'review';
+  const commit = review ? (work.commit ?? '<reviewed sha>') : '<sha>';
+  return `# Ticket ${ticket}: ${role}, round ${String(round)}
+
+- Role: ${role}. Load the skill \`${skillsDir}/team-${role}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.
+- Round: ${String(round)}.
+
+## Work
+
+${workText(work)}
+
+## Report
+
+Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role} --verdict <verdict> --report ${report} [--commit ${commit}]
+\`\`\`
+
+- \`<verdict>\` is one of: ${verdicts[review ? 'review' : 'work'].join(', ')}.
+- \`--commit\` is ${review ? 'the commit you reviewed' : 'your last commit; leave it out when you made none'}.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`;
+}
+
+function workText(work: Work): string {
+  switch (work.kind) {
+    case 'ticket': {
+      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
+    }
+    case 'fix': {
+      return `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report. Commit on this worktree's branch.`;
+    }
+    case 'review': {
+      const to = work.commit ?? 'HEAD';
+      return `Review the ${work.of}'s work; change no code.
+
+- Report: ${work.report ? `\`${work.report}\`` : 'none was submitted'}.
+- Commit: ${work.commit ? `\`${work.commit}\`` : 'none was reported; review `HEAD`'}.
+- Range: \`${work.from}..${to}\` (\`git log ${work.from}..${to}\`, \`git diff ${work.from}...${to}\`).`;
+    }
+  }
+}
+
+/** For a shell: as is when safe, else in single quotes. */
+const quoted = (word: string): string => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`);

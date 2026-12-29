@@ -80,7 +80,7 @@ Mỗi bước trong chu trình là một type:
 | `tickets.planned` | `team gate resolve gate1 --approve` | `tickets[]: {no, slug, path, blocked_by}`, lấy từ các flag `--ticket` | `tickets:<feature>:<seq của gate.opened được trả lời>` |
 | `gate.opened` | `team gate open` | `gate, material` | — |
 | `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
-| `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, tier, retry_reason` | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
+| `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason` | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `orca_task_id, verdict, commit, report_path` | `report:<orca_task_id>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `run.closed` | `team close` | `merged, branch_kept` | `close:<feature>` |
@@ -94,6 +94,8 @@ Mỗi bước trong chu trình là một type:
 | Ticket đang ở round mấy | `round` bắt đầu từ 1, do `team dispatch` ghi vào `task.dispatched`, và tăng 1 khi reviewer báo `changes requested` |
 | Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
 | Lần trước dùng catalog nào | `task.dispatched` trước đó |
+| Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất; chưa có thì tạo worktree mới từ branch của feature |
+| Review từ commit nào | commit của lần `pass` gần nhất trước khi ticket này bắt đầu, chưa có thì `base` |
 | Còn worker đang chạy không | Orca |
 
 State hiện tại được tính khi đọc: `fold(events)` trong `domain/state.ts`. Một Run chỉ có vài chục event, nên không cần bảng projection.

@@ -1,7 +1,7 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
 import type { TeamEvent } from '../domain/events.ts';
-import type { Effect, Made } from '../domain/plan.ts';
+import { type Effect, type Made, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
 
@@ -25,16 +25,18 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       await deps.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
     }
-    case 'orca.ensureTask': {
-      made.set(effect.key, await deps.orca.ensureTask(runId, effect.key, effect.role, effect.ticket));
+    case 'orca.createTask': {
+      made.set(effect.key, await deps.orca.createTask(runId, effect.title, effect.spec));
       return;
     }
-    case 'orca.dispatch': {
+    case 'orca.startWorker': {
       const taskId = made.get(effect.taskKey);
       if (!taskId) {
         throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
       }
-      await deps.orca.dispatch(runId, taskId, effect.catalog);
+      const { dispatchId, workspace } = await deps.orca.startWorker(runId, taskId, effect.launch);
+      made.set(effect.key, dispatchId);
+      made.set(workspaceKey(effect.key), workspace);
     }
   }
 }
