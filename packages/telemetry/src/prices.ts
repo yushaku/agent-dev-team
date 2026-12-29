@@ -9,6 +9,8 @@ export interface TokenPrice {
 export interface ModelPrice extends TokenPrice {
   source: string;
   readOn: string;
+  /** Cache writes have lifetimes at different prices, so `cacheWrite` prices one only when its lifetime is known. */
+  cacheWriteVaries?: true;
   /** Replaces the prices above for one request whose input, cached included, exceeds `overInputTokens`. */
   long?: TokenPrice & { overInputTokens: number };
 }
@@ -17,7 +19,7 @@ const ANTHROPIC = { source: 'https://platform.claude.com/docs/en/about-claude/pr
 const OPENAI = { source: 'https://developers.openai.com/api/docs/pricing', readOn: '2026-12-30' };
 
 const price = (input: number, output: number, cacheRead: number, cacheWrite: number): TokenPrice => ({ input, output, cacheRead, cacheWrite });
-const claude = (tokens: TokenPrice): ModelPrice => ({ ...tokens, ...ANTHROPIC });
+const claude = (tokens: TokenPrice): ModelPrice => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
 const openai = (tokens: TokenPrice, long: TokenPrice): ModelPrice => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272_000 } });
 
 const fable52 = claude(price(8, 40, 0.2, 10));
