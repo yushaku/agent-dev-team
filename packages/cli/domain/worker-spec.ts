@@ -8,6 +8,8 @@ export type SpecInput = {
   readonly feature: string;
   readonly ticket: string;
   readonly role: string;
+  /** The role's skill: a directory of `skillsDir`. */
+  readonly skill: string;
   readonly round: number;
   /** Absolute. */
   readonly ticketFile: string;
@@ -37,13 +39,13 @@ export const isVerdict = (kind: keyof typeof verdicts, verdict: string): boolean
 const reportFile = ({ feature, ticket, role, round }: SpecInput): string => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
 
 export function workerSpec(input: SpecInput): string {
-  const { feature, ticket, role, round, ticketFile, skillsDir, teamBin, work } = input;
+  const { feature, ticket, role, skill, round, ticketFile, skillsDir, teamBin, work } = input;
   const report = reportFile(input);
   const review = work.kind === 'review';
   const commit = review ? (work.commit ?? '<reviewed sha>') : '<sha>';
   return `# Ticket ${ticket}: ${role}, round ${String(round)}
 
-- Role: ${role}. Load the skill \`${skillsDir}/team-${role}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Role: ${role}. Load the skill \`${skillsDir}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
 - Ticket: \`${ticketFile}\`. Read it in full.
 - Round: ${String(round)}.
 

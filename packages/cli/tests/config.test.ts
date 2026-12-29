@@ -63,7 +63,7 @@ models:
     work: [gone, quick, plain, deep]
     top: [deep]
   roles:
-    builder: {prefer: [gone, plain]}
+    builder: {prefer: [gone, plain], skill: my-builder}
     support-engineer: {tier: fast}
     qc: {tier: fast, reviews: builder}
 policies:
@@ -79,10 +79,10 @@ void test('a full file, without its disabled entry', async () => {
     catalog: { quick: { agent: 'codex', model: 'm1', effort: 'low' }, plain: { agent: 'pi' }, deep: { agent: 'claude', model: 'm2' } },
     tiers: { fast: ['quick', 'plain'], work: ['quick', 'plain', 'deep'], top: ['deep'] },
     roles: {
-      builder: { tier: 'work', prefer: ['plain'] },
-      reviewer: { tier: 'top', reviews: 'builder' },
-      'support-engineer': { tier: 'fast' },
-      qc: { tier: 'fast', reviews: 'builder' },
+      builder: { tier: 'work', skill: 'my-builder', prefer: ['plain'] },
+      reviewer: { tier: 'top', skill: 'team-reviewer', reviews: 'builder' },
+      'support-engineer': { tier: 'fast', skill: 'team-support-engineer' },
+      qc: { tier: 'fast', skill: 'qc', reviews: 'builder' },
     },
     roleOrder: 'builder support-engineer qc reviewer'.split(' '),
     policies: { 'gate-open-once': 'off', other: 'deny' },
@@ -120,6 +120,18 @@ void test('after a build, next names the first check of the file, also before a 
   assert.equal(nextStep(fold('f', events, checkRoles(config))), 'team dispatch qc --ticket 01');
 });
 
+void test('a role without `skill` gets the built-in one, else team-<role>', async () => {
+  const skills = async (yaml?: string) => Object.fromEntries(Object.entries((await load(yaml)).roles).map(([id, { skill }]) => [id, skill]));
+  const builtIn = { builder: 'team-builder', reviewer: 'team-reviewer', 'support-engineer': 'team-support-engineer' };
+  assert.deepEqual(await skills(), builtIn);
+  assert.deepEqual(await skills('models: {roles: {builder: {tier: fast}, qc: {tier: top}, docs: {tier: fast}, constructor: {tier: fast}}}'), {
+    ...builtIn,
+    qc: 'qc',
+    docs: 'team-docs',
+    constructor: 'team-constructor',
+  });
+});
+
 void test('a malformed file is an error with its path and key', async () => {
   const cases: [string, RegExp][] = [
     ['models: [unclosed\n', /line \d+/],
@@ -136,6 +148,7 @@ void test('a malformed file is an error with its path and key', async () => {
       /models\.roles\.builder\.prefer: "b" is not in models\.tiers\.work, the tier of role builder/,
     ],
     ['models: {roles: {qc: {reviews: builder}}}', /models\.roles\.qc\.tier: expected one of fast, work, top/],
+    ['models: {roles: {builder: {skill: 3}}}', /models\.roles\.builder\.skill: expected a non-empty string/],
     ['policies: {gate-open-once: maybe}', /policies\.gate-open-once: expected one of warn, deny, off/],
     ['hooks: {run.done: [pr.draft]}', /hooks\.run\.done: unknown, expected one of run\.started/],
   ];

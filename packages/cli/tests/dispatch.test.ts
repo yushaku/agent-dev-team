@@ -10,10 +10,10 @@ const config: Partial<ProjectConfig> = {
   catalog: { 'claude-work': work, plain: { agent: 'pi' } },
   tiers: { fast: ['plain'], work: ['claude-work'], top: [] },
   roles: {
-    builder: { tier: 'work' },
-    reviewer: { tier: 'top', reviews: 'builder' },
-    qc: { tier: 'fast', reviews: 'builder' },
-    'support-engineer': { tier: 'work' },
+    builder: { tier: 'work', skill: 'team-builder' },
+    reviewer: { tier: 'top', skill: 'team-reviewer', reviews: 'builder' },
+    qc: { tier: 'fast', skill: 'qc', reviews: 'builder' },
+    'support-engineer': { tier: 'work', skill: 'team-support-engineer' },
   },
 };
 const changes = 'changes requested';
@@ -391,3 +391,10 @@ void test('a step another call recorded meanwhile is not recorded twice, and wha
     },
   );
 });
+
+void test('the spec names the skill of the role, not team-<role>', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await run.dispatch('qc', '01');
+    assert.match(specOf(run), /Load the skill `\/skills\/qc\/SKILL\.md` before you start/);
+  }));

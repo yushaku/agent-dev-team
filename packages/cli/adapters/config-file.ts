@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { type CatalogEntry, defaultConfig, type ProjectConfig, type RoleSpec, severities, tierNames } from '../domain/config.ts';
+import { type CatalogEntry, defaultConfig, type ProjectConfig, type RoleSpec, severities, tierNames, unlistedSkill } from '../domain/config.ts';
 import { eventTypes } from '../domain/events.ts';
 import type { ConfigSource } from '../ports/config-source.ts';
 
@@ -46,7 +46,8 @@ function toConfig(source: unknown, listed: readonly string[]): ProjectConfig {
   };
   const tiers: ProjectConfig['tiers'] = { ...defaultConfig.tiers, ...entries(models.tiers, 'models.tiers', aliases, tierNames) };
   const role = (value: unknown, key: string, id: string): RoleSpec => {
-    const spec = roleSpec(value, key, defaultConfig.roles[id], aliases);
+    const base = Object.hasOwn(defaultConfig.roles, id) ? defaultConfig.roles[id] : undefined;
+    const spec = roleSpec(value, key, base, unlistedSkill(id), aliases);
     const outside = spec.prefer?.find((alias) => !tiers[spec.tier].includes(alias));
     if (outside !== undefined) {
       throw new Error(`${key}.prefer: "${outside}" is not in models.tiers.${spec.tier}, the tier of role ${id}`);
@@ -82,11 +83,12 @@ function catalogEntry(value: unknown, key: string): { entry: CatalogEntry; enabl
   return { enabled, entry: { agent: entry.agent, ...(entry.model && { model: entry.model }), ...(entry.effort && { effort: entry.effort }) } };
 }
 
-function roleSpec(value: unknown, key: string, base: RoleSpec | undefined, aliases: (value: unknown, key: string) => string[]): RoleSpec {
-  const { tier, prefer, reviews } = mapping(value, key);
+function roleSpec(value: unknown, key: string, base: RoleSpec | undefined, unnamedSkill: string, aliases: (value: unknown, key: string) => string[]): RoleSpec {
+  const { tier, skill, prefer, reviews } = mapping(value, key);
   const reviewed = text(reviews, `${key}.reviews`) ?? base?.reviews;
   return {
     tier: oneOf(tier ?? base?.tier, `${key}.tier`, tierNames),
+    skill: text(skill, `${key}.skill`) ?? base?.skill ?? unnamedSkill,
     ...(prefer !== undefined && prefer !== null && { prefer: aliases(prefer, `${key}.prefer`) }),
     ...(reviewed !== undefined && { reviews: reviewed }),
   };

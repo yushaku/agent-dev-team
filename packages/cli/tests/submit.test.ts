@@ -8,10 +8,10 @@ import type { WorkerDone } from '../domain/plan.ts';
 import { onFeature, type Result, type Team } from './on-feature.ts';
 
 const roles: ProjectConfig['roles'] = {
-  builder: { tier: 'work' },
-  reviewer: { tier: 'top', reviews: 'builder' },
-  qc: { tier: 'fast', reviews: 'builder' },
-  docs: { tier: 'fast' },
+  builder: { tier: 'work', skill: 'team-builder' },
+  reviewer: { tier: 'top', skill: 'team-reviewer', reviews: 'builder' },
+  qc: { tier: 'fast', skill: 'qc', reviews: 'builder' },
+  docs: { tier: 'fast', skill: 'team-docs' },
 };
 
 type Run = Team & {

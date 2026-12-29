@@ -217,6 +217,7 @@ export const dispatch: UseCase<DispatchInput> = {
       feature,
       ticket: no,
       role,
+      skill: config.roles[role].skill,
       round,
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir,
