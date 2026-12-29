@@ -16,7 +16,8 @@ export type Context = Place & { readonly feature: string };
 
 export async function resolvePlace(deps: Deps): Promise<Place> {
   const [worktree, commonDir, branch] = await Promise.all([deps.git.worktree(deps.cwd), deps.git.commonDir(deps.cwd), deps.git.branch(deps.cwd)]);
-  return { worktree, mainCheckout: dirname(commonDir), storePath: join(commonDir, 'team', 'team.db'), branch };
+  const mainCheckout = dirname(commonDir);
+  return { worktree, mainCheckout, storePath: join(mainCheckout, '.team', 'team.db'), branch };
 }
 
 /**

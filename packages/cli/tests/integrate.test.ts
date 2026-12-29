@@ -1,6 +1,6 @@
 // A passed ticket goes into the feature branch without a checkout, on a real repository.
 import assert from 'node:assert/strict';
-import { chmod, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gitCli } from '../adapters/git-cli.ts';
@@ -36,6 +36,8 @@ void test('two tickets merge as their reviews pass, and the main checkout is lef
   onRepo(['01', '02'], async (repo) => {
     const { dir, events, pass, worktree } = repo;
     const main = await git(dir, 'rev-parse', 'HEAD');
+    // As `init-team` leaves a project, so the status below hides the untracked store and nothing staged.
+    await appendFile(join(dir, '.git', 'info', 'exclude'), '/.team/\n');
     const first = await pass('01', 'one.txt');
     assert.match(first.out, /recorded ticket\.integrated #\d+\n/);
     const before = await tip(repo);

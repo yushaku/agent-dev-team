@@ -1,8 +1,15 @@
 // Which feature a command is about, and the refusal when that feature has no Run.
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { exec } from '../adapters/exec.ts';
+import { isFile } from '../adapters/files.ts';
+import { gitCli } from '../adapters/git-cli.ts';
+import { openSqliteStore } from '../adapters/sqlite-store.ts';
+import { resolvePlace } from '../shell/context.ts';
+import type { Deps } from '../shell/deps.ts';
 import { onFeature, type Team } from './on-feature.ts';
 
 const objective = '--objective';
@@ -91,3 +98,20 @@ for (const argv of writes) {
       assert.equal((await run.team('status', ...other)).code, 0);
     }));
 }
+
+void test('the store is <main checkout>/.team/team.db, also from a linked worktree, and .team/ is created', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'team-store-')));
+  try {
+    const main = join(root, 'main');
+    const linked = join(root, 'linked');
+    await exec('git', ['init', '-q', '-b', 'main', main], root);
+    await exec('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'base'], main);
+    await exec('git', ['worktree', 'add', '-q', '-b', 'side', linked], main);
+    const { storePath } = await resolvePlace({ git: gitCli, cwd: linked } as Deps);
+    assert.equal(storePath, join(main, '.team', 'team.db'));
+    openSqliteStore(storePath).close();
+    assert.ok(await isFile(storePath));
+  } finally {
+    await rm(root, { recursive: true });
+  }
+});

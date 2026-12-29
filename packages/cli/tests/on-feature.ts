@@ -93,7 +93,7 @@ export async function onFeature(
   };
   const team: Team['team'] = (...argv) => teamIn(dir, ...argv);
   const record: Team['record'] = (...events) => {
-    const store = openSqliteStore(join(dir, '.git', 'team', 'team.db'));
+    const store = openSqliteStore(join(dir, '.team', 'team.db'));
     try {
       store.append(events.map((event) => ({ ...event, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator' })));
       return Promise.resolve(store.read('f'));
