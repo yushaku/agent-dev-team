@@ -9,6 +9,7 @@ A step is mechanical when two Orchestrators would do it the same way: the same c
 Find them in:
 
 - `skills/orchestrator/SKILL.md`: every step it spells out as commands or ordering.
+- `team inbox` first: team-scoped retro findings from every project.
 - `.team/*/retro.md` (Friction, Scripts, hand-step notes) and `.team/SCRIPTS.md` when present: steps done by hand in real Runs. A script there that needs Run state or helps every project becomes a `team` command.
 
 Automating a step means:
