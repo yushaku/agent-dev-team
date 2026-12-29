@@ -9,6 +9,7 @@ import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
 import type { NewEvent, TeamEvent } from '../domain/events.ts';
+import type { Git } from '../ports/git.ts';
 import type { Orca } from '../ports/orca.ts';
 import { runApp } from '../shell/app.ts';
 import type { Deps } from '../shell/deps.ts';
@@ -19,30 +20,42 @@ export type Team = {
   readonly dir: string;
   /** Runs one command line. */
   readonly team: (...argv: string[]) => Promise<Result>;
+  /** Runs it from another worktree. */
+  readonly teamIn: (worktree: string, ...argv: string[]) => Promise<Result>;
   /** Appends an event a command that does not exist yet would record; returns the feature's events. */
   readonly record: (...events: Pick<NewEvent, 'type' | 'data' | 'idemKey'>[]) => Promise<readonly TeamEvent[]>;
 };
 
-type Options = { readonly config?: Partial<ProjectConfig>; readonly orca?: Partial<Orca> };
+type Options = {
+  readonly config?: Partial<ProjectConfig>;
+  readonly orca?: Partial<Orca>;
+  readonly git?: Partial<Git>;
+  /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
+};
 
 /** A feature `f` after `team init`. */
-export async function onFeature(work: (team: Team) => Promise<void>, { config = {}, orca = {} }: Options = {}): Promise<void> {
+export async function onFeature(work: (team: Team) => Promise<void>, { config = {}, orca = {}, git = {}, prepare }: Options = {}): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
   const notUsed = () => Promise.reject(new Error('not used'));
-  const team: Team['team'] = async (...argv) => {
+  const teamIn: Team['teamIn'] = async (worktree, ...argv) => {
     const out: string[] = [];
     const err: string[] = [];
     const deps: Deps = {
-      cwd: dir,
+      cwd: worktree,
       featureFromEnv: 'f',
       teamBin: '/bin/team',
       skillsDir: '/skills',
       git: {
-        worktree: () => Promise.resolve(dir),
+        worktree: () => Promise.resolve(worktree),
         commonDir: () => Promise.resolve(join(dir, '.git')),
         branch: () => Promise.resolve('feat/f'),
         commit: (_cwd, ref) => Promise.resolve(ref === 'none' ? undefined : `full-${ref}`),
         ensureBranch: () => Promise.resolve(),
+        findBranch: () => Promise.resolve({ head: 'full-feature' }),
+        isAncestor: notUsed,
+        moveBranch: notUsed,
+        changes: notUsed,
+        ...git,
       },
       orca: {
         createRun: () => Promise.resolve('run_1'),
@@ -50,6 +63,7 @@ export async function onFeature(work: (team: Team) => Promise<void>, { config = 
         createTask: notUsed,
         startWorker: notUsed,
         workerDone: notUsed,
+        removeWorktree: notUsed,
         ...orca,
       },
       config: { load: () => Promise.resolve({ ...defaultConfig, ...config }) },
@@ -65,6 +79,7 @@ export async function onFeature(work: (team: Team) => Promise<void>, { config = 
     process.exitCode = 0;
     return { code, out: out.join(''), err: err.join('') };
   };
+  const team: Team['team'] = (...argv) => teamIn(dir, ...argv);
   const record: Team['record'] = (...events) => {
     const store = openSqliteStore(join(dir, '.git', 'team', 'team.db'));
     try {
@@ -75,8 +90,9 @@ export async function onFeature(work: (team: Team) => Promise<void>, { config = 
     }
   };
   try {
+    await prepare?.(dir);
     assert.equal((await team('init', 'f', '--objective', 'o')).code, 0);
-    await work({ dir, team, record });
+    await work({ dir, team, teamIn, record });
   } finally {
     await rm(dir, { recursive: true });
   }

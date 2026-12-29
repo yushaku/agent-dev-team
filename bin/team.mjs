@@ -7565,15 +7565,42 @@ var gitCli = {
     if (!found) {
       await exec("git", ["branch", branch, base], cwd);
     }
+  },
+  async findBranch(cwd, branch) {
+    const ref = `refs/heads/${branch}`;
+    const head = await gitCli.commit(cwd, ref);
+    if (!head) {
+      return;
+    }
+    const checkedOutAt = await exec("git", ["for-each-ref", "--format=%(worktreepath)", ref], cwd);
+    return { head, ...checkedOutAt && { checkedOutAt } };
+  },
+  async isAncestor(cwd, ancestor, commit) {
+    try {
+      await exec("git", ["merge-base", "--is-ancestor", ancestor, commit], cwd);
+      return true;
+    } catch (error) {
+      if (error.code === 1) {
+        return false;
+      }
+      throw error;
+    }
+  },
+  async moveBranch(cwd, branch, from, to) {
+    await exec("git", ["update-ref", "-m", "team close", `refs/heads/${branch}`, to, from], cwd);
+  },
+  async changes(worktree) {
+    const status2 = await exec("git", ["status", "--porcelain", "--untracked-files=normal"], worktree);
+    return status2 ? status2.split("\n").map((line) => line.trim()) : [];
   }
 };
 
 // adapters/integrations.ts
 import { spawn } from "node:child_process";
 var noTracker = { sync: () => Promise.resolve() };
-var scriptHooks = (worktree) => ({
+var scriptHooks = (cwd) => ({
   run: (script, event) => new Promise((resolve3, reject) => {
-    const child = spawn(script, { cwd: worktree, stdio: ["pipe", "inherit", "inherit"] });
+    const child = spawn(script, { cwd, stdio: ["pipe", "inherit", "inherit"] });
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) {
@@ -7581,6 +7608,8 @@ var scriptHooks = (worktree) => ({
       } else {
         reject(new Error(`hook ${script} exited ${String(code)}`));
       }
+    });
+    child.stdin.on("error", () => {
     });
     child.stdin.end(JSON.stringify(event));
   })
@@ -7609,23 +7638,26 @@ function workspacePath(workspace) {
   }
   return path;
 }
+var orchestration = "orchestration";
 var flag = (name, value) => value === void 0 ? [] : [name, value];
-var worktreeArgs = (worktree) => "path" in worktree ? ["--worktree", `path:${worktree.path}`] : ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.baseBranch];
+var atPath = (path) => ["--worktree", `path:${path}`];
+var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.baseBranch];
 var failure = (error) => {
   const { message, stdout } = error;
   return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
 };
 function orcaCli(bin) {
-  async function request(command, args, input) {
+  async function request(command, args, input, group2 = orchestration) {
+    const name = group2 === orchestration ? `orca ${command}` : `orca ${group2} ${command}`;
     let stdout;
     try {
-      stdout = await exec(bin, ["orchestration", command, ...args, "--json"], void 0, input);
+      stdout = await exec(bin, [group2, command, ...args, "--json"], void 0, input);
     } catch (error) {
-      throw new Error(`orca ${command} failed: ${failure(error)}`, { cause: error });
+      throw new Error(`${name} failed: ${failure(error)}`, { cause: error });
     }
     const reply = JSON.parse(stdout);
     if (!reply.ok || !reply.result) {
-      throw new Error(`orca ${command}: ${reply.error?.code ?? "error"}: ${reply.error?.message ?? stdout}`);
+      throw new Error(`${name}: ${reply.error?.code ?? "error"}: ${reply.error?.message ?? stdout}`);
     }
     return reply.result;
   }
@@ -7650,6 +7682,10 @@ function orcaCli(bin) {
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }) {
       const ids = ["--task-id", taskId, "--dispatch-id", dispatchId, "--report-path", reportPath];
       await request("send", ["--type", "worker_done", "--outcome", outcome, ...ids, "--subject", subject, "--body-file", "-"], body);
+    },
+    async removeWorktree(path, discardUntracked) {
+      const args = [...atPath(path), ...discardUntracked ? ["--force"] : [], "--environment", "local"];
+      await request("rm", args, void 0, "worktree");
     }
   };
 }
@@ -10029,6 +10065,114 @@ async function run2(app2, inputs, context) {
   context.process.exitCode ??= exitCode;
 }
 
+// domain/plan.ts
+var workspaceKey = (workerKey) => `${workerKey}:workspace`;
+var plan = (events, options2 = {}) => ({
+  ...options2,
+  kind: "plan",
+  record: typeof events === "function" ? events : () => events
+});
+var refuse = (message, fix) => ({ kind: "refusal", message, fix });
+
+// usecases/close.ts
+var isOpen = ({ runId, closed }) => runId !== "-" && !closed;
+var closeBeforeGate2 = {
+  id: "close-before-gate2",
+  severity: "deny",
+  check: ({ state }) => isOpen(state) && state.gates.gate2 !== "approved" ? {
+    message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
+    fix: "team status prints the step before it"
+  } : void 0
+};
+var workerRunning = {
+  id: "worker-running",
+  severity: "deny",
+  check: ({ state, tasks }) => {
+    const running = tasks.filter(({ status: status2 }) => status2 === "dispatched");
+    return isOpen(state) && running.length > 0 ? {
+      message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
+      fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
+    } : void 0;
+  }
+};
+var workerWorktreeGone = {
+  id: "worker-worktree-gone",
+  severity: "deny",
+  check: ({ state, delivery }) => isOpen(state) && delivery?.worker && !delivery.worker.head ? {
+    message: `the worker worktree ${delivery.worker.path} is gone; commits that are not on ${delivery.branch} would be left behind`,
+    fix: `check that ${delivery.branch} has the work (team log lists the reported commits)`
+  } : void 0
+};
+var presentWorker = ({ worker }) => worker?.head ? { ...worker, head: worker.head } : void 0;
+function moveProblem({ branch, checkedOutAt }, from, { path, head, fastForward }) {
+  if (!fastForward) {
+    return {
+      message: `${branch} (${from}) does not fast-forward to the worker worktree's HEAD (${head})`,
+      fix: `in ${path}, git merge ${branch} (or git rebase ${branch}), then team close again`
+    };
+  }
+  return checkedOutAt ? { message: `${branch} is checked out at ${checkedOutAt}`, fix: `git -C '${checkedOutAt}' merge --ff-only ${head}, then team close again` } : void 0;
+}
+function moveOf(delivery, worker, base) {
+  const { branch, head: from } = delivery;
+  if (!from) {
+    return { message: `the feature branch ${branch} does not exist`, fix: `git branch ${branch} ${worker?.head ?? base}, then team close again` };
+  }
+  if (!worker || worker.delivered) {
+    return { effects: [], commit: from, note: `${branch} stays at ${from}` };
+  }
+  const { head: to } = worker;
+  return moveProblem(delivery, from, worker) ?? { effects: [{ kind: "git.moveBranch", branch, from, to }], commit: to, note: `${branch} moved to ${to}` };
+}
+function removalOf(worker) {
+  if (!worker) {
+    return { effects: [], notes: ["no worker worktree to remove"] };
+  }
+  const { path, changes, reports } = worker;
+  return changes.length > 0 ? {
+    message: `the worker worktree ${path} has uncommitted changes: ${changes.join(", ")}`,
+    fix: "commit or discard them there, or close without --remove-worktree"
+  } : { effects: [{ kind: "orca.removeWorktree", path, discardUntracked: reports }], notes: [`removed ${path}`] };
+}
+var close = {
+  name: "close",
+  policies: [closeBeforeGate2, workerRunning, workerWorktreeGone],
+  readsDelivery: true,
+  decide: ({ state, events, delivery }, { removeWorktree }) => {
+    const { feature, runId } = state;
+    const started = events.find(({ type }) => type === "run.started");
+    if (!delivery || !started) {
+      return refuse(`feature "${feature}" has no Run`, "pass --feature <f>; team log --feature <f> shows what a feature recorded");
+    }
+    const worker = presentWorker(delivery);
+    if (state.closed) {
+      return removeWorktree && worker ? refuse(`feature "${feature}" is already closed and kept its worktree`, `orca worktree rm --worktree 'path:${worker.path}'`) : plan([]);
+    }
+    const move = moveOf(delivery, worker, field(started, "base"));
+    if ("message" in move) {
+      return refuse(move.message, move.fix);
+    }
+    const removal = removeWorktree ? removalOf(worker) : { effects: [], notes: [] };
+    if ("message" in removal) {
+      return refuse(removal.message, removal.fix);
+    }
+    return plan(
+      [
+        {
+          type: "run.closed",
+          v: 1,
+          feature,
+          runId,
+          actor: "orchestrator",
+          idemKey: `close:${feature}`,
+          data: { merged: false, branch: delivery.branch, commit: move.commit, worktree_removed: removal.effects.length > 0 }
+        }
+      ],
+      { effects: [...move.effects, ...removal.effects], notes: [move.note, ...removal.notes] }
+    );
+  }
+};
+
 // domain/pick-alias.ts
 var fallbackOrder = ["work", "top", "fast"];
 function pickAlias(config, role, flags = {}) {
@@ -10053,15 +10197,6 @@ function pickAlias(config, role, flags = {}) {
   return { alias, ...config.catalog[alias], tier, fallback: tier !== own };
 }
 var names = (list) => list.join(", ") || "(none)";
-
-// domain/plan.ts
-var workspaceKey = (workerKey) => `${workerKey}:workspace`;
-var plan = (events, options2 = {}) => ({
-  ...options2,
-  kind: "plan",
-  record: typeof events === "function" ? events : () => events
-});
-var refuse = (message, fix) => ({ kind: "refusal", message, fix });
 
 // domain/state.ts
 var noFacts = (feature) => ({
@@ -10143,6 +10278,7 @@ function withReport(facts, event) {
     reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
   };
 }
+var workerWorktree = (events) => events.filter(({ type }) => type === "task.dispatched").map((event) => field(event, "workspace")).findLast(Boolean);
 var changesRequested = "changes requested";
 var isReport = (report, role, verdict) => report?.role === role && report.verdict === verdict;
 var passed = ({ report }) => isReport(report, "reviewer", "pass");
@@ -10336,7 +10472,7 @@ function workOf(snapshot, role, no, base) {
   return report || poAnswer ? { kind: "fix", ...report && { report }, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
 function worktreeOf({ state, events }, branch) {
-  const path = events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")).findLast(Boolean);
+  const path = workerWorktree(events);
   return path ? { path } : { newChild: state.feature, baseBranch: branch };
 }
 function pickNote(config, role, { alias, tier, fallback }) {
@@ -10658,7 +10794,7 @@ var required = {
   },
   "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
   "policy.overridden": { policy: "string", because: "string", command: "string" },
-  "run.closed": { merged: "boolean" }
+  "run.closed": { merged: "boolean", branch: "string", commit: "string", worktree_removed: "boolean" }
 };
 var kindOf = (value) => {
   if (Array.isArray(value)) {
@@ -10682,6 +10818,28 @@ async function resolveContext(deps2, feature) {
     branch,
     feature: feature ?? deps2.featureFromEnv ?? (branch.split("/").pop() || branch)
   };
+}
+
+// shell/delivery.ts
+async function deliveryOf(git, cwd, events) {
+  const started = events.find(({ type }) => type === "run.started");
+  if (!started) {
+    return void 0;
+  }
+  const branch = field(started, "branch");
+  const path = workerWorktree(events);
+  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf(git, path) : void 0]);
+  if (!worker?.head || !feature) {
+    return { branch, ...feature, ...worker && { worker: { ...worker, delivered: false, fastForward: false } } };
+  }
+  const [delivered, fastForward] = await Promise.all([git.isAncestor(cwd, worker.head, feature.head), git.isAncestor(cwd, feature.head, worker.head)]);
+  return { branch, ...feature, worker: { ...worker, delivered, fastForward } };
+}
+async function workerOf(git, path) {
+  const head = await git.commit(path, "HEAD");
+  const lines = head ? await git.changes(path) : [];
+  const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
+  return { path, ...head && { head }, changes, reports: changes.length < lines.length };
 }
 
 // shell/executor.ts
@@ -10715,6 +10873,14 @@ async function applyOne(deps2, context, runId, effect, made) {
       const { dispatchId, workspace } = await deps2.orca.startWorker(runId, taskId, effect.launch);
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
+      return;
+    }
+    case "git.moveBranch": {
+      await deps2.git.moveBranch(context.mainCheckout, effect.branch, effect.from, effect.to);
+      return;
+    }
+    case "orca.removeWorktree": {
+      await deps2.orca.removeWorktree(effect.path, effect.discardUntracked);
     }
   }
 }
@@ -10729,7 +10895,7 @@ async function applyAfter(deps2, effects) {
   }, Promise.resolve());
 }
 async function notify(deps2, context, config, events) {
-  const runner = deps2.hooks(context.worktree);
+  const runner = deps2.hooks(context.mainCheckout);
   const calls = events.flatMap((event) => (config.hooks[event.type] ?? []).map((hook) => ({ hook, event })));
   await calls.reduce(async (previous, { hook, event }) => {
     await previous;
@@ -10743,27 +10909,31 @@ async function notify(deps2, context, config, events) {
 }
 
 // shell/pipeline.ts
-async function withSnapshot(deps2, feature, work) {
+async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
   const context = await resolveContext(deps2, feature);
   const store = deps2.openStore(context.storePath);
   try {
     const events = store.read(context.feature);
     const state = fold(context.feature, events);
-    const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.mainCheckout)]);
+    const [tasks, config, delivery] = await Promise.all([
+      state.runId === "-" ? [] : deps2.orca.tasks(state.runId),
+      deps2.config.load(context.mainCheckout),
+      readsDelivery ? deliveryOf(deps2.git, context.mainCheckout, events) : void 0
+    ]);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
-    return await work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 }, store });
+    return await work({ context, snapshot: { state, events, tasks, delivery, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 }, store });
   } finally {
     store.close();
   }
 }
 function runQuery(deps2, name, query, options2) {
-  return deps2.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps2, options2.feature, ({ snapshot }) => Promise.resolve(query(snapshot))));
+  return deps2.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps2, { feature: options2.feature }, ({ snapshot }) => Promise.resolve(query(snapshot))));
 }
 function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
   return deps2.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(deps2, options2.feature, async ({ context, snapshot, store }) => {
+    const outcome = await withSnapshot(deps2, { feature: options2.feature, readsDelivery: useCase.readsDelivery }, async ({ context, snapshot, store }) => {
       const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
       if (verdict.denied) {
         return refused(deps2, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
@@ -11042,6 +11212,23 @@ var submitCommand = buildCommand({
   },
   docs: { brief: "For a worker: hand in your Task and wake the Orchestrator. Again with the same flags: only wakes it again" }
 });
+var closeCommand = buildCommand({
+  func(flags) {
+    return reported(this, () => runCommand2(this.deps, close, { removeWorktree: flags["remove-worktree"] ?? false }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      "remove-worktree": {
+        kind: "boolean",
+        brief: "Then remove the worker worktree, with its untracked .team/ reports; refused over other uncommitted changes",
+        optional: true,
+        withNegated: false
+      }
+    }
+  },
+  docs: { brief: "Fast-forward the feature branch to the workers' commits and close the Run; never merges into the base branch" }
+});
 var initCommand = buildCommand({
   func({ objective, branch, base }, feature) {
     return reported(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
@@ -11062,6 +11249,7 @@ var app = buildApplication(
       init: initCommand,
       dispatch: dispatchCommand,
       submit: submitCommand,
+      close: closeCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })

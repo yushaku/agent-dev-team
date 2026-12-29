@@ -138,6 +138,13 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   };
 }
 
+/** The one worktree the feature's workers run in; undefined when nothing was dispatched. */
+export const workerWorktree = (events: readonly TeamEvent[]): string | undefined =>
+  events
+    .filter(({ type }) => type === 'task.dispatched')
+    .map((event) => field(event, 'workspace'))
+    .findLast(Boolean);
+
 export const changesRequested = 'changes requested';
 
 export const isReport = (report: TicketState['report'], role: string, verdict: string): boolean => report?.role === role && report.verdict === verdict;

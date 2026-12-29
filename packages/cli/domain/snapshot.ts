@@ -12,11 +12,35 @@ export type OrcaTask = {
   readonly title: string;
 };
 
+/** The feature branch and the worker worktree, as Git has them now. */
+export type Delivery = {
+  readonly branch: string;
+  /** Absent when the branch does not exist. */
+  readonly head?: string;
+  /** The worktree that has the branch checked out. */
+  readonly checkedOutAt?: string;
+  /** Absent when nothing was dispatched. */
+  readonly worker?: {
+    readonly path: string;
+    /** Absent when the worktree is gone. */
+    readonly head?: string;
+    /** The branch already has `head`. */
+    readonly delivered: boolean;
+    readonly fastForward: boolean;
+    /** Uncommitted, as `git status --porcelain` prints them, without the untracked `.team/` files. */
+    readonly changes: readonly string[];
+    /** It has untracked `.team/` files. */
+    readonly reports: boolean;
+  };
+};
+
 export type Snapshot = {
   readonly state: RunState;
   /** The feature's events in `seq` order: what `state` was folded from. */
   readonly events: readonly TeamEvent[];
   readonly tasks: readonly OrcaTask[];
+  /** Only for a use case with `readsDelivery`, once the feature has a Run. */
+  readonly delivery?: Delivery;
   readonly worktree: string;
   /** Planned ticket paths are relative to it. */
   readonly mainCheckout: string;

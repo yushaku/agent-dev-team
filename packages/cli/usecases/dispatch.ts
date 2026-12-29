@@ -5,7 +5,7 @@ import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
-import { changesRequested, isReport, passed, type Report, type RunState, ticketNo } from '../domain/state.ts';
+import { changesRequested, isReport, passed, type Report, type RunState, ticketNo, workerWorktree } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
@@ -138,10 +138,7 @@ function workOf(snapshot: Snapshot, role: string, no: string, base: string): Wor
 
 /** The worktree of the feature's earlier Tasks, else a new one off the feature branch. */
 function worktreeOf({ state, events }: Snapshot, branch: string): WorkerLaunch['worktree'] {
-  const path = events
-    .filter(({ type }) => type === dispatchedType)
-    .map((event) => field(event, 'workspace'))
-    .findLast(Boolean);
+  const path = workerWorktree(events);
   return path ? { path } : { newChild: state.feature, baseBranch: branch };
 }
 

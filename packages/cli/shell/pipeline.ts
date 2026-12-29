@@ -11,6 +11,7 @@ import { fold } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import type { Appended, EventStore } from '../ports/event-store.ts';
 import { type Context, resolveContext } from './context.ts';
+import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
 import { applyAfter, applyEffects, notify } from './executor.ts';
 
@@ -22,30 +23,38 @@ export type RunOptions = {
 
 type Loaded = { context: Context; snapshot: Snapshot; store: EventStore };
 
-async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (loaded: Loaded) => Promise<T>): Promise<T> {
+async function withSnapshot<T>(
+  deps: Deps,
+  { feature, readsDelivery = false }: { feature?: string; readsDelivery?: boolean },
+  work: (loaded: Loaded) => Promise<T>,
+): Promise<T> {
   const context = await resolveContext(deps, feature);
   const store = deps.openStore(context.storePath);
   try {
     const events = store.read(context.feature);
     const state = fold(context.feature, events);
-    const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.mainCheckout)]);
+    const [tasks, config, delivery] = await Promise.all([
+      state.runId === '-' ? [] : deps.orca.tasks(state.runId),
+      deps.config.load(context.mainCheckout),
+      readsDelivery ? deliveryOf(deps.git, context.mainCheckout, events) : undefined,
+    ]);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin, skillsDir } = deps;
-    return await work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin, skillsDir }, store });
+    return await work({ context, snapshot: { state, events, tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir }, store });
   } finally {
     store.close();
   }
 }
 
 export function runQuery<View>(deps: Deps, name: string, query: (snapshot: Snapshot) => View, options: RunOptions): Promise<View> {
-  return deps.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps, options.feature, ({ snapshot }) => Promise.resolve(query(snapshot))));
+  return deps.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps, { feature: options.feature }, ({ snapshot }) => Promise.resolve(query(snapshot))));
 }
 
 /** Exit code: 0 done, 1 refused. */
 export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
   return deps.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(deps, options.feature, async ({ context, snapshot, store }) => {
+    const outcome = await withSnapshot(deps, { feature: options.feature, readsDelivery: useCase.readsDelivery }, async ({ context, snapshot, store }) => {
       const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
       if (verdict.denied) {
         return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);

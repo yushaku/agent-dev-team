@@ -4,7 +4,7 @@ Những gì `team` dựa vào ở Orca, đã kiểm chứng bằng spike ngày 2
 
 ## Lệnh `team` dùng
 
-Mọi lệnh đều truyền `--json`. Các lệnh phía Orchestrator (`run-create`, `task-create`, `task-list`, `worker-start`) truyền thêm `--environment local`, và `--run <id>` ở lệnh nào nhận flag này. Riêng `send --type worker_done` của worker không truyền hai flag đó.
+Mọi lệnh đều truyền `--json`, và là `orca orchestration <lệnh>` trừ `orca worktree rm`. Các lệnh phía Orchestrator (`run-create`, `task-create`, `task-list`, `worker-start`, `worktree rm`) truyền thêm `--environment local`, và `--run <id>` ở lệnh nào nhận flag này. Riêng `send --type worker_done` của worker không truyền hai flag đó.
 
 | Bước | Lệnh Orca | Trả về (`result`) |
 |---|---|---|
@@ -15,7 +15,7 @@ Mọi lệnh đều truyền `--json`. Các lệnh phía Orchestrator (`run-crea
 | Worker báo xong | (worker, qua `team submit`) `send --type worker_done --outcome succeeded\|failed --task-id <id> --dispatch-id <id> --report-path <p> --subject <s> --body-file -`. Không truyền `--run`: Dispatch đã xác định Run. Không truyền `--environment`: theo `send --help`, từ một agent flag này chạy lệnh trên server đó và không giao mail; `send` trơn mặc định gửi tới coordinator của worker. Chưa kiểm chứng việc giao mail từ `team submit` với Orca thật | Mail tới Run: `payload: {taskId, dispatchId, outcome, reportPath}` |
 | Gửi tiếp việc cho worker đã xong | `send --to dispatch:<id> --subject <s> --body-file <f>` | `delivery: "follow_up"` cùng **`taskId` và `dispatchId` mới** |
 | Worker còn sống không | `worker-list --run <id>` | Mỗi dòng có `state, liveness, terminalState` |
-| Dọn | `worker-release --dispatch <id>`, `worktree rm --worktree path:<p>` | |
+| Xóa worktree worker | `orca worktree rm --worktree path:<p> [--force]`. Không có `--force` thì Orca từ chối khi còn file untracked, nên `team close --remove-worktree` truyền nó khi chỉ còn report `.team/` untracked. Orca giữ branch local. Theo `--help`, chưa chạy với Orca thật | chỉ đọc `ok` |
 
 `--spec-file -`, `--worktree path:`, `--effort`, và `send` với `--body-file -` lấy từ `--help` của Orca, chưa chạy trong spike.
 

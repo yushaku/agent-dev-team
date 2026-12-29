@@ -15,4 +15,6 @@ export interface Orca {
   startWorker(runId: string, taskId: string, launch: WorkerLaunch): Promise<{ readonly dispatchId: string; readonly workspace: string }>;
   /** From the worker's own session: Orca settles its Task and wakes the Orchestrator. */
   workerDone(done: WorkerDone): Promise<void>;
+  /** Refused by Orca when the worktree has untracked files, unless `discardUntracked`. The local branch stays. */
+  removeWorktree(path: string, discardUntracked: boolean): Promise<void>;
 }

@@ -318,7 +318,15 @@
      "type": "JSON"
     },
     {
-     "name": "branch_kept",
+     "name": "branch",
+     "type": "JSON"
+    },
+    {
+     "name": "commit",
+     "type": "JSON"
+    },
+    {
+     "name": "worktree_removed",
      "type": "JSON"
     },
     {

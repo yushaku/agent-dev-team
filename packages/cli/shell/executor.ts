@@ -37,6 +37,14 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       const { dispatchId, workspace } = await deps.orca.startWorker(runId, taskId, effect.launch);
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
+      return;
+    }
+    case 'git.moveBranch': {
+      await deps.git.moveBranch(context.mainCheckout, effect.branch, effect.from, effect.to);
+      return;
+    }
+    case 'orca.removeWorktree': {
+      await deps.orca.removeWorktree(effect.path, effect.discardUntracked);
     }
   }
 }
@@ -53,9 +61,9 @@ export async function applyAfter(deps: Deps, effects: readonly AfterEffect[]): P
   }, Promise.resolve());
 }
 
-/** After the commit. A failing hook is reported, never undoes the command. */
+/** After the commit, from the main checkout: `.team/scripts/` is only there. A failing hook is reported, never undoes the command. */
 export async function notify(deps: Deps, context: Context, config: ProjectConfig, events: readonly TeamEvent[]): Promise<void> {
-  const runner = deps.hooks(context.worktree);
+  const runner = deps.hooks(context.mainCheckout);
   const calls = events.flatMap((event) => (config.hooks[event.type] ?? []).map((hook) => ({ hook, event })));
   await calls.reduce(async (previous, { hook, event }) => {
     await previous;

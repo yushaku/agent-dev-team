@@ -82,7 +82,7 @@ sequenceDiagram
 Các điểm cần giữ:
 - **Không có bước bind.** Context được tính lại ở mỗi lệnh, `runId` lấy từ event `run.started`, và mọi lệnh Orca truyền `--run`. Session mới chỉ cần gõ lệnh. Chi tiết: [orca-contract.md](orca-contract.md).
 - **Chỉ khóa store khi ghi event.** Effect có thể chạy lâu (Orca start worker), nên không giữ lock lúc đó. Hai lệnh cùng ghi một lúc thì xếp hàng (`busy_timeout`). `idem_key` chặn ghi trùng một bước; lệnh đến sau in ra những gì nó đã tạo thừa trong Orca.
-- **Hook chạy sau commit.** Hook lỗi chỉ được báo ra, không rollback lệnh.
+- **Hook chạy sau commit**, từ main checkout (chỉ nơi đó có `.team/scripts/`). Hook lỗi chỉ được báo ra, không rollback lệnh.
 - **Effect `after` chạy sau hook** (`team submit` gửi `worker_done`). Lỗi thì lệnh exit 1 và event vẫn còn; chạy lại cùng lệnh thấy event đã ghi, không ghi thêm, không chạy lại hook, chỉ chạy lại `after`.
 
 ### Giả định và cửa sổ crash
@@ -97,7 +97,7 @@ Các điểm cần giữ:
 ```mermaid
 flowchart LR
     D["decide(snapshot, input)"] --> P{"Decision"}
-    P -- "plan" --> E["effects: Effect[]<br/>git.ensureBranch, orca.createTask, orca.startWorker"]
+    P -- "plan" --> E["effects: Effect[]<br/>git.ensureBranch, git.moveBranch, orca.createRun,<br/>orca.createTask, orca.startWorker, orca.removeWorktree"]
     P -- "plan" --> V["events: NewEvent[]"]
     P -- "plan" --> A["after: AfterEffect[]<br/>orca.workerDone, sau commit"]
     P -- "refusal" --> R["message + fix"]
@@ -117,7 +117,7 @@ packages/cli/
   usecases/     gate-open.ts (mẫu lệnh ghi), status.ts (mẫu lệnh đọc)
   ports/        event-store, orca, git, config-source, integrations, telemetry
   adapters/     sqlite-store, orca-cli, git-cli, config-file, integrations, telemetry-noop, env, exec
-  shell/        app, context, pipeline, executor, deps
+  shell/        app, context, pipeline, delivery, executor, deps
   docs/         tài liệu này
 ```
 

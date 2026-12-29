@@ -1,5 +1,5 @@
 // The required fields of `data` for each event type: the document shape `team` checks before recording.
-// Optional fields (tier, fallback, retry_reason, commit, branch_kept) are not listed. docs/data.md has the full table.
+// Optional fields (tier, fallback, retry_reason, a report's commit) are not listed. docs/data.md has the full table.
 import type { EventType, NewEvent } from './events.ts';
 
 type Kind = 'string' | 'number' | 'boolean' | 'array';
@@ -21,7 +21,7 @@ const required: Readonly<Record<EventType, Readonly<Record<string, Kind>>>> = {
   },
   'report.submitted': { orca_task_id: 'string', verdict: 'string', report_path: 'string' },
   'policy.overridden': { policy: 'string', because: 'string', command: 'string' },
-  'run.closed': { merged: 'boolean' },
+  'run.closed': { merged: 'boolean', branch: 'string', commit: 'string', worktree_removed: 'boolean' },
 };
 
 const kindOf = (value: unknown): Kind | 'other' => {

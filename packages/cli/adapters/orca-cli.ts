@@ -36,10 +36,14 @@ function workspacePath(workspace: string): string {
   return path;
 }
 
+const orchestration = 'orchestration';
+
 const flag = (name: string, value: string | undefined): string[] => (value === undefined ? [] : [name, value]);
 
+const atPath = (path: string): string[] => ['--worktree', `path:${path}`];
+
 const worktreeArgs = (worktree: WorkerLaunch['worktree']): string[] =>
-  'path' in worktree ? ['--worktree', `path:${worktree.path}`] : ['--worktree', 'new-child', '--name', worktree.newChild, '--base-branch', worktree.baseBranch];
+  'path' in worktree ? atPath(worktree.path) : ['--worktree', 'new-child', '--name', worktree.newChild, '--base-branch', worktree.baseBranch];
 
 /** Orca prints why a call failed, and how to recover, as JSON on stdout. */
 const failure = (error: unknown): string => {
@@ -48,16 +52,17 @@ const failure = (error: unknown): string => {
 };
 
 export function orcaCli(bin: string): Orca {
-  async function request(command: string, args: readonly string[], input?: string): Promise<Record<string, unknown>> {
+  async function request(command: string, args: readonly string[], input?: string, group = orchestration): Promise<Record<string, unknown>> {
+    const name = group === orchestration ? `orca ${command}` : `orca ${group} ${command}`;
     let stdout: string;
     try {
-      stdout = await exec(bin, ['orchestration', command, ...args, '--json'], undefined, input);
+      stdout = await exec(bin, [group, command, ...args, '--json'], undefined, input);
     } catch (error) {
-      throw new Error(`orca ${command} failed: ${failure(error)}`, { cause: error });
+      throw new Error(`${name} failed: ${failure(error)}`, { cause: error });
     }
     const reply = JSON.parse(stdout) as Reply;
     if (!reply.ok || !reply.result) {
-      throw new Error(`orca ${command}: ${reply.error?.code ?? 'error'}: ${reply.error?.message ?? stdout}`);
+      throw new Error(`${name}: ${reply.error?.code ?? 'error'}: ${reply.error?.message ?? stdout}`);
     }
     return reply.result;
   }
@@ -85,6 +90,10 @@ export function orcaCli(bin: string): Orca {
       // No --environment: from an agent it delivers no mail. No --run: the Dispatch names the Run whose mailbox gets it.
       const ids = ['--task-id', taskId, '--dispatch-id', dispatchId, '--report-path', reportPath];
       await request('send', ['--type', 'worker_done', '--outcome', outcome, ...ids, '--subject', subject, '--body-file', '-'], body);
+    },
+    async removeWorktree(path, discardUntracked) {
+      const args = [...atPath(path), ...(discardUntracked ? ['--force'] : []), '--environment', 'local'];
+      await request('rm', args, undefined, 'worktree');
     },
   };
 }

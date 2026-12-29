@@ -83,7 +83,7 @@ Mỗi bước trong chu trình là một type:
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason` | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
-| `run.closed` | `team close` | `merged, branch_kept` | `close:<feature>` |
+| `run.closed` | `team close` | `merged` (luôn `false`: PO merge vào base), `branch, commit` (đầu branch của feature sau khi close, id đầy đủ), `worktree_removed` | `close:<feature>` |
 
 ## Chu trình đọc gì
 
@@ -97,6 +97,7 @@ Mỗi bước trong chu trình là một type:
 | Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất; chưa có thì tạo worktree mới từ branch của feature |
 | Review từ commit nào | commit của lần `pass` gần nhất trước khi ticket này bắt đầu, chưa có thì `base` |
 | Còn worker đang chạy không | Orca |
+| Commit của worker đã tới branch của feature chưa | Git: `HEAD` của worktree worker so với branch trong `run.started` |
 
 State hiện tại được tính khi đọc: `fold(events)` trong `domain/state.ts`. Một Run chỉ có vài chục event, nên không cần bảng projection.
 

@@ -62,6 +62,15 @@ void test('workerDone settles the Task by its ids, with the body on stdin', () =
     assert.deepEqual(await args(), ['orchestration', 'send', '--type', 'worker_done', '--outcome', 'succeeded', ...flags, '--json']);
   }));
 
+void test('removeWorktree names the path, and forces only to discard untracked files', () =>
+  withOrca({ ok: true, result: {} }, async ({ orca, args }) => {
+    const command = 'worktree rm --worktree path:/w/f'.split(' ');
+    await orca.removeWorktree('/w/f', false);
+    assert.deepEqual(await args(), [...command, ...local]);
+    await orca.removeWorktree('/w/f', true);
+    assert.deepEqual(await args(), [...command, '--force', ...local]);
+  }));
+
 void test('a reply without the ids is an error', async () => {
   const launch = { worktree: { path: '/w' }, agent: 'pi' };
   await withOrca({ ok: true, result: {} }, async ({ orca }) => {

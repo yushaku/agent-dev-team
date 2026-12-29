@@ -7,12 +7,15 @@ export type WorkerLaunch = CatalogEntry & {
   readonly worktree: { readonly newChild: string; readonly baseBranch: string } | { readonly path: string };
 };
 
-/** `key` names what an effect makes. Orca creates a new one each time: the recorded event is what stops a repeat. */
+/** `key` names what an effect makes; one that makes nothing has none. Orca creates a new one each time: the recorded event is what stops a repeat. */
 export type Effect =
   | { readonly kind: 'orca.createRun'; readonly key: string; readonly objective: string }
   | { readonly kind: 'git.ensureBranch'; readonly key: string; readonly branch: string; readonly base: string }
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
-  | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: WorkerLaunch };
+  | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: WorkerLaunch }
+  /** Fast-forward only; fails when the branch is no longer at `from`. */
+  | { readonly kind: 'git.moveBranch'; readonly branch: string; readonly from: string; readonly to: string }
+  | { readonly kind: 'orca.removeWorktree'; readonly path: string; readonly discardUntracked: boolean };
 
 /** What a worker's `worker_done` mail says. `failed` means only that the worker could not finish; the verdict goes in the text. */
 export type WorkerDone = {

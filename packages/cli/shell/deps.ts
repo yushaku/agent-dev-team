@@ -19,7 +19,7 @@ export type Deps = {
   readonly config: ConfigSource;
   readonly telemetry: Telemetry;
   readonly tracker: Tracker;
-  readonly hooks: (worktree: string) => HookRunner;
+  readonly hooks: (cwd: string) => HookRunner;
   readonly openStore: (path: string) => EventStore;
   readonly isFile: (path: string) => Promise<boolean>;
   readonly io: Output;

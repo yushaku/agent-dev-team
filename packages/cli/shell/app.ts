@@ -1,5 +1,6 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run } from '@stricli/core';
+import { close } from '../usecases/close.ts';
 import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
 import { gateResolve } from '../usecases/gate-resolve.ts';
@@ -150,6 +151,24 @@ const submitCommand = buildCommand<SubmitFlags, [], AppContext>({
   docs: { brief: 'For a worker: hand in your Task and wake the Orchestrator. Again with the same flags: only wakes it again' },
 });
 
+const closeCommand = buildCommand<CommandFlags & { readonly 'remove-worktree'?: boolean }, [], AppContext>({
+  func(flags) {
+    return reported(this, () => runCommand(this.deps, close, { removeWorktree: flags['remove-worktree'] ?? false }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      'remove-worktree': {
+        kind: 'boolean',
+        brief: 'Then remove the worker worktree, with its untracked .team/ reports; refused over other uncommitted changes',
+        optional: true,
+        withNegated: false,
+      },
+    },
+  },
+  docs: { brief: "Fast-forward the feature branch to the workers' commits and close the Run; never merges into the base branch" },
+});
+
 type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string };
 
 const initCommand = buildCommand<InitFlags, [string], AppContext>({
@@ -173,6 +192,7 @@ const app = buildApplication(
       init: initCommand,
       dispatch: dispatchCommand,
       submit: submitCommand,
+      close: closeCommand,
       status: statusCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),

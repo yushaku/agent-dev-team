@@ -27,7 +27,7 @@ hooks:                                         # key là event type (docs/data.m
 
 - Thêm một role không cần sửa code. Đây là lý do QC không còn phải gọi `orca` trực tiếp.
 - Hook là pattern **Observer**: domain phát event, subscriber là adapter (`Tracker`) hoặc script dự án (`HookRunner`, event được truyền qua stdin dưới dạng JSON).
-- Hook chạy sau commit. Hook lỗi được báo ra stderr và không rollback lệnh.
+- Hook chạy sau commit, với cwd là main checkout, nên đường dẫn tương đối `.team/scripts/…` luôn đúng. Hook lỗi được báo ra stderr và không rollback lệnh.
 - `.team/SCRIPTS.md` trở thành extension point chính thức. Script nào lặp lại ở nhiều dự án thì nâng thành adapter trong core.
 
 ## OpenTelemetry
