@@ -4,7 +4,7 @@ Những gì `team` dựa vào ở Orca, đã kiểm chứng bằng spike ngày 2
 
 ## Lệnh `team` dùng
 
-Mọi lệnh đều truyền `--environment local --json`, và truyền `--run <id>` ở lệnh nào nhận flag này.
+Mọi lệnh đều truyền `--json`. Các lệnh phía Orchestrator (`run-create`, `task-create`, `task-list`, `worker-start`) truyền thêm `--environment local`, và `--run <id>` ở lệnh nào nhận flag này. Riêng `send --type worker_done` của worker không truyền hai flag đó.
 
 | Bước | Lệnh Orca | Trả về (`result`) |
 |---|---|---|
@@ -12,7 +12,7 @@ Mọi lệnh đều truyền `--environment local --json`, và truyền `--run <
 | Tạo Task | `task-create --run <id> --task-title <text> --spec-file -` (spec qua stdin) | `taskId, status: "ready"` |
 | Liệt kê Task | `task-list --run <id>` | `tasks[]: {id, status, title}`; status là một trong `pending, ready, dispatched, completed, failed, blocked` |
 | Start worker | `worker-start --run <id> --task <id> --worktree new-child --name <n> --base-branch <b>` hoặc `--worktree path:<p>`, rồi `--agent <a> [--model <m>] [--effort <e>]` | `dispatchId, taskId, runId, agent, model, terminal, workspace` (`<repoId>::<path>`); `new-child` có thêm `baseRef, keptOpen` |
-| Worker báo xong | (worker, qua `team submit`) `send --type worker_done --outcome succeeded\|failed --task-id <id> --dispatch-id <id> --report-path <p> --subject <s> --body-file -`. Không truyền `--run`: Dispatch đã xác định Run | Mail tới Run: `payload: {taskId, dispatchId, outcome, reportPath}` |
+| Worker báo xong | (worker, qua `team submit`) `send --type worker_done --outcome succeeded\|failed --task-id <id> --dispatch-id <id> --report-path <p> --subject <s> --body-file -`. Không truyền `--run`: Dispatch đã xác định Run. Không truyền `--environment`: theo `send --help`, từ một agent flag này chạy lệnh trên server đó và không giao mail; `send` trơn mặc định gửi tới coordinator của worker. Chưa kiểm chứng việc giao mail từ `team submit` với Orca thật | Mail tới Run: `payload: {taskId, dispatchId, outcome, reportPath}` |
 | Gửi tiếp việc cho worker đã xong | `send --to dispatch:<id> --subject <s> --body-file <f>` | `delivery: "follow_up"` cùng **`taskId` và `dispatchId` mới** |
 | Worker còn sống không | `worker-list --run <id>` | Mỗi dòng có `state, liveness, terminalState` |
 | Dọn | `worker-release --dispatch <id>`, `worktree rm --worktree path:<p>` | |

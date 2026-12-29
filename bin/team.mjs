@@ -7616,10 +7616,10 @@ var failure = (error) => {
   return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
 };
 function orcaCli(bin) {
-  async function call(command, args, input) {
+  async function request(command, args, input) {
     let stdout;
     try {
-      stdout = await exec(bin, ["orchestration", command, ...args, "--environment", "local", "--json"], void 0, input);
+      stdout = await exec(bin, ["orchestration", command, ...args, "--json"], void 0, input);
     } catch (error) {
       throw new Error(`orca ${command} failed: ${failure(error)}`, { cause: error });
     }
@@ -7629,6 +7629,7 @@ function orcaCli(bin) {
     }
     return reply.result;
   }
+  const call = (command, args, input) => request(command, [...args, "--environment", "local"], input);
   return {
     async createRun(objective) {
       return text2("run-create", await call("run-create", ["--objective", objective]), "runId");
@@ -7648,7 +7649,7 @@ function orcaCli(bin) {
     },
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }) {
       const ids = ["--task-id", taskId, "--dispatch-id", dispatchId, "--report-path", reportPath];
-      await call("send", ["--type", "worker_done", "--outcome", outcome, ...ids, "--subject", subject, "--body-file", "-"], body);
+      await request("send", ["--type", "worker_done", "--outcome", outcome, ...ids, "--subject", subject, "--body-file", "-"], body);
     }
   };
 }
@@ -10720,7 +10721,11 @@ async function applyOne(deps2, context, runId, effect, made) {
 async function applyAfter(deps2, effects) {
   await effects.reduce(async (previous, { done }) => {
     await previous;
-    await deps2.orca.workerDone(done);
+    try {
+      await deps2.orca.workerDone(done);
+    } catch (error) {
+      throw new Error(`worker_done not sent (${error.message})`, { cause: error });
+    }
   }, Promise.resolve());
 }
 async function notify(deps2, context, config, events) {
@@ -10789,8 +10794,9 @@ function runCommand2(deps2, useCase, input, options2) {
     try {
       await applyAfter(deps2, outcome.decision.after ?? []);
     } catch (error) {
-      const reason = error.message.replaceAll(/\s+/g, " ");
-      return refused(deps2, `recorded, but ${reason}`, `run the same team ${useCase.name} again; it records nothing twice`);
+      deps2.io.err(`team: ${error.message.replaceAll(/\s+/g, " ")}; rerun the same team ${useCase.name}
+`);
+      return 1;
     }
     deps2.io.out(`next: ${outcome.decision.next ?? nextStep(outcome.after)}
 `);

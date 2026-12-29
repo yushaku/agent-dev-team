@@ -1,4 +1,4 @@
-// Orca through its CLI, as docs/orca-contract.md records it: always --environment local --json, the Run passed explicitly.
+// Orca through its CLI, as docs/orca-contract.md records it: --json always, --environment local except for a worker's own mail, the Run passed explicitly.
 import type { WorkerDone, WorkerLaunch } from '../domain/plan.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
 import type { Orca } from '../ports/orca.ts';
@@ -48,10 +48,10 @@ const failure = (error: unknown): string => {
 };
 
 export function orcaCli(bin: string): Orca {
-  async function call(command: string, args: readonly string[], input?: string): Promise<Record<string, unknown>> {
+  async function request(command: string, args: readonly string[], input?: string): Promise<Record<string, unknown>> {
     let stdout: string;
     try {
-      stdout = await exec(bin, ['orchestration', command, ...args, '--environment', 'local', '--json'], undefined, input);
+      stdout = await exec(bin, ['orchestration', command, ...args, '--json'], undefined, input);
     } catch (error) {
       throw new Error(`orca ${command} failed: ${failure(error)}`, { cause: error });
     }
@@ -61,6 +61,8 @@ export function orcaCli(bin: string): Orca {
     }
     return reply.result;
   }
+  /** The Orchestrator's calls: this machine's Orca. */
+  const call = (command: string, args: readonly string[], input?: string) => request(command, [...args, '--environment', 'local'], input);
 
   return {
     async createRun(objective) {
@@ -80,9 +82,9 @@ export function orcaCli(bin: string): Orca {
       return { dispatchId: text(command, result, 'dispatchId'), workspace: workspacePath(text(command, result, 'workspace')) };
     },
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }: WorkerDone) {
-      // No --run: the Dispatch names the Run whose mailbox gets it.
+      // No --environment: from an agent it delivers no mail. No --run: the Dispatch names the Run whose mailbox gets it.
       const ids = ['--task-id', taskId, '--dispatch-id', dispatchId, '--report-path', reportPath];
-      await call('send', ['--type', 'worker_done', '--outcome', outcome, ...ids, '--subject', subject, '--body-file', '-'], body);
+      await request('send', ['--type', 'worker_done', '--outcome', outcome, ...ids, '--subject', subject, '--body-file', '-'], body);
     },
   };
 }

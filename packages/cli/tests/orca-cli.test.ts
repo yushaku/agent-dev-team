@@ -59,7 +59,7 @@ void test('workerDone settles the Task by its ids, with the body on stdin', () =
     await orca.workerDone({ ...ids, outcome: 'succeeded', subject, body: 'Verdict: `x`\nReport: /w/f/r.md\n' });
     assert.equal(await stdin(), 'Verdict: `x`\nReport: /w/f/r.md\n');
     const flags = ['--task-id', 'task_1', '--dispatch-id', 'ctx_1', '--report-path', '/w/f/r.md', '--subject', subject, '--body-file', '-'];
-    assert.deepEqual(await args(), ['orchestration', 'send', '--type', 'worker_done', '--outcome', 'succeeded', ...flags, ...local]);
+    assert.deepEqual(await args(), ['orchestration', 'send', '--type', 'worker_done', '--outcome', 'succeeded', ...flags, '--json']);
   }));
 
 void test('a reply without the ids is an error', async () => {

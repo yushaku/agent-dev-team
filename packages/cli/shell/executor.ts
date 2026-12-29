@@ -45,7 +45,11 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
 export async function applyAfter(deps: Deps, effects: readonly AfterEffect[]): Promise<void> {
   await effects.reduce(async (previous, { done }) => {
     await previous;
-    await deps.orca.workerDone(done);
+    try {
+      await deps.orca.workerDone(done);
+    } catch (error) {
+      throw new Error(`worker_done not sent (${(error as Error).message})`, { cause: error });
+    }
   }, Promise.resolve());
 }
 

@@ -78,8 +78,8 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
     try {
       await applyAfter(deps, outcome.decision.after ?? []);
     } catch (error) {
-      const reason = (error as Error).message.replaceAll(/\s+/g, ' ');
-      return refused(deps, `recorded, but ${reason}`, `run the same team ${useCase.name} again; it records nothing twice`);
+      deps.io.err(`team: ${(error as Error).message.replaceAll(/\s+/g, ' ')}; rerun the same team ${useCase.name}\n`);
+      return 1;
     }
     deps.io.out(`next: ${outcome.decision.next ?? nextStep(outcome.after)}\n`);
     return 0;

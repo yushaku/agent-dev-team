@@ -153,8 +153,9 @@ void test('a failed send keeps the report; the same submit sends it without reco
       const failed = await run.submit('builder', 'implemented');
       assert.equal(failed.code, 1);
       // The hook ran on the first call; a missing script reports itself.
-      assert.match(failed.err, /hook no-such-script on report\.submitted failed/);
-      assert.match(failed.err, /team: recorded, but orca send failed: no runtime \{ "ok": false \}\n {2}fix: run the same team submit again/);
+      const [hook, ...rest] = failed.err.split('\n');
+      assert.match(hook, /hook no-such-script on report\.submitted failed/);
+      assert.deepEqual(rest, ['team: worker_done not sent (orca send failed: no runtime { "ok": false }); rerun the same team submit', '']);
       assert.equal(failed.out, 'recorded report.submitted #3\n');
 
       run.breakOrca(false);
