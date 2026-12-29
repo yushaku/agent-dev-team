@@ -8147,7 +8147,8 @@ var noopTelemetry = {
 // adapters/telemetry-sqlite.ts
 import { randomBytes } from "node:crypto";
 var rootSpanId = (traceId) => traceId.slice(16);
-var nowNs = () => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1e3)) * 1000n;
+var toNs = (ms) => BigInt(Math.round((performance.timeOrigin + ms) * 1e3)) * 1000n;
+var nowNs = () => toNs(performance.now());
 function merged(facts, more) {
   const lists = Object.entries(more).flatMap(([name, value]) => {
     const before = facts[name];
@@ -8182,10 +8183,10 @@ function sqliteTelemetry(path, resource) {
     appendTelemetry(path, { resource: own, spans: spans.map(withFacts), logs: logs.map(withFacts), metrics: metrics.map(withFacts) });
   }
   return {
-    async command(name, work) {
+    async command(name, work, since = performance.now()) {
       const into = { traceId: randomBytes(16).toString("hex"), facts: {}, spans: [], logs: [], metrics: [], links: [], pending: [] };
       current = into;
-      const startNs = nowNs();
+      const startNs = toNs(since);
       const end = (error) => {
         current = void 0;
         span(into, `team ${name}`, startNs, error, {
@@ -11778,14 +11779,15 @@ function observeWorker(deps2, dispatched2) {
     deps2.telemetry.link(dispatched2.traceId);
   }
 }
-async function rejected(deps2, name, diagnostics, code) {
-  await deps2.telemetry.command(name, () => {
+async function rejected(deps2, { name, diagnostics, code, since }) {
+  const report = () => {
     if (name === "submit") {
       observeWorker(deps2, void 0);
     }
     deps2.telemetry.log("error", oneLine(diagnostics));
     return Promise.resolve(code);
-  });
+  };
+  await deps2.telemetry.command(name, report, since);
 }
 function countDispatch(deps2, event) {
   const { role, round, attempt } = event.data;
@@ -12835,6 +12837,8 @@ var app = buildApplication(
 async function runApp(deps2, argv) {
   let name = "unknown";
   let diagnostics = "";
+  const since = performance.now();
+  const stdout = { write: deps2.io.out, ...deps2.io.outColorDepth && { getColorDepth: deps2.io.outColorDepth } };
   const stderr = {
     write: (text4) => {
       diagnostics += text4;
@@ -12842,7 +12846,7 @@ async function runApp(deps2, argv) {
     },
     ...deps2.io.errColorDepth && { getColorDepth: deps2.io.errColorDepth }
   };
-  const caller = { stdout: process.stdout, stderr, ...deps2.io.env && { env: deps2.io.env } };
+  const caller = { stdout, stderr, ...deps2.io.env && { env: deps2.io.env } };
   const inner = instrumented(deps2);
   await run2(app, argv, {
     process: caller,
@@ -12853,7 +12857,7 @@ async function runApp(deps2, argv) {
   });
   process.exitCode = caller.exitCode ?? 0;
   if (diagnostics) {
-    await rejected(inner, name, diagnostics, Number(process.exitCode));
+    await rejected(inner, { name, diagnostics, code: Number(process.exitCode), since });
   }
 }
 
@@ -12879,6 +12883,7 @@ var deps = {
     out: (text4) => process.stdout.write(text4),
     err: (text4) => process.stderr.write(text4),
     env: parserEnv(),
+    ...process.stdout.isTTY && { outColorDepth: () => process.stdout.getColorDepth() },
     ...process.stderr.isTTY && { errColorDepth: () => process.stderr.getColorDepth() }
   }
 };

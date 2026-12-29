@@ -244,7 +244,10 @@ void test('a command line the parser rejects is one failed command, with the sam
     assert.ok(endNs - startNs >= 120_000_000n, `span of ${String(endNs - startNs)} ns`);
     const [duration, ...others] = points(db, 'team.command.duration_ms');
     assert.deepEqual(others, []);
-    assert.ok('value' in duration && duration.value >= 120, JSON.stringify(duration, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v)));
+    assert.ok(
+      'value' in duration && duration.value >= 120,
+      JSON.stringify(duration, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v)),
+    );
     return Promise.resolve();
   }));
 
