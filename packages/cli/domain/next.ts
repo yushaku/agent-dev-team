@@ -1,7 +1,7 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
-import { dueTickets, integration, type Obstacle } from './integrate.ts';
+import { absent, dueTickets, integration, type Obstacle, worktreeOfTicket } from './integrate.ts';
 import type { Delivery } from './snapshot.ts';
-import { builder, holderOf, landed, openWork, type RunState, type TicketState, unmerged, type Waiting } from './state.ts';
+import { builder, holderOf, landed, openWork, passed, type RunState, type TicketState, unmerged, type Waiting } from './state.ts';
 
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
 export const resolveGate = (gate: string): string =>
@@ -100,8 +100,11 @@ function obstacleLine(no: string, obstacle: Exclude<Obstacle, { on: 'conflict' }
     case 'no-branch': {
       return `ticket ${no} passed but ${obstacle.branch} does not exist; restore it, then: ${integrate(no)}`;
     }
-    case 'gone': {
-      return `ticket ${no} passed but its worktree ${obstacle.path} is gone; merge its branch by hand, then: ${integrate(no)} --override worker-worktree-gone --because "<how>"`;
+    case 'git': {
+      return `ticket ${no} passed but Git cannot merge it (${obstacle.error}); repair its history, then: ${integrate(no)}`;
+    }
+    case 'no-commit': {
+      return `ticket ${no} passed but no report names the commit that passed; ${dispatch('reviewer', no)}`;
     }
   }
 }
@@ -111,7 +114,7 @@ function mergeItems(state: RunState, delivery: Delivery | undefined, { claim }: 
   if (!delivery) {
     return [];
   }
-  return dueTickets(state).flatMap(({ no }): Item[] => {
+  return dueTickets(state, delivery).flatMap(({ no }): Item[] => {
     const step = integration(state, delivery, no);
     if (!('on' in step)) {
       return [{ kind: 'integrate', line: integrate(no), ticket: no }];
@@ -120,6 +123,30 @@ function mergeItems(state: RunState, delivery: Delivery | undefined, { claim }: 
       return [{ kind: 'integrate', line: obstacleLine(no, step), ticket: no }];
     }
     return claim(no) ? [] : [{ kind: 'conflict', line: dispatch(builder, no), ticket: no, role: builder }];
+  });
+}
+
+/** What Git shows that the events do not: a ticket whose history cannot be compared, or commits made after a pass. */
+function strayItems(state: RunState, delivery: Delivery | undefined, { claim }: Slots): Item[] {
+  const merging = new Set(dueTickets(state, delivery).map(({ no }) => no));
+  return state.tickets.flatMap((ticket): Item[] => {
+    const { no } = ticket;
+    const work = delivery?.tickets[no];
+    if (!work || holderOf(state, no) || ticket.lost) {
+      return [];
+    }
+    if (work.error) {
+      const line = `ticket ${no}: Git cannot compare it with ${delivery.branch} (${work.error}); repair the history in ${state.workspaces[no]}`;
+      return merging.has(no) ? [] : [{ kind: 'judgement', line, ticket: no }];
+    }
+    const worktree = worktreeOfTicket(state, delivery, no);
+    if (!passed(ticket) || !worktree?.head || worktree.merged || worktree.head === work.commit) {
+      return [];
+    }
+    const busy = claim(no);
+    const review = busy ? `${busy}, have them reviewed later` : `have them reviewed (${dispatch(builder, no)})`;
+    const line = `ticket ${no} has commits after the ones that passed, in ${worktree.path}: ${review}, or drop them`;
+    return [{ kind: 'judgement', line, ticket: no }];
   });
 }
 
@@ -151,13 +178,17 @@ function actionable(state: RunState, free: Slots, delivery: Delivery | undefined
   if (state.gates.gate1 !== 'approved') {
     return [gate1Item(state)];
   }
-  const merges = mergeItems(state, delivery, free);
+  const merges = [...mergeItems(state, delivery, free), ...strayItems(state, delivery, free)];
   if (state.gates.gate2 === 'rejected') {
     const rescope = `re-scope (${openGate1})`;
     const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, '<no>')}) or ${rescope}`;
     return [...merges, { kind: 'judgement', line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
-  return state.tickets.every((ticket) => landed(ticket, state.workspaces)) ? [gate2Item(state)] : [...merges, ...ticketItems(state, free)];
+  if (!state.tickets.every((ticket) => landed(ticket, state.workspaces))) {
+    return [...merges, ...ticketItems(state, free, delivery)];
+  }
+  // A merge to do comes before the gate; the rest is listed beside it.
+  return dueTickets(state, delivery).length > 0 ? merges : [...merges, gate2Item(state)];
 }
 
 function gate1Item({ gates }: RunState): Item {
@@ -174,18 +205,20 @@ function gate2Item({ gates }: RunState): Item {
   return { kind: 'gate', line: gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>' };
 }
 
-function ticketItems({ tickets, checkRoles, tasksOut, workspaces }: RunState, { claim }: Slots): readonly Item[] {
+function ticketItems({ tickets, checkRoles, tasksOut, workspaces }: RunState, { claim }: Slots, delivery: Delivery | undefined): readonly Item[] {
   const work = openWork(tickets, workspaces);
+  // As `ticket-blocked` sees it: a blocker the branch lost holds back a ticket not yet started.
+  const startable = work.build.filter(({ no, blockedBy }) => Object.hasOwn(workspaces, no) || !blockedBy.some((other) => absent(delivery, other)));
   const sendOut = (kind: 'fix' | 'review' | 'build', role: string, list: readonly TicketState[]): Item[] =>
     // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
     list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
-  const sent = [...sendOut('fix', builder, work.fix), ...sendOut('review', checkRoles[0], work.review), ...sendOut('build', builder, work.build)];
+  const sent = [...sendOut('fix', builder, work.fix), ...sendOut('review', checkRoles[0], work.review), ...sendOut('build', builder, startable)];
   // Claimed after them, listed before them. A ticket a worker still has was already sent back.
   const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, claim(ticket.no)));
   const items = [...decide, ...sent];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   // A Task that is out or a ticket about to merge may unblock the rest.
-  const moving = tasksOut.length > 0 || tickets.some((ticket) => ticket.lost ?? unmerged(ticket, workspaces));
+  const moving = tasksOut.length > 0 || tickets.some((ticket) => ticket.lost ?? (unmerged(ticket, workspaces) || absent(delivery, ticket.no)));
   return items.length > 0 || moving ? items : [{ kind: 'judgement', line: stuck }];
 }
 

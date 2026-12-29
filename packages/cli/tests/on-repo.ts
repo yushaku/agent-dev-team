@@ -42,7 +42,12 @@ export type Repo = Team & {
 };
 
 /** Gate 1 approved with `tickets` (`01`, or `02:01` when 01 blocks it); the main checkout stays on `main`. */
-export function onRepo(tickets: readonly string[], work: (repo: Repo) => Promise<void>, config: Partial<ProjectConfig> = {}): Promise<void> {
+export function onRepo(
+  tickets: readonly string[],
+  work: (repo: Repo) => Promise<void>,
+  config: Partial<ProjectConfig> = {},
+  options: Pick<NonNullable<Parameters<typeof onFeature>[1]>, 'telemetry'> = {},
+): Promise<void> {
   const worktrees = new Map<string, string>();
   const specs: string[] = [];
   const removed: Repo['removed'] = [];
@@ -116,6 +121,12 @@ export function onRepo(tickets: readonly string[], work: (repo: Repo) => Promise
       const spec = () => specs.at(-1) ?? '';
       await work({ ...team, worktree, spec, send, submit, pass, events, approveGate2, removed, removeWith });
     },
-    { config: { catalog: { work: { agent: 'claude' } }, tiers: { fast: [], work: ['work'], top: ['work'] }, ...config }, orca, git: gitCli, prepare },
+    {
+      config: { catalog: { work: { agent: 'claude' } }, tiers: { fast: [], work: ['work'], top: ['work'] }, ...config },
+      orca,
+      git: gitCli,
+      prepare,
+      ...options,
+    },
   );
 }

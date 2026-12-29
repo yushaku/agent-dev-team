@@ -1,9 +1,9 @@
 // Every command runs this one path:
-// resolve context → load snapshot → policies → decide → apply effects → record events → merge passed tickets → hooks
+// resolve context → load snapshot → policies → decide → apply effects → record events → hooks → merge passed tickets
 // → `after` effects → print the next list.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
 import { checkRoles } from '../domain/config.ts';
-import type { NewEvent } from '../domain/events.ts';
+import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
 import { type Decision, isGitKey, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
@@ -17,7 +17,7 @@ import type { Orca } from '../ports/orca.ts';
 import { type Context, resolveFeature, resolvePlace } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
-import { applyAfter, applyEffects, notify } from './executor.ts';
+import { applyAfter, applyEffects, notify, traced } from './executor.ts';
 import { integrateDue } from './integrate.ts';
 
 export type RunOptions = {
@@ -53,7 +53,7 @@ async function withSnapshot<T>(
     // Read after Orca answered: `team submit` records before its Task ends there, so no reported Task looks lost.
     const events = store.read(context.feature);
     const state = reconcile(fold(context.feature, events, roles), events, orcaView);
-    const delivery = await deliveryOf(deps.git, context, events, readsChanges);
+    const delivery = await deliveryOf(deps.git, context, events, state, readsChanges);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin, skillsDir } = deps;
     return await work({
@@ -91,30 +91,34 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
           return refused(deps, decision.message, decision.fix);
         }
         const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
-        const traceId = deps.telemetry.traceId();
-        const toRecord = [
+        const toRecord = traced(deps, [
           ...decision.record(made),
           ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
-        ].map((event) => (traceId ? { ...event, traceId } : event));
+        ]);
         // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
         const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
         if (malformed.length > 0) {
           throw new Error(`event shape: ${malformed.join(', ')}`);
         }
         const appended = store.append(toRecord);
-        const { checkRoles: roles } = snapshot.state;
-        const merged = await integrateDue(deps, { context, store, checkRoles: roles, orcaView });
-        const events = store.read(context.feature);
-        const after = reconcile(fold(context.feature, events, roles), events, orcaView);
-        const delivery = await deliveryOf(deps.git, context, events, false);
-        const recorded = [...appended.recorded, ...merged];
-        return { ...appended, recorded, context, snapshot, after, delivery, made, warnings: verdict.warnings, decision };
+        // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
+        await notify(deps, context, snapshot.config, appended.recorded);
+        const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
+        return {
+          ...appended,
+          ...delivered,
+          recorded: [...appended.recorded, ...delivered.merged],
+          context,
+          snapshot,
+          made,
+          warnings: verdict.warnings,
+          decision,
+        };
       },
     );
     if (typeof outcome === 'number') {
       return outcome;
     }
-    await notify(deps, outcome.context, outcome.snapshot.config, outcome.recorded);
     printRecorded(deps, outcome);
     // After the hooks: a rerun repeats these, never the hooks. Also when the step was recorded before: that is what a rerun is for.
     try {
@@ -124,9 +128,27 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       return 1;
     }
     const { next } = outcome.decision;
-    deps.io.out(next === undefined ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents, outcome.delivery)) : `next: ${next}\n`);
+    deps.io.out(next === undefined ? outcome.items : `next: ${next}\n`);
     return 0;
   });
+}
+
+type Delivered = { readonly merged: readonly TeamEvent[]; readonly items: string };
+
+/** Merges what is due and lists what is next. The command is recorded by now: a failure here is reported, never ends it. */
+async function deliver(deps: Deps, run: Parameters<typeof integrateDue>[1]): Promise<Delivered> {
+  const { context, store, config, checkRoles, orcaView } = run;
+  let merged: readonly TeamEvent[] = [];
+  try {
+    merged = await integrateDue(deps, run);
+    const events = store.read(context.feature);
+    const after = reconcile(fold(context.feature, events, checkRoles), events, orcaView);
+    const delivery = await deliveryOf(deps.git, context, events, after, false);
+    return { merged, items: itemLines(nextSteps(after, config.maxAgents, delivery)) };
+  } catch (error) {
+    deps.io.err(`team: recorded, but Git could not be read after it: ${(error as Error).message.replaceAll(/\s+/g, ' ')}\n  fix: team next\n`);
+    return { merged, items: 'next: team next\n' };
+  }
 }
 
 export function refused(deps: Deps, message: string, fix: string): number {

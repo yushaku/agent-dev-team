@@ -9,13 +9,34 @@ export const worktreeOfTicket = ({ workspaces }: Pick<RunState, 'workspaces'>, d
   delivery?.worktrees.find(({ path }) => path === workspaces[no]);
 
 /**
- * Unmerged tickets nobody works on. A worktree several tickets share (events of an older CLI) waits for all of them:
- * its HEAD has their work too. A closed Run merges nothing more.
+ * The commit the ticket passed at: what the earliest standing pass since its latest build named, so nothing a check did
+ * not see goes in. Passes recorded without one (an older CLI) stand for the build's commit. '' when none was named.
  */
-export const dueTickets = (state: RunState): readonly TicketState[] =>
+export function passedCommit({ reports, checkRoles }: RunState, no: string): string {
+  const own = reports.filter(({ ticket }) => ticket === no);
+  const build = own.findLast(({ role }) => role === builder);
+  const since = own.slice(build ? own.indexOf(build) + 1 : 0).filter(({ role }) => checkRoles.includes(role));
+  const named = new Map(since.map(({ role, commit }) => [role, commit]));
+  return [...named.values()].find(Boolean) ?? build?.commit ?? '';
+}
+
+/** Git was read and the feature branch, which exists, lacks the ticket's commit. */
+export const absent = (delivery: Delivery | undefined, no: string): boolean => Boolean(delivery?.head) && delivery?.tickets[no]?.merged === false;
+
+export const conflicting = (delivery: Delivery | undefined, no: string): boolean => {
+  const work = delivery?.tickets[no];
+  return absent(delivery, no) && !work?.tree && !work?.error;
+};
+
+/**
+ * Tickets to merge that nobody works on: passed and not recorded as merged, and with `delivery` also recorded ones the
+ * branch no longer has. A worktree several tickets share (events of an older CLI) waits for all of them: its commits
+ * hold their work too. A closed Run merges nothing more.
+ */
+export const dueTickets = (state: RunState, delivery?: Delivery): readonly TicketState[] =>
   (state.closed ? [] : state.tickets).filter(
     (ticket) =>
-      unmerged(ticket, state.workspaces) &&
+      (unmerged(ticket, state.workspaces) || (passed(ticket) && absent(delivery, ticket.no))) &&
       !ticket.lost &&
       !holderOf(state, ticket.no) &&
       state.tickets.every((other) => state.workspaces[other.no] !== state.workspaces[ticket.no] || passed(other)),
@@ -23,37 +44,36 @@ export const dueTickets = (state: RunState): readonly TicketState[] =>
 
 export type Obstacle =
   | { readonly on: 'conflict' }
-  | { readonly on: 'gone'; readonly path: string }
+  | { readonly on: 'git'; readonly error: string }
+  | { readonly on: 'no-commit' }
   | { readonly on: 'no-branch'; readonly branch: string }
   | { readonly on: 'checked-out'; readonly branch: string; readonly at: string };
 
 type Step = { readonly effects: readonly Effect[]; readonly record: (made: Made) => NewEvent };
 
-export function integratedEvent({ feature, runId }: RunState, no: string, key: string, commit: string, head: string): NewEvent {
-  return { type: 'ticket.integrated', v: 1, feature, runId, actor: 'orchestrator', idemKey: key, data: { ticket: no, commit, head } };
+function integratedEvent({ feature, runId }: RunState, no: string, commit: string, head: string): NewEvent {
+  // By the commit that has the ticket: merged again after the branch lost it is another record.
+  const idemKey = `integrate:${feature}:${no}:${commit}`;
+  return { type: 'ticket.integrated', v: 1, feature, runId, actor: 'orchestrator', idemKey, data: { ticket: no, commit, head } };
 }
 
-/** The key of this ticket's latest build: a new build is integrated again. */
-export function keyOf({ feature, reports }: RunState, no: string): string {
-  const build = reports.findLast((report) => report.ticket === no && report.role === builder);
-  return integrateKey(feature, no, build?.seq ?? 0);
-}
-
-/** The merge of a ticket's HEAD into the feature branch, or what stands in its way. */
+/** The merge of the commit a ticket passed at into the feature branch, or what stands in its way. */
 export function integration(state: RunState, delivery: Delivery, no: string): Step | Obstacle {
   const { branch, head: from, checkedOutAt } = delivery;
-  const worktree = worktreeOfTicket(state, delivery, no);
+  const work = delivery.tickets[no];
   if (!from) {
     return { on: 'no-branch', branch };
   }
-  if (!worktree?.head) {
-    return { on: 'gone', path: state.workspaces[no] ?? '' };
+  if (!work) {
+    return { on: 'no-commit' };
   }
-  const { head, merged, tree } = worktree;
-  const key = keyOf(state, no);
+  const { commit, merged, tree, error } = work;
+  if (error) {
+    return { on: 'git', error };
+  }
   // Already there, e.g. a run that stopped between the merge and its record.
   if (merged) {
-    return { effects: [], record: () => integratedEvent(state, no, key, from, head) };
+    return { effects: [], record: () => integratedEvent(state, no, from, commit) };
   }
   if (!tree) {
     return { on: 'conflict' };
@@ -62,8 +82,9 @@ export function integration(state: RunState, delivery: Delivery, no: string): St
   if (checkedOutAt) {
     return { on: 'checked-out', branch, at: checkedOutAt };
   }
+  const key = integrateKey(state.feature, no);
   return {
-    effects: [{ kind: 'git.merge', key, branch, from, commit: head, tree, message: `merge: ticket ${no} into ${branch}` }],
-    record: (made) => integratedEvent(state, no, key, made.get(key) ?? '', head),
+    effects: [{ kind: 'git.merge', key, branch, from, commit, tree, message: `merge: ticket ${no} into ${branch}` }],
+    record: (made) => integratedEvent(state, no, made.get(key) ?? '', commit),
   };
 }

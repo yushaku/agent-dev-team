@@ -1,10 +1,11 @@
 // `team submit` from argv to the recorded report and the worker_done that wakes the Orchestrator.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ProjectConfig } from '../domain/config.ts';
 import type { WorkerDone } from '../domain/plan.ts';
+import type { Git } from '../ports/git.ts';
 import { onFeature, type Result, type Team } from './on-feature.ts';
 
 const firstTask = 'task-builder-1';
@@ -25,7 +26,7 @@ type Run = Team & {
 };
 
 /** `r.md` exists in the worktree; no Task is out yet. */
-const onRun = (work: (run: Run) => Promise<void>, config: Partial<ProjectConfig> = {}): Promise<void> => {
+const onRun = (work: (run: Run) => Promise<void>, config: Partial<ProjectConfig> = {}, git: Partial<Git> = {}): Promise<void> => {
   const sent: WorkerDone[] = [];
   let broken = false;
   const workerDone = (done: WorkerDone) => {
@@ -53,7 +54,7 @@ const onRun = (work: (run: Run) => Promise<void>, config: Partial<ProjectConfig>
           team.team('submit', '--ticket', '1', '--role', role, '--round', '1', '--attempt', '1', '--verdict', verdict, '--report', 'r.md', ...flags),
       });
     },
-    { config: { roles, ...config }, orca: { workerDone } },
+    { config: { roles, ...config }, orca: { workerDone }, git },
   );
 };
 
@@ -91,6 +92,36 @@ void test('records the report, then wakes the Orchestrator', () =>
     ]);
   }));
 
+void test('a pass without the commit it passes is refused', () =>
+  onRun(async (run) => {
+    await run.dispatched('reviewer');
+    const { code, err } = await run.submit('reviewer', 'pass');
+    assert.equal(code, 1);
+    assert.match(err, /a pass of ticket 01 names the commit it passes\n {2}fix: add --commit/);
+    assert.deepEqual(await reports(run), []);
+  }));
+
+void test('a Git failure after the append keeps the hooks and the worker_done', () => {
+  let reads = Number.NEGATIVE_INFINITY;
+  return onRun(
+    async (run) => {
+      const hook = join(run.dir, 'hook');
+      await writeFile(hook, '#!/bin/sh\ncat > hooked.json\n', { mode: 0o755 });
+      await run.dispatched('builder');
+      // The snapshot's read passes; every read after the append fails.
+      reads = 0;
+      const { code, out, err } = await run.submit('builder', 'implemented');
+      assert.equal(code, 0, err);
+      assert.match(err, /recorded, but Git could not be read after it: git broke\n {2}fix: team next\n/);
+      assert.match(out, /^recorded report\.submitted #\d+\nnext: done; end your turn\n$/);
+      assert.match(await readFile(join(run.dir, 'hooked.json'), 'utf8'), /report\.submitted/);
+      assert.equal(run.sent.length, 1);
+    },
+    { hooks: { 'report.submitted': ['./hook'] } },
+    { findBranch: () => (++reads > 1 ? Promise.reject(new Error('git broke')) : Promise.resolve({ head: 'full-feature' })) },
+  );
+});
+
 void test('each role has its verdicts, and only failed is a failed outcome', async () => {
   const outcomes = {
     builder: { implemented: 'succeeded', partial: 'succeeded', blocked: 'succeeded', failed: 'failed' },
@@ -103,9 +134,10 @@ void test('each role has its verdicts, and only failed is a failed outcome', asy
     await previous;
     await onRun(async (run) => {
       await run.dispatched(role);
-      const { code } = await run.submit(role, verdict);
+      const flags = verdict === 'pass' ? ['--commit', 'c1'] : [];
+      const { code } = await run.submit(role, verdict, ...flags);
       assert.deepEqual([code, run.sent[0].outcome], [0, outcome], `${role}: ${verdict}`);
-      assert.equal('commit' in (await reports(run))[0].data, false);
+      assert.equal('commit' in (await reports(run))[0].data, flags.length > 0);
     });
   }, Promise.resolve());
 });

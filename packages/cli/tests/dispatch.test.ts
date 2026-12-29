@@ -160,7 +160,7 @@ void test('reviewer: the same worktree, what to review, and the fallback in even
     assert.deepEqual(run.sent[1].launch?.worktree, { path: '/w/f-01' });
     const spec = specOf(run);
     assert.ok(spec.includes(`- Report: \`r1.md\`.\n- Commit: \`c1\`.\n- Range: \`${start}..c1\` (\`git log ${start}..c1\`, \`git diff ${start}...c1\`)`), spec);
-    assert.match(spec, /--role reviewer --round 1 --attempt 1 --verdict <verdict> --report \.team\/f\/reports\/01-reviewer-r1\.md \[--commit c1\]/);
+    assert.match(spec, /--role reviewer --round 1 --attempt 1 --verdict <verdict> --report \.team\/f\/reports\/01-reviewer-r1\.md --commit c1\n/);
     assert.match(spec, /one of: pass, 'changes requested', inconclusive\./);
   }));
 
@@ -478,11 +478,14 @@ void test('the wake loop: a dispatch leaves the other ready ticket listed, and i
     assert.equal(await next(), 'team dispatch reviewer --ticket 01\nteam dispatch builder --ticket 02\n');
   }));
 
-void test('ticket-blocked warns until the blocker passed', () =>
+void test('ticket-blocked refuses to start a ticket before its blockers, unless overridden', () =>
   onPlan(async (run) => {
     const early = await run.dispatch('builder', '02');
-    assert.equal(early.code, 0);
-    assert.match(early.err, /\[ticket-blocked\] ticket 02 is blocked by tickets that have not passed and merged: 01/);
+    assert.equal(early.code, 1);
+    assert.match(early.err, /ticket 02 is blocked by tickets that have not passed and merged: 01\n {2}fix: .*--override ticket-blocked/);
+    assert.deepEqual(run.sent, []);
+    const forced = await run.team('dispatch', 'builder', '--ticket', '02', '--override', 'ticket-blocked', '--because', 'independent');
+    assert.equal(forced.code, 0, forced.err);
   }));
 
 void test('review-without-build warns for every role that reviews', () =>

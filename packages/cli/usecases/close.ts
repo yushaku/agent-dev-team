@@ -1,5 +1,5 @@
 // `team close`: checks every passed ticket is in the feature branch and closes the Run. It never merges into the base branch.
-import { worktreeOfTicket } from '../domain/integrate.ts';
+import { absent, worktreeOfTicket } from '../domain/integrate.ts';
 import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Worktree } from '../domain/snapshot.ts';
@@ -42,11 +42,12 @@ const ticketNotIntegrated: Policy<CloseInput> = {
     if (state.closed || !delivery) {
       return;
     }
-    const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces));
+    // Git, not only the record: the branch may have been moved back since.
+    const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || (passed(ticket) && absent(delivery, ticket.no)));
     if (missing) {
       return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
     }
-    // A gone worktree has nothing to compare: its record stands.
+    // Later work in a worktree, which no check saw. A gone worktree has none.
     const ahead = state.tickets
       .filter((ticket) => passed(ticket))
       .map(({ no }) => ({ no, worktree: worktreeOfTicket(state, delivery, no) }))

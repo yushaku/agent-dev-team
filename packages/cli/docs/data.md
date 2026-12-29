@@ -82,7 +82,7 @@ Mỗi bước trong chu trình là một type:
 | `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason`, `start_commit` (commit của branch feature, đọc trước khi tạo worktree mới của ticket) | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
-| `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit của ticket được merge; rỗng khi override `worker-worktree-gone`) | `integrate:<feature>:<ticket>:<seq của report builder gần nhất>` |
+| `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit đã pass của ticket, được merge) | `integrate:<feature>:<ticket>:<commit>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `run.closed` | `team close` | `merged` (luôn `false`: PO merge vào base), `branch, commit` (đầu branch của feature sau khi close, id đầy đủ), `worktree_removed` | `close:<feature>` |
 
@@ -99,7 +99,7 @@ Mỗi bước trong chu trình là một type:
 | Review từ commit nào | `start_commit` của ticket; ticket chưa dispatch thì branch của feature; CLI cũ đã dispatch mà không ghi thì spec nói rõ là không biết |
 | Còn worker đang chạy không | Orca |
 | Ticket đã đạt đã vào branch của feature chưa | `ticket.integrated`; report mới của builder làm nó hết hiệu lực |
-| Merge được không, có conflict không | Git: `HEAD` của worktree ticket so với branch trong `run.started` (`merge-tree`) |
+| Merge được không, có conflict không | Git: commit đã pass của ticket (trong `report.submitted`) so với branch trong `run.started` (`merge-tree`) |
 
 State hiện tại được tính khi đọc: `fold(events)` trong `domain/state.ts`. Một Run chỉ có vài chục event, nên không cần bảng projection.
 

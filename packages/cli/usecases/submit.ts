@@ -39,6 +39,10 @@ export const submit: UseCase<SubmitInput> = {
     if (!isVerdict(kind, verdict)) {
       return refuse(`"${verdict}" is not a verdict of ${role}`, `--verdict with one of: ${verdictList(kind)}`);
     }
+    // What is merged is the commit that passed, not whatever its worktree has by then.
+    if (verdict === 'pass' && !commit) {
+      return refuse(`a pass of ticket ${no} names the commit it passes`, 'add --commit <the sha you reviewed>');
+    }
     const taskId = field(task, 'orca_task_id');
     const reported = events.find((event) => event.type === 'report.submitted' && field(event, 'orca_task_id') === taskId);
     // The same report again is a rerun: it is not recorded twice, and worker_done goes out again.

@@ -30,6 +30,7 @@ type Options = {
   readonly config?: Partial<ProjectConfig>;
   readonly orca?: Partial<Orca>;
   readonly git?: Partial<Git>;
+  readonly telemetry?: Deps['telemetry'];
   /** TEAM_FEATURE is not set; else it is `f`. */ readonly noEnv?: boolean;
   /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
 };
@@ -37,7 +38,7 @@ type Options = {
 /** A feature `f` after `team init`. */
 export async function onFeature(
   work: (team: Team) => Promise<void>,
-  { config = {}, orca = {}, git = {}, noEnv = false, prepare }: Options = {},
+  { config = {}, orca = {}, git = {}, telemetry = noopTelemetry, noEnv = false, prepare }: Options = {},
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
   const notUsed = () => Promise.reject(new Error('not used'));
@@ -78,7 +79,7 @@ export async function onFeature(
         ...orca,
       },
       config: { load: () => Promise.resolve({ ...defaultConfig, ...config }) },
-      telemetry: noopTelemetry,
+      telemetry,
       tracker: noTracker,
       hooks: scriptHooks,
       openStore: openSqliteStore,

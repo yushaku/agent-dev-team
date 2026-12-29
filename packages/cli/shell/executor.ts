@@ -1,9 +1,15 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
-import type { TeamEvent } from '../domain/events.ts';
+import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { type AfterEffect, type Effect, type Made, type PlannedLaunch, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
+
+/** Every recorded event names the trace of the command that recorded it. */
+export function traced(deps: Deps, events: readonly NewEvent[]): readonly NewEvent[] {
+  const traceId = deps.telemetry.traceId();
+  return traceId ? events.map((event) => ({ ...event, traceId })) : events;
+}
 
 /** The ids and commits of earlier effects, in place of their keys. */
 function launchOf({ worktree, ...agent }: PlannedLaunch, made: Made): WorkerLaunch {

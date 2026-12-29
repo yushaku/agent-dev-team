@@ -35,18 +35,13 @@ export type OrcaView = {
   readonly prompts: readonly OrcaPrompt[];
 };
 
-/** A worktree tickets were dispatched in, as Git has it now against the feature branch. */
+/** A worktree tickets were dispatched in, as Git has it now. */
 export type Worktree = {
   readonly path: string;
   /** Absent when the worktree is gone; the rest then says nothing. */
   readonly head?: string;
   /** The feature branch already has `head`. */
   readonly merged: boolean;
-  /** The tree of `head` merged into the feature branch; absent when `merged`, on a conflict, or without the branch. */
-  readonly tree?: string;
-  readonly conflicts: boolean;
-  /** The last commit of the feature branch that `head` has. */
-  readonly base?: string;
   /** The command runs inside it. */
   readonly isCurrent: boolean;
   /** Uncommitted, as `git status --porcelain` prints them, without the untracked `.team/` files; only for `readsChanges`. */
@@ -55,7 +50,20 @@ export type Worktree = {
   readonly reports: boolean;
 };
 
-/** The feature branch and the ticket worktrees. */
+/** A dispatched ticket's commit against the feature branch: the one its checks passed, else its worktree's HEAD. */
+export type TicketWork = {
+  readonly commit: string;
+  /** The feature branch already has `commit`. */
+  readonly merged: boolean;
+  /** The tree of `commit` merged into the feature branch; absent when `merged`, on a conflict, or without the branch. */
+  readonly tree?: string;
+  /** The last commit of the feature branch that `commit` has. */
+  readonly base?: string;
+  /** Why Git could not compare them, on one line; the rest then says nothing. Only this ticket is held up. */
+  readonly error?: string;
+};
+
+/** The feature branch, the ticket worktrees and each ticket's work. */
 export type Delivery = {
   readonly branch: string;
   /** Absent when the branch does not exist. */
@@ -63,6 +71,8 @@ export type Delivery = {
   /** The worktree that has the branch checked out. */
   readonly checkedOutAt?: string;
   readonly worktrees: readonly Worktree[];
+  /** By ticket number; none for a ticket with no commit to compare. */
+  readonly tickets: Readonly<Partial<Record<string, TicketWork>>>;
 };
 
 export type Snapshot = {

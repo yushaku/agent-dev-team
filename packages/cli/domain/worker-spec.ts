@@ -66,11 +66,11 @@ Write \`${report}\` in this worktree: what you did, the evidence, what is left. 
 Run this from this worktree, once:
 
 \`\`\`sh
-${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} [--commit ${commit}]
+${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
 \`\`\`
 
 - \`<verdict>\` is one of: ${verdictList(review ? 'review' : 'work')}.
-- \`--commit\` is ${review ? 'the commit you reviewed' : 'your last commit; leave it out when you made none'}.
+- \`--commit\` is ${review ? 'the commit you reviewed; a `pass` needs it' : 'your last commit; leave it out when you made none'}.
 - It reports to the Orchestrator for you: do not send worker_done yourself.
 `;
 }

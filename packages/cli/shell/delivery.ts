@@ -1,20 +1,20 @@
-// What Git says about delivering the feature: its branch, and each ticket worktree against it.
+// What Git says about delivering the feature: its branch, each ticket worktree, and each ticket's commit against the branch.
 import { field, type TeamEvent } from '../domain/events.ts';
-import type { Delivery, Worktree } from '../domain/snapshot.ts';
-import { dispatchedType } from '../domain/state.ts';
+import { passedCommit } from '../domain/integrate.ts';
+import type { Delivery, TicketWork, Worktree } from '../domain/snapshot.ts';
+import { dispatchedType, passed, type RunState, type TicketState } from '../domain/state.ts';
 import type { Git } from '../ports/git.ts';
 import type { Context } from './context.ts';
 
-type Feature = { readonly branch: string; readonly head?: string };
-
 /**
- * `worktree` is the one the command runs in. Undefined before `run.started`.
+ * `state` is folded from `events`. `worktree` is the one the command runs in. Undefined before `run.started`.
  * `changes`: also run `git status` in each worktree.
  */
 export async function deliveryOf(
   git: Git,
   context: Pick<Context, 'mainCheckout' | 'worktree'>,
   events: readonly TeamEvent[],
+  state: RunState,
   changes: boolean,
 ): Promise<Delivery | undefined> {
   const started = events.find(({ type }) => type === 'run.started');
@@ -25,14 +25,15 @@ export async function deliveryOf(
   const paths = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => field(event, 'workspace')));
   paths.delete('');
   const feature = await git.findBranch(context.mainCheckout, branch);
-  const worktrees = await Promise.all([...paths].map((path) => worktreeOf(git, context, { branch, head: feature?.head }, path, changes)));
-  return { branch, ...feature, worktrees };
+  const worktrees = await Promise.all([...paths].map((path) => worktreeOf(git, context, feature?.head, path, changes)));
+  const tickets = await Promise.all(state.tickets.map((ticket) => workOf(git, context.mainCheckout, feature?.head, state, ticket, worktrees)));
+  return { branch, ...feature, worktrees, tickets: Object.fromEntries(tickets.flat()) };
 }
 
 async function worktreeOf(
   git: Git,
   { mainCheckout, worktree }: Pick<Context, 'mainCheckout' | 'worktree'>,
-  feature: Feature,
+  tip: string | undefined,
   path: string,
   withChanges: boolean,
 ): Promise<Worktree> {
@@ -41,12 +42,33 @@ async function worktreeOf(
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
   // Both as Git names them: the recorded path may go through a symlink.
   const isCurrent = head !== undefined && withChanges && (await git.worktree(path)) === worktree;
-  const found = { path, ...(head && { head }), isCurrent, changes, reports: changes.length < lines.length };
-  if (!head || !feature.head) {
-    return { ...found, merged: false, conflicts: false };
+  const merged = head !== undefined && tip !== undefined && (await git.isAncestor(mainCheckout, head, tip));
+  return { path, ...(head && { head }), merged, isCurrent, changes, reports: changes.length < lines.length };
+}
+
+async function workOf(
+  git: Git,
+  cwd: string,
+  tip: string | undefined,
+  state: RunState,
+  ticket: TicketState,
+  worktrees: readonly Worktree[],
+): Promise<[string, TicketWork][]> {
+  const path = state.workspaces[ticket.no];
+  const commit = passed(ticket) ? passedCommit(state, ticket.no) : worktrees.find((worktree) => worktree.path === path)?.head;
+  if (!path || !commit) {
+    return [];
   }
-  const base = await git.mergeBase(mainCheckout, feature.head, head);
-  const merged = await git.isAncestor(mainCheckout, head, feature.head);
-  const tree = merged ? undefined : await git.mergeTree(mainCheckout, feature.head, head);
-  return { ...found, ...(base && { base }), merged, ...(tree && { tree }), conflicts: !merged && !tree };
+  if (!tip) {
+    return [[ticket.no, { commit, merged: false }]];
+  }
+  try {
+    const base = await git.mergeBase(cwd, tip, commit);
+    const merged = await git.isAncestor(cwd, commit, tip);
+    const tree = merged ? undefined : await git.mergeTree(cwd, tip, commit);
+    return [[ticket.no, { commit, merged, ...(base && { base }), ...(tree && { tree }) }]];
+  } catch (error) {
+    // One ticket's history must not stop the commands of the others.
+    return [[ticket.no, { commit, merged: false, error: (error as Error).message.replaceAll(/\s+/g, ' ').trim() }]];
+  }
 }

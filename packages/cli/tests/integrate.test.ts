@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { branch, commit, git, onRepo, type Repo } from './on-repo.ts';
 
 const integratedType = 'ticket.integrated';
@@ -10,6 +11,9 @@ const overrideFlag = '--override';
 const nextOf = async ({ team }: Repo) => (await team('next')).out;
 const files = async ({ dir }: Repo) => (await git(dir, 'ls-tree', '--name-only', branch)).split('\n');
 const tip = ({ dir }: Repo) => git(dir, 'rev-parse', branch);
+const integrateFirst = ({ team }: Repo) => team('integrate', '--ticket', '01');
+const integrateOne = 'team integrate --ticket 01\n';
+const submitted = 'report.submitted';
 const openGate2 = 'team gate open gate2 --material <delivery notes>\n';
 
 void test('two tickets merge as their reviews pass, and the main checkout is left alone', () =>
@@ -75,40 +79,127 @@ void test('a conflict records nothing: the builder merges the feature branch, th
 
 void test('a feature branch checked out somewhere is not moved: next says so, and team integrate merges once it is free', () =>
   onRepo(['01'], async (repo) => {
-    const { dir, events, pass, team } = repo;
+    const { dir, events, pass } = repo;
     await git(dir, 'switch', '-q', branch);
     const feature = await tip(repo);
     await pass('01', 'one.txt');
     assert.deepEqual([await events(integratedType), await tip(repo)], [[], feature]);
     assert.match(await nextOf(repo), /^ticket 01 passed but feat\/f is checked out at .*; switch .*, then: team integrate --ticket 01\n$/);
-    assert.match((await team('integrate', '--ticket', '01')).err, /feat\/f is checked out at .*\n {2}fix: .*switch --detach/);
+    assert.match((await integrateFirst(repo)).err, /feat\/f is checked out at .*\n {2}fix: .*switch --detach/);
     await git(dir, 'switch', '-q', 'main');
-    assert.equal(await nextOf(repo), 'team integrate --ticket 01\n');
-    const done = await team('integrate', '--ticket', '01');
+    assert.equal(await nextOf(repo), integrateOne);
+    const done = await integrateFirst(repo);
     assert.match(done.out, /^recorded ticket\.integrated #\d+\n/);
     assert.equal((await events(integratedType)).length, 1);
-    assert.match((await team('integrate', '--ticket', '01')).out, /^no change: already recorded\n/);
+    assert.match((await integrateFirst(repo)).out, /^no change: already recorded\n/);
   }));
 
-void test('a gone worktree is denied, as its commits may be lost; the override records a merge made by hand', () =>
+void test('a delayed merge takes the commit that passed, and lists what the worktree got since', () =>
   onRepo(['01'], async (repo) => {
+    const { dir, events, pass, approveGate2, team, worktree } = repo;
+    await git(dir, 'switch', '-q', branch);
+    await pass('01', 'one.txt');
+    const passed = await git(worktree('01'), 'rev-parse', 'HEAD');
+    await commit(worktree('01'), 'after-review.txt');
+    await git(dir, 'switch', '-q', 'main');
+    assert.equal((await integrateFirst(repo)).code, 0);
+    assert.deepEqual(await files(repo), ['base.txt', 'one.txt']);
+    assert.equal((await events(integratedType))[0].data.head, passed);
+    const next = await nextOf(repo);
+    assert.match(next, /^ticket 01 has commits after the ones that passed, in .*: have them reviewed \(team dispatch builder --ticket 01\), or drop them\n/);
+    assert.ok(next.endsWith(openGate2), next);
+    await approveGate2();
+    assert.match((await team('close')).err, /of ticket 01 has commits that are not in feat\/f/);
+  }));
+
+void test('a branch moved back past a merge: close refuses, also with the worktree gone, and integrate merges again', () =>
+  onRepo(['01'], async (repo) => {
+    const { dir, events, pass, approveGate2, team, worktree } = repo;
+    const base = await tip(repo);
+    await pass('01', 'one.txt');
+    await approveGate2();
+    await rm(worktree('01'), { recursive: true });
+    await git(dir, 'worktree', 'prune');
+    await git(dir, 'update-ref', `refs/heads/${branch}`, base);
+    const denied = await team('close');
+    assert.equal(denied.code, 1);
+    assert.match(denied.err, /ticket 01 passed but is not in feat\/f\n {2}fix: team integrate --ticket 01/);
+    assert.equal(await nextOf(repo), integrateOne);
+    const merged = await integrateFirst(repo);
+    assert.match(merged.out, /^recorded ticket\.integrated #\d+\n/);
+    assert.deepEqual([await files(repo), (await events(integratedType)).length], [['base.txt', 'one.txt'], 2]);
+    assert.equal((await team('close')).code, 0);
+  }));
+
+void test('a blocked ticket is not started while its blocker waits for its merge', () =>
+  onRepo(['01', '02:01'], async (repo) => {
     const { dir, events, pass, team, worktree } = repo;
     await git(dir, 'switch', '-q', branch);
     await pass('01', 'one.txt');
-    await git(dir, 'switch', '-q', 'main');
-    await rm(worktree('01'), { recursive: true });
-    assert.match(await nextOf(repo), /its worktree .* is gone; merge its branch by hand, then: team integrate --ticket 01 --override/);
-    const denied = await team('integrate', '--ticket', '01');
-    assert.match(denied.err, /is gone; commits that are not on feat\/f would be left behind\n.*--override worker-worktree-gone --because/);
-    const done = await team('integrate', '--ticket', '01', overrideFlag, 'worker-worktree-gone', '--because', 'merged by hand');
-    assert.equal(done.code, 0, done.err);
-    assert.deepEqual((await events(integratedType))[0].data, { ticket: '01', commit: await tip(repo), head: '' });
+    const tasks = (await events('task.dispatched')).length;
+    const early = await team('dispatch', 'builder', '--ticket', '02');
+    assert.equal(early.code, 1);
+    assert.match(early.err, /ticket 02 is blocked by tickets that have not passed and merged: 01\n/);
+    assert.equal((await events('task.dispatched')).length, tasks);
+    assert.throws(() => worktree('02'));
   }));
 
-void test('team integrate is refused for a ticket that has not passed', () =>
-  onRepo(['01'], async ({ send, team }) => {
+/** Puts the ticket's worktree on a history that shares nothing with the feature branch. */
+async function unrelated({ worktree }: Repo, ticket: string): Promise<void> {
+  await git(worktree(ticket), 'switch', '-q', '--orphan', `orphan-${ticket}`);
+  await commit(worktree(ticket), 'orphan.txt');
+}
+
+void test("one ticket's broken history stops neither its sibling's submit nor next", () =>
+  onRepo(['01', '02'], async (repo) => {
+    const { events, pass, send, submit } = repo;
     await send('builder', '01');
-    const { code, err } = await team('integrate', '--ticket', '01');
+    await unrelated(repo, '01');
+    const done = await pass('02', 'two.txt');
+    assert.equal(done.err, '');
+    assert.equal((await events(integratedType)).length, 1);
+    await submit('builder', '01', 'implemented');
+    assert.match(
+      await nextOf(repo),
+      /^ticket 01: Git cannot compare it with feat\/f \(.*unrelated histories.*\); repair .*\nteam dispatch reviewer --ticket 01\n$/,
+    );
+  }));
+
+void test('a passed commit Git cannot merge is listed with its recovery, and the submit stands', () =>
+  onRepo(['01'], async (repo) => {
+    const { events, send, submit } = repo;
+    await send('builder', '01');
+    await unrelated(repo, '01');
+    await submit('builder', '01', 'implemented');
+    await send('reviewer', '01');
+    const passed = await submit('reviewer', '01', 'pass');
+    assert.equal(passed.err, '');
+    assert.deepEqual([(await events(submitted)).length, (await events(integratedType)).length], [2, 0]);
+    assert.match(await nextOf(repo), /^ticket 01 passed but Git cannot merge it \(.*unrelated histories.*\); repair/);
+    assert.match((await integrateFirst(repo)).err, /Git cannot merge ticket 01: .*unrelated/);
+  }));
+
+const traced = { telemetry: { ...noopTelemetry, traceId: () => 'trace-1' } };
+
+void test('a traced submit puts its trace id on the report and on the merge', () =>
+  onRepo(
+    ['01'],
+    async ({ events, pass }) => {
+      await pass('01', 'one.txt');
+      const recorded = [...(await events(submitted)), ...(await events(integratedType))];
+      assert.deepEqual(
+        recorded.map(({ traceId }) => traceId),
+        ['trace-1', 'trace-1', 'trace-1'],
+      );
+    },
+    {},
+    traced,
+  ));
+
+void test('team integrate is refused for a ticket that has not passed', () =>
+  onRepo(['01'], async (repo) => {
+    await repo.send('builder', '01');
+    const { code, err } = await integrateFirst(repo);
     assert.equal(code, 1);
     assert.match(err, /ticket 01 is not waiting to be merged: .*\n {2}fix: team next lists what to do\n/);
   }));
@@ -133,8 +224,8 @@ void test('a merge that keeps failing is reported, the report stays, and next li
     await rejectMoves(repo, false);
     const passed = await repo.pass('01', 'one.txt');
     assert.match(passed.err, /ticket 01 is not merged: .*\n {2}fix: team integrate --ticket 01\n/);
-    assert.equal((await repo.events('report.submitted')).length, 2);
-    assert.equal(await nextOf(repo), 'team integrate --ticket 01\n');
+    assert.equal((await repo.events(submitted)).length, 2);
+    assert.equal(await nextOf(repo), integrateOne);
   }));
 
 void test('rework after a pass is merged again', () =>

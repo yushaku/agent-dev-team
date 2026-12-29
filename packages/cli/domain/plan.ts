@@ -54,7 +54,7 @@ export type Made = ReadonlyMap<string, string>;
 
 export const workspaceKey = (workerKey: string): string => `${workerKey}:workspace`;
 export const startCommitKey = (workerKey: string): string => `${workerKey}:start`;
-export const integrateKey = (feature: string, ticket: string, buildSeq: number): string => `integrate:${feature}:${ticket}:${String(buildSeq)}`;
+export const integrateKey = (feature: string, ticket: string): string => `integrate:${feature}:${ticket}`;
 /** Made or read by Git: nothing to clean up in Orca. */
 export const isGitKey = (key: string): boolean => key.endsWith(':start') || key.startsWith('integrate:');
 

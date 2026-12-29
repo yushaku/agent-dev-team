@@ -189,9 +189,9 @@ const integrateCommand = buildCommand<CommandFlags & { readonly ticket: string }
   docs: {
     brief: "Merge a passed ticket's branch into the feature branch, without a checkout",
     fullDescription:
-      "Merge a passed ticket's branch into the feature branch, without a checkout. Every command that records does this itself; run it when team next lists it. " +
-      'Refused on a conflict (dispatch the builder), or while the feature branch is checked out somewhere. ' +
-      'Denied when the ticket worktree is gone (worker-worktree-gone): override it once its branch is merged by hand.',
+      'Merge the commit a ticket passed at into the feature branch, without a checkout. Every command that records does this itself; run it when team next lists it, ' +
+      'also after the branch was moved back past the merge. Refused on a conflict (dispatch the builder), when Git cannot compare the two, ' +
+      'or while the feature branch is checked out somewhere.',
   },
 });
 

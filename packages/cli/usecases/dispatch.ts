@@ -1,7 +1,7 @@
 // `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the ticket's own worktree.
 import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
-import { worktreeOfTicket } from '../domain/integrate.ts';
+import { absent, conflicting } from '../domain/integrate.ts';
 import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, startCommitKey, type PlannedLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
@@ -50,12 +50,16 @@ const maxConcurrentAgents: Policy<DispatchInput> = {
 
 const ticketBlocked: Policy<DispatchInput> = {
   id: 'ticket-blocked',
-  severity: 'warn',
-  check: ({ state }, input) => {
+  severity: 'deny',
+  check: ({ state, delivery }, input) => {
     const ticket = ticketOf(state, input);
-    const done = new Set(state.tickets.filter((known) => landed(known, state.workspaces)).map(({ no }) => no));
-    const waitsFor = ticket?.blockedBy.filter((no) => !done.has(no)) ?? [];
-    return ticket && input.role === builder && waitsFor.length > 0
+    // Only the start: a ticket with a worktree already has its starting point.
+    if (!ticket || state.workspaces[ticket.no]) {
+      return;
+    }
+    const done = new Set(state.tickets.filter((known) => landed(known, state.workspaces) && !absent(delivery, known.no)).map(({ no }) => no));
+    const waitsFor = ticket.blockedBy.filter((no) => !done.has(no));
+    return input.role === builder && waitsFor.length > 0
       ? {
           message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(', ')}`,
           fix: 'finish those first (team next lists what to do)',
@@ -124,8 +128,8 @@ function reviewOf(snapshot: Snapshot, reviewed: string, no: string): Work {
   // a ticket an older CLI dispatched has no recorded start, and no other commit stands in for it.
   const start = earlier.length > 0 ? earlier.map((event) => field(event, 'start_commit')).find(Boolean) : snapshot.state.branch;
   // After the ticket's branch merged the feature branch, a range from the start would hold other tickets' work too.
-  const worktree = worktreeOfTicket(snapshot.state, snapshot.delivery, no);
-  const from = start && worktree?.base && worktree.base !== worktree.head ? worktree.base : start;
+  const work = snapshot.delivery?.tickets[no];
+  const from = start && work?.base && work.base !== work.commit ? work.base : start;
   return {
     kind: 'review',
     of: reviewed,
@@ -147,8 +151,7 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
     .map(({ path }) => path);
   const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : undefined;
-  const conflicts = role === builder && worktreeOfTicket(snapshot.state, snapshot.delivery, no)?.conflicts;
-  const merge = conflicts ? snapshot.state.branch : undefined;
+  const merge = role === builder && conflicting(snapshot.delivery, no) ? snapshot.state.branch : undefined;
   return reviews.length > 0 || poAnswer || merge
     ? { kind: 'fix', reports: reviews, ...(poAnswer && { poAnswer }), ...(merge && { merge }) }
     : { kind: 'ticket' };
