@@ -7601,7 +7601,7 @@ var telemetryDbPath = (env) => join2(env["AGENT_TELEMETRY_HOME"] || join2(env["H
 var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
 var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
 var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
-var claude = (tokens) => ({ ...tokens, ...ANTHROPIC });
+var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
 var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
 var fable52 = claude(price(8, 40, 0.2, 10));
 var fable5 = claude(price(10, 50, 1, 12.5));
@@ -7809,6 +7809,9 @@ var readSpans = (path, filter = {}) => read(
     resource: json(row["resource"])
   }))
 );
+
+// ../telemetry/src/usage.ts
+import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 
 // ../cli/domain/state.ts
 var dispatchedType = "task.dispatched";
