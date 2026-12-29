@@ -1,0 +1,426 @@
+{
+ "schema_version": 1,
+ "diagram_type": "erd",
+ "meta": {
+  "title": "team CLI: thiết kế DB (một bảng event)",
+  "locale": "vi",
+  "output": "event-db.html",
+  "quality_profile": "showcase"
+ },
+ "layout": {
+  "mode": "grid"
+ },
+ "entities": [
+  {
+   "id": "event",
+   "label": "event",
+   "sublabel": "bảng thật duy nhất, chỉ INSERT",
+   "tag": "bảng SQLite",
+   "row": 0,
+   "col": 0,
+   "attributes": [
+    {
+     "name": "seq",
+     "type": "INTEGER AUTOINCREMENT",
+     "key": "pk"
+    },
+    {
+     "name": "feature",
+     "type": "TEXT"
+    },
+    {
+     "name": "run_id",
+     "type": "TEXT"
+    },
+    {
+     "name": "type",
+     "type": "TEXT"
+    },
+    {
+     "name": "v",
+     "type": "INTEGER"
+    },
+    {
+     "name": "actor",
+     "type": "TEXT"
+    },
+    {
+     "name": "idem_key",
+     "type": "TEXT",
+     "key": "uk"
+    },
+    {
+     "name": "data",
+     "type": "TEXT (JSON)"
+    },
+    {
+     "name": "trace_id",
+     "type": "TEXT"
+    },
+    {
+     "name": "at",
+     "type": "TEXT (ISO)"
+    }
+   ],
+   "detail": "Trigger chặn UPDATE và DELETE. idem_key: chạy lại cùng một bước thì giữ dòng cũ, không ghi trùng. State hiện tại = fold(events) khi đọc."
+  },
+  {
+   "id": "run_started",
+   "label": "run.started",
+   "sublabel": "không phải bảng · ghi bởi team init",
+   "tag": "JSON trong event.data",
+   "row": 0,
+   "col": 1,
+   "attributes": [
+    {
+     "name": "objective",
+     "type": "JSON"
+    },
+    {
+     "name": "branch",
+     "type": "JSON"
+    },
+    {
+     "name": "worktree",
+     "type": "JSON"
+    },
+    {
+     "name": "base",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "run:<feature>"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'run.started'. Ghi bởi: team init."
+  },
+  {
+   "id": "tickets_planned",
+   "label": "tickets.planned",
+   "sublabel": "không phải bảng · ghi bởi PO duyệt gate1",
+   "tag": "JSON trong event.data",
+   "row": 1,
+   "col": 1,
+   "attributes": [
+    {
+     "name": "tickets[].no",
+     "type": "JSON"
+    },
+    {
+     "name": "tickets[].slug",
+     "type": "JSON"
+    },
+    {
+     "name": "tickets[].path",
+     "type": "JSON"
+    },
+    {
+     "name": "tickets[].blocked_by",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "tickets:<feature>:<gate seq>"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'tickets.planned'. Ghi bởi: PO duyệt gate1."
+  },
+  {
+   "id": "gate_opened",
+   "label": "gate.opened",
+   "sublabel": "không phải bảng · ghi bởi team gate open",
+   "tag": "JSON trong event.data",
+   "row": 2,
+   "col": 1,
+   "attributes": [
+    {
+     "name": "gate",
+     "type": "JSON"
+    },
+    {
+     "name": "material",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "—"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'gate.opened'. Ghi bởi: team gate open."
+  },
+  {
+   "id": "gate_resolved",
+   "label": "gate.resolved",
+   "sublabel": "không phải bảng · ghi bởi team gate resolve",
+   "tag": "JSON trong event.data",
+   "row": 3,
+   "col": 1,
+   "attributes": [
+    {
+     "name": "gate",
+     "type": "JSON"
+    },
+    {
+     "name": "answer",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "—"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'gate.resolved'. Ghi bởi: team gate resolve."
+  },
+  {
+   "id": "task_dispatched",
+   "label": "task.dispatched",
+   "sublabel": "không phải bảng · ghi bởi team dispatch / retry",
+   "tag": "JSON trong event.data",
+   "row": 0,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "ticket",
+     "type": "JSON"
+    },
+    {
+     "name": "role",
+     "type": "JSON"
+    },
+    {
+     "name": "round",
+     "type": "JSON"
+    },
+    {
+     "name": "attempt",
+     "type": "JSON"
+    },
+    {
+     "name": "orca_task_id",
+     "type": "JSON"
+    },
+    {
+     "name": "dispatch_id",
+     "type": "JSON"
+    },
+    {
+     "name": "catalog",
+     "type": "JSON"
+    },
+    {
+     "name": "tier",
+     "type": "JSON"
+    },
+    {
+     "name": "retry_reason",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "task:<feature>:<ticket>:<role>:<round>:<attempt>"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'task.dispatched'. Ghi bởi: team dispatch / retry."
+  },
+  {
+   "id": "report_submitted",
+   "label": "report.submitted",
+   "sublabel": "không phải bảng · ghi bởi worker: team submit",
+   "tag": "JSON trong event.data",
+   "row": 1,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "orca_task_id",
+     "type": "JSON"
+    },
+    {
+     "name": "verdict",
+     "type": "JSON"
+    },
+    {
+     "name": "commit",
+     "type": "JSON"
+    },
+    {
+     "name": "report_path",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "report:<orca_task_id>"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'report.submitted'. Ghi bởi: worker: team submit."
+  },
+  {
+   "id": "policy_overridden",
+   "label": "policy.overridden",
+   "sublabel": "không phải bảng · ghi bởi --override --because",
+   "tag": "JSON trong event.data",
+   "row": 2,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "policy",
+     "type": "JSON"
+    },
+    {
+     "name": "because",
+     "type": "JSON"
+    },
+    {
+     "name": "command",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "—"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'policy.overridden'. Ghi bởi: --override --because."
+  },
+  {
+   "id": "run_closed",
+   "label": "run.closed",
+   "sublabel": "không phải bảng · ghi bởi team close",
+   "tag": "JSON trong event.data",
+   "row": 3,
+   "col": 2,
+   "attributes": [
+    {
+     "name": "merged",
+     "type": "JSON"
+    },
+    {
+     "name": "branch_kept",
+     "type": "JSON"
+    },
+    {
+     "name": "idem_key",
+     "type": "close:<feature>"
+    }
+   ],
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'run.closed'. Ghi bởi: team close."
+  }
+ ],
+ "relationships": [
+  {
+   "id": "r_run_started",
+   "from": "run_started",
+   "to": "event",
+   "label": "data khi type = run.started",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_tickets_planned",
+   "from": "tickets_planned",
+   "to": "event",
+   "label": "data khi type = tickets.planned",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_gate_opened",
+   "from": "gate_opened",
+   "to": "event",
+   "label": "data khi type = gate.opened",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_gate_resolved",
+   "from": "gate_resolved",
+   "to": "event",
+   "label": "data khi type = gate.resolved",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_task_dispatched",
+   "from": "task_dispatched",
+   "to": "event",
+   "label": "data khi type = task.dispatched",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_report_submitted",
+   "from": "report_submitted",
+   "to": "event",
+   "label": "data khi type = report.submitted",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_policy_overridden",
+   "from": "policy_overridden",
+   "to": "event",
+   "label": "data khi type = policy.overridden",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  },
+  {
+   "id": "r_run_closed",
+   "from": "run_closed",
+   "to": "event",
+   "label": "data khi type = run.closed",
+   "fromCardinality": "one",
+   "toCardinality": "one",
+   "identifying": false,
+   "variant": "dashed"
+  }
+ ],
+ "cards": [
+  {
+   "dot": "violet",
+   "title": "Đọc sơ đồ này thế nào",
+   "items": [
+    "Chỉ có một bảng: event (bên trái).",
+    "Mỗi ô bên phải là shape của cột data cho một type, không phải bảng.",
+    "Mỗi bước của chu trình là một hàng trong event; team log in các hàng đó."
+   ]
+  },
+  {
+   "dot": "cyan",
+   "title": "Chu trình đọc gì",
+   "items": [
+    "Run của feature: run.started.",
+    "Ticket còn lại, round: tickets.planned + task.dispatched + report.submitted.",
+    "Verdict, commit, report_path: report.submitted; CLI không parse md."
+   ]
+  },
+  {
+   "dot": "amber",
+   "title": "Không lưu ở đây",
+   "items": [
+    "Status Task, worker còn chạy: hỏi Orca.",
+    "Spec, ticket, nội dung report, decisions, handoff, retro: file md."
+   ]
+  },
+  {
+   "dot": "emerald",
+   "title": "Khi nào thêm bảng",
+   "items": [
+    "Chỉ khi một lệnh thật cần truy vấn mà fold không đáp ứng.",
+    "Bảng thêm vào là projection, rebuild từ event."
+   ]
+  }
+ ]
+}

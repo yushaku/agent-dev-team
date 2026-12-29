@@ -26,7 +26,7 @@ stateDiagram-v2
 | `team init <feature>` | `run.started` | ensure branch và worktree, dùng lại nếu đã có |
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
-| `team gate resolve <gate>` | `gate.resolved` | |
+| `team gate resolve <gate>` | `gate.resolved` (gate1: thêm `tickets.planned`) | danh sách ticket PO đã duyệt, kèm `blocked_by` |
 | `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; `review`, `fix`, `rereview` là recipe trên lệnh này |
 | `team submit` | `report.submitted` | worker gọi, kèm verdict |
 | `team retry <role>` | `task.dispatched` | catalog khác, giữ Task |

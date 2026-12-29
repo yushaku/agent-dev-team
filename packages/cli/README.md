@@ -18,6 +18,7 @@
 ## Rules the design rests on
 
 - **One owner per fact.** Orca owns Runs, Tasks and Dispatches: read them through `ports/orca.ts` on every call, store no copy. `team` owns gates, PO answers, ticket↔Task, verdicts and overrides as events.
+- **The CLI decides only on events, never on Markdown.** What a command needs (verdict, commit, report path, ticket list) arrives through flags and is recorded; specs, tickets and report bodies stay `.md` for people and agents to read. `docs/data.md` has the split and every event type.
 - **Events are append-only** (SQLite triggers refuse UPDATE and DELETE). A new shape bumps `v` and adds an upcaster in `domain/upcast.ts`; old rows stay readable forever. The `event` table is the contract a rewrite keeps.
 - **The store lives in the shared git dir** (`$(git rev-parse --git-common-dir)/team/team.db`): every worktree reaches it, git never tracks it.
 - **No session state.** `shell/context.ts` works out worktree, feature and Run on every call; the Orca adapter binds itself when Orca needs it.
@@ -29,6 +30,6 @@
 ## Adding a command
 
 1. `usecases/<cmd>.ts`: input type, its policies, `decide` returning `plan(events, effects)` or `refuse(message, fix)`. `usecases/gate-open.ts` is the reference.
-2. A new event type: add it to `EventType` and to `fold` in `domain/state.ts`.
+2. A new event type: add it to `EventType`, to `fold` in `domain/state.ts` and to the type table in `docs/data.md`, with its `idemKey` when recording it twice must not repeat it.
 3. A new effect: add it to `Effect` in `domain/plan.ts` and to `shell/executor.ts`, with the port method it needs.
 4. Flags and help in `shell/app.ts`; the command runs through `runCommand` (or `runQuery` for a read).

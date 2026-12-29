@@ -1,84 +1,120 @@
 # Dữ liệu
 
-## Mỗi loại dữ liệu có đúng một chủ
+![Thiết kế DB: một bảng event, data theo type](db/event-db.svg)
 
-```mermaid
-flowchart LR
-    subgraph Orca["Orca làm chủ"]
-        O1["Run"]
-        O2["Task + status"]
-        O3["Dispatch / worker"]
-    end
-    subgraph Team["team làm chủ (bảng event)"]
-        T1["Gate mở / PO trả lời"]
-        T2["Ticket ↔ Task"]
-        T3["Verdict review, round"]
-        T4["Override + lý do"]
-    end
-    subgraph Git["Git làm chủ"]
-        G1["branch, commit, worktree"]
-    end
-    CLI(["team CLI"])
-    CLI -- "chỉ ĐỌC, không copy" --> Orca
-    CLI -- "chỉ ĐỌC" --> Git
-    CLI -- "GHI append-only" --> Team
-```
+Bản tương tác: [db/event-db.html](db/event-db.html).
 
-CLI cũ lưu status Task ở cả Orca lẫn `run.json`, nên lúc nào cũng phải đồng bộ hai bên. Thiết kế mới không có dữ liệu trùng: status Task chỉ có ở Orca, gate chỉ có trong bảng `event`. Không còn bind hay restore.
+SQLite chỉ có **một bảng thật: `event`**. Mỗi bước của chu trình (giao task, nhận kết quả, PO duyệt) là một hàng. Các loại hàng khác nhau ở cột `type` và ở các trường JSON trong `data`.
 
-## Event store SQLite
+Một Run thật trông như sau (`team log` in đúng các hàng này):
 
-```mermaid
-erDiagram
-    EVENT {
-        int    seq PK "tăng dần; không UPDATE, không DELETE"
-        text   feature
-        text   run_id "'-' khi chưa có Run"
-        text   type "gate.opened, task.dispatched, ..."
-        int    v "version schema của type"
-        text   actor "orchestrator | worker | po"
-        text   data "JSON"
-        text   trace_id "nối sang telemetry"
-        text   at "ISO time"
-    }
-```
+| seq | type | actor | idem_key | data |
+|---|---|---|---|---|
+| 1 | `run.started` | orchestrator | `run:csv-export` | `{"objective":"Xuất CSV","branch":"feat/csv-export",…}` |
+| 2 | `gate.opened` | orchestrator | | `{"gate":"gate1","material":"spec.md"}` |
+| 3 | `gate.resolved` | po | | `{"gate":"gate1","answer":"duyệt"}` |
+| 4 | `tickets.planned` | orchestrator | `tickets:csv-export:3` | `{"tickets":[{"no":1,"path":"01-api.md"},{"no":2,"path":"02-ui.md","blocked_by":[1]}]}` |
+| 5 | `task.dispatched` | orchestrator | `task:csv-export:01:builder:1:1` | `{"ticket":"01","role":"builder","round":1,"orca_task_id":"task_ab12",…}` |
+| 6 | `report.submitted` | worker | `report:task_ab12` | `{"verdict":"implemented","commit":"8128c41","report_path":"reports/01-builder.md",…}` |
+| 7 | `task.dispatched` | orchestrator | `task:csv-export:01:reviewer:1:1` | `{"ticket":"01","role":"reviewer","round":1,"orca_task_id":"task_cd34",…}` |
+| 8 | `report.submitted` | worker | `report:task_cd34` | `{"verdict":"pass","report_path":"reports/02-reviewer.md",…}` |
 
-- **Vị trí:** `$(git rev-parse --git-common-dir)/team/team.db`. Mọi worktree dùng chung một DB, git không track nó, nên không cần `.gitignore` và không có conflict khi merge.
-- **Append-only:** trigger SQLite chặn `UPDATE` và `DELETE`.
-- **Đồng thời:** WAL, `busy_timeout = 10000`, mỗi lệnh chạy trong một `BEGIN IMMEDIATE`.
-- **Projection:** khi cần truy vấn nhanh (ví dụ `projection_tickets`), thêm bảng dẫn xuất được build lại từ `event`. Chỉ bảng `event` là nguồn sự thật.
+Hàng 8 cho ticket 01 `pass`, nên `team next` gợi ý dispatch builder cho ticket 02 (ticket này chỉ bị chặn bởi 01).
 
-Lý do chọn SQLite thay cho JSON:
+## Vì sao SQLite mà không phải document DB
 
-| Vấn đề | JSON (`run.json`) | SQLite |
+Dữ liệu có hình dạng document: mỗi event là một JSON, mỗi type có trường riêng. SQLite với một bảng và cột `data` JSON chính là một document store nhúng, và có thêm những thứ CLI cần:
+
+| Lựa chọn | Ghi đồng thời nhiều process | Dependency | Kết luận |
+|---|---|---|---|
+| MongoDB, CouchDB | Có | Phải chạy server | Quá nặng cho CLI chạy local |
+| lowdb, NeDB, LokiJS | Không, ghi đè cả file | npm package | Lặp lại lỗi ghi đè của `run.json` |
+| File JSONL | Phải tự viết lock | Không | Dễ đọc, nhưng phải tự viết lock và tự kiểm tra trùng |
+| **SQLite + `data` JSON** | Có (transaction, WAL) | Không (`node:sqlite`) | ✅ |
+
+- **Đọc bằng mắt:** `team log` (một dòng mỗi event) hoặc `team log --json`.
+- **Lọc nhanh theo một trường JSON:** tạo index trên biểu thức, ví dụ `CREATE INDEX … ON event (json_extract(data, '$.orca_task_id'))`.
+- **Shape của từng type** được kiểm trong code (`domain/event-data.ts`) trước khi ghi. Event sai shape là lỗi của use case: lệnh dừng và không ghi gì.
+
+## Quy tắc: md hay SQLite
+
+- **CLI cần đọc để quyết định → SQLite.**
+- **Người hoặc agent cần đọc để hiểu → md.**
+- **Một sự thật chỉ nằm ở một nơi.** CLI không parse md để ra quyết định. Những gì CLI cần đều đến qua flag (ví dụ `team submit --verdict`) và nằm trong SQLite.
+
+| Dữ liệu | Nơi lưu | Lý do |
 |---|---|---|
-| Nhiều builder `submit` cùng lúc | Tự viết lock | Transaction có sẵn |
-| Retro đếm tay | Đọc file, đếm tay | Một câu SQL |
-| Lưu vết lịch sử | Ghi đè, mất lịch sử | Append-only |
+| Spec, ticket (`NN-slug.md`) | md | Văn bản để PO duyệt và worker đọc, do Matt skills tạo ra |
+| Nội dung report (đã làm gì, bằng chứng) | md | Văn xuôi để reviewer và Orchestrator đọc |
+| Verdict, commit, report_path | SQLite | CLI dùng để chọn lệnh tiếp theo |
+| Gate: mở, đóng, câu trả lời của PO | SQLite | CLI dùng để chặn hoặc cho đi tiếp |
+| Lý do đằng sau quyết định của PO (`decisions.md`) | md | Văn xuôi. Event gate chỉ lưu câu trả lời ngắn |
+| Ticket nào, round mấy, giao cho ai, catalog nào | SQLite | Trạng thái, trước nằm trong `run.json` |
+| `handoff.md` | md, ngắn | Trạng thái đã có ở `team status`. Handoff chỉ còn ghi chú tự do cho session sau |
+| `retro.md` | md | Văn xuôi. Số liệu thì lấy bằng SQL |
+| Glossary, ADR | md, commit vào git | Tài liệu lâu dài của dự án |
+| Status Task, worker còn chạy không | Orca | Không lưu ở đâu khác |
 
-Ví dụ retro:
+CLI cũ parse verdict từ report (`report/verdict.ts`), nên khi report viết sai format thì lệnh bị refuse. Quy tắc trên loại bỏ loại lỗi này.
+
+## Một bảng `event`
+
+| Cột | Kiểu | Ý nghĩa |
+|---|---|---|
+| `seq` | INTEGER PK AUTOINCREMENT | Thứ tự. Có thể có khoảng trống, ví dụ khi một lần ghi trùng `idem_key` bị bỏ qua |
+| `feature` | TEXT | Feature của Run |
+| `run_id` | TEXT | Id Run của Orca, `-` khi chưa có |
+| `type` | TEXT | Một trong các type ở dưới |
+| `v` | INTEGER | Version của shape `data` theo type |
+| `actor` | TEXT | `orchestrator`, `worker` hoặc `po` |
+| `idem_key` | TEXT UNIQUE | Key của bước được ghi. Ghi lại cùng key thì trả lại dòng cũ, không tạo dòng mới |
+| `data` | TEXT (JSON) | Trường theo type |
+| `trace_id` | TEXT | Nối sang telemetry |
+| `at` | TEXT (ISO) | Thời điểm ghi |
+
+Mỗi bước trong chu trình là một type:
+
+| type | Ghi bởi | data | idem_key |
+|---|---|---|---|
+| `run.started` | `team init` | `objective, branch, worktree, base` | `run:<feature>` |
+| `tickets.planned` | PO duyệt gate1 | `tickets[]: {no, slug, path, blocked_by}` | `tickets:<feature>:<gate seq>` |
+| `gate.opened` | `team gate open` | `gate, material` | — |
+| `gate.resolved` | `team gate resolve` | `gate, answer` | — |
+| `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, tier, retry_reason` | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
+| `report.submitted` | worker: `team submit` | `orca_task_id, verdict, commit, report_path` | `report:<orca_task_id>` |
+| `policy.overridden` | `--override --because` | `policy, because, command` | — |
+| `run.closed` | `team close` | `merged, branch_kept` | `close:<feature>` |
+
+## Chu trình đọc gì
+
+| Câu hỏi của CLI | Trả lời từ |
+|---|---|
+| Feature này có Run chưa | `run.started` |
+| Ticket nào còn lại, cái nào bị chặn | `tickets.planned` trừ đi các ticket đã có `report.submitted` với verdict `pass` |
+| Ticket đang ở round mấy | Đếm `task.dispatched` của ticket |
+| Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
+| Lần trước dùng catalog nào | `task.dispatched` trước đó |
+| Còn worker đang chạy không | Orca |
+
+State hiện tại được tính khi đọc: `fold(events)` trong `domain/state.ts`. Một Run chỉ có vài chục event, nên không cần bảng projection.
+
+## Vận hành
+
+- **Vị trí:** `$(git rev-parse --git-common-dir)/team/team.db`. Mọi worktree dùng chung một DB, git không track nó.
+- **Append-only:** trigger chặn `UPDATE` và `DELETE`.
+- **Đồng thời:** WAL, `busy_timeout = 10000`, mỗi lệnh chạy trong một `BEGIN IMMEDIATE`. Hai builder `submit` cùng lúc thì xếp hàng.
+- **Đổi shape của một type:** tăng `v` và thêm upcaster vào `domain/upcast.ts`. Dòng cũ vẫn đọc được mãi.
+- **Thêm bảng:** chỉ khi một lệnh thật cần truy vấn mà `fold` không đáp ứng. Bảng thêm vào là projection, rebuild được từ `event`.
+- **Sandbox của worker:** nếu không ghi được vào `.git` chung, worker báo qua Orca (`worker_done`), và lệnh của Orchestrator ghi event thay.
+
+Ví dụ truy vấn:
 
 ```sql
+-- dòng thời gian của một feature
+SELECT seq, type, json_extract(data, '$.role') AS role, json_extract(data, '$.verdict') AS verdict
+FROM event WHERE feature = 'x' ORDER BY seq;
+
+-- policy nào bị vượt nhiều nhất
 SELECT json_extract(data, '$.policy') AS policy, count(*) FROM event
-WHERE type = 'policy.overridden' GROUP BY 1;   -- policy bị override nhiều → nới nó
+WHERE type = 'policy.overridden' GROUP BY 1 ORDER BY 2 DESC;
 ```
-
-## State là fold của các event
-
-```mermaid
-flowchart LR
-    E1["v1: gate.opened"] --> U["upcast()<br/>v1 → v2 …"]
-    E2["v1: task.dispatched"] --> U
-    E3["v2: report.submitted"] --> U
-    U --> F["fold()"]
-    F --> S["RunState<br/>{stage, gates, tickets, overrides}"]
-    S --> N["nextStep()"]
-```
-
-- Đổi shape của một event: tăng `v` và thêm upcaster vào `domain/upcast.ts`, tại `[type][v cũ]`. Dòng cũ vẫn đọc được mãi. Lỗi kiểu "recorded before the current CLI format" không thể xảy ra nữa.
-- Viết lại cả CLI: bản mới chỉ cần đọc được bảng `event`.
-
-## Lưu ý
-
-- **Sandbox của worker** có thể không được ghi ra ngoài worktree. Thư mục `.git` chung thường ghi được, vì worker vẫn commit. Nếu sandbox chặn, worker báo qua Orca (`worker_done`), và lệnh của Orchestrator ghi event thay.
-- **Lưu vết trong git:** nếu cần, export ra markdown hoặc jsonl khi close. Không commit file `.db`.
