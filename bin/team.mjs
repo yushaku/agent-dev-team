@@ -60,7 +60,7 @@ var scriptHooks = (worktree) => ({
 // adapters/orca-cli.ts
 var notWired = (call) => new Error(`orca adapter: ${call} is not wired yet`);
 var orcaCli = {
-  runFor: () => Promise.resolve(void 0),
+  createRun: () => Promise.reject(notWired("createRun")),
   tasks: () => Promise.resolve([]),
   ensureTask: () => Promise.reject(notWired("ensureTask")),
   dispatch: () => Promise.reject(notWired("dispatch"))
@@ -2552,19 +2552,22 @@ var field = (event, key) => {
 };
 
 // domain/state.ts
-var emptyState = (feature, runId) => ({
+var emptyState = (feature) => ({
   feature,
-  runId,
+  runId: "-",
   stage: "planning",
   gates: {},
   tickets: {},
   overrides: []
 });
-function fold(feature, runId, events) {
-  return events.reduce(apply, emptyState(feature, runId));
+function fold(feature, events) {
+  return events.reduce(apply, emptyState(feature));
 }
 function apply(state, event) {
   switch (event.type) {
+    case "run.started": {
+      return { ...state, runId: event.runId };
+    }
     case "gate.opened": {
       return { ...state, gates: { ...state.gates, [field(event, "gate")]: "open" } };
     }
@@ -2587,32 +2590,30 @@ function apply(state, event) {
 import { join } from "node:path";
 async function resolveContext(deps2, feature) {
   const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  const runId = await deps2.orca.runFor(worktree) ?? "-";
   return {
     worktree,
     storePath: join(commonDir, "team", "team.db"),
     branch,
-    feature: feature ?? deps2.featureFromEnv ?? (branch.split("/").pop() || branch),
-    runId
+    feature: feature ?? deps2.featureFromEnv ?? (branch.split("/").pop() || branch)
   };
 }
 
 // shell/executor.ts
-async function applyEffects(deps2, context, effects) {
+async function applyEffects(deps2, context, runId, effects) {
   const made = /* @__PURE__ */ new Map();
   await effects.reduce(async (previous, effect) => {
     await previous;
-    await applyOne(deps2, context, effect, made);
+    await applyOne(deps2, context, runId, effect, made);
   }, Promise.resolve());
 }
-async function applyOne(deps2, context, effect, made) {
+async function applyOne(deps2, context, runId, effect, made) {
   switch (effect.kind) {
     case "git.ensureBranch": {
       await deps2.git.ensureBranch(context.worktree, effect.branch);
       return;
     }
     case "orca.ensureTask": {
-      made.set(effect.key, await deps2.orca.ensureTask(context.runId, effect.key, effect.role, effect.ticket));
+      made.set(effect.key, await deps2.orca.ensureTask(runId, effect.key, effect.role, effect.ticket));
       return;
     }
     case "orca.dispatch": {
@@ -2620,7 +2621,7 @@ async function applyOne(deps2, context, effect, made) {
       if (!taskId) {
         throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
       }
-      await deps2.orca.dispatch(context.runId, taskId, effect.catalog);
+      await deps2.orca.dispatch(runId, taskId, effect.catalog);
     }
   }
 }
@@ -2644,9 +2645,9 @@ async function withSnapshot(deps2, feature, work) {
   const store = deps2.openStore(context.storePath);
   try {
     return await store.transaction(async (tx) => {
-      const [tasks, config] = await Promise.all([context.runId === "-" ? [] : deps2.orca.tasks(context.runId), deps2.config.load(context.worktree)]);
       const events = tx.read(context.feature);
-      const state = fold(context.feature, context.runId, events);
+      const state = fold(context.feature, events);
+      const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.worktree)]);
       return work({ context, snapshot: { state, events, tasks, branch: context.branch, config }, tx });
     });
   } finally {
@@ -2668,18 +2669,18 @@ function runCommand2(deps2, useCase, input, options2) {
       if (decision.kind === "refusal") {
         return refused(deps2, decision.message, decision.fix);
       }
-      await applyEffects(deps2, context, decision.effects);
+      await applyEffects(deps2, context, snapshot.state.runId, decision.effects);
       const traceId = deps2.telemetry.traceId();
       const toRecord = [
         ...decision.events,
-        ...verdict.overridden.map((policy) => overrideEvent(context, useCase.name, policy, overrides.get(policy) ?? ""))
+        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
       ].map((event) => traceId ? { ...event, traceId } : event);
       const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
       if (malformed.length > 0) {
         throw new Error(`event shape: ${malformed.join(", ")}`);
       }
       const recorded = tx.append(toRecord);
-      const after = fold(context.feature, context.runId, tx.read(context.feature));
+      const after = fold(context.feature, tx.read(context.feature));
       return { context, snapshot, recorded, after, warnings: verdict.warnings };
     });
     if (typeof outcome === "number") {
@@ -2696,11 +2697,11 @@ function refused(deps2, message, fix) {
 `);
   return 1;
 }
-var overrideEvent = (context, command, policy, because) => ({
+var overrideEvent = (context, runId, command, policy, because) => ({
   type: "policy.overridden",
   v: 1,
   feature: context.feature,
-  runId: context.runId,
+  runId,
   actor: "orchestrator",
   data: { policy, because, command }
 });

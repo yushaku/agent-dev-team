@@ -6,22 +6,22 @@ import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
 
 /** In order: a later effect may name an earlier one's `key`. */
-export async function applyEffects(deps: Deps, context: Context, effects: readonly Effect[]): Promise<void> {
+export async function applyEffects(deps: Deps, context: Context, runId: string, effects: readonly Effect[]): Promise<void> {
   const made = new Map<string, string>();
   await effects.reduce(async (previous, effect) => {
     await previous;
-    await applyOne(deps, context, effect, made);
+    await applyOne(deps, context, runId, effect, made);
   }, Promise.resolve());
 }
 
-async function applyOne(deps: Deps, context: Context, effect: Effect, made: Map<string, string>): Promise<void> {
+async function applyOne(deps: Deps, context: Context, runId: string, effect: Effect, made: Map<string, string>): Promise<void> {
   switch (effect.kind) {
     case 'git.ensureBranch': {
       await deps.git.ensureBranch(context.worktree, effect.branch);
       return;
     }
     case 'orca.ensureTask': {
-      made.set(effect.key, await deps.orca.ensureTask(context.runId, effect.key, effect.role, effect.ticket));
+      made.set(effect.key, await deps.orca.ensureTask(runId, effect.key, effect.role, effect.ticket));
       return;
     }
     case 'orca.dispatch': {
@@ -29,7 +29,7 @@ async function applyOne(deps: Deps, context: Context, effect: Effect, made: Map<
       if (!taskId) {
         throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
       }
-      await deps.orca.dispatch(context.runId, taskId, effect.catalog);
+      await deps.orca.dispatch(runId, taskId, effect.catalog);
     }
   }
 }

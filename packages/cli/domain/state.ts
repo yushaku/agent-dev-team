@@ -14,22 +14,25 @@ export type RunState = {
   readonly overrides: readonly string[];
 };
 
-const emptyState = (feature: string, runId: string): RunState => ({
+const emptyState = (feature: string): RunState => ({
   feature,
-  runId,
+  runId: '-',
   stage: 'planning',
   gates: {},
   tickets: {},
   overrides: [],
 });
 
-/** Events in `seq` order, already upcast. */
-export function fold(feature: string, runId: string, events: readonly TeamEvent[]): RunState {
-  return events.reduce(apply, emptyState(feature, runId));
+/** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
+export function fold(feature: string, events: readonly TeamEvent[]): RunState {
+  return events.reduce(apply, emptyState(feature));
 }
 
 function apply(state: RunState, event: TeamEvent): RunState {
   switch (event.type) {
+    case 'run.started': {
+      return { ...state, runId: event.runId };
+    }
     case 'gate.opened': {
       return { ...state, gates: { ...state.gates, [field(event, 'gate')]: 'open' } };
     }

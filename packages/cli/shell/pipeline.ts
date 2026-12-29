@@ -26,9 +26,9 @@ async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (l
   const store = deps.openStore(context.storePath);
   try {
     return await store.transaction(async (tx) => {
-      const [tasks, config] = await Promise.all([context.runId === '-' ? [] : deps.orca.tasks(context.runId), deps.config.load(context.worktree)]);
       const events = tx.read(context.feature);
-      const state = fold(context.feature, context.runId, events);
+      const state = fold(context.feature, events);
+      const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.worktree)]);
       return work({ context, snapshot: { state, events, tasks, branch: context.branch, config }, tx });
     });
   } finally {
@@ -53,11 +53,11 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       if (decision.kind === 'refusal') {
         return refused(deps, decision.message, decision.fix);
       }
-      await applyEffects(deps, context, decision.effects);
+      await applyEffects(deps, context, snapshot.state.runId, decision.effects);
       const traceId = deps.telemetry.traceId();
       const toRecord = [
         ...decision.events,
-        ...verdict.overridden.map((policy) => overrideEvent(context, useCase.name, policy, overrides.get(policy) ?? '')),
+        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
       ].map((event) => (traceId ? { ...event, traceId } : event));
       // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
       const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
@@ -65,7 +65,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
         throw new Error(`event shape: ${malformed.join(', ')}`);
       }
       const recorded = tx.append(toRecord);
-      const after = fold(context.feature, context.runId, tx.read(context.feature));
+      const after = fold(context.feature, tx.read(context.feature));
       return { context, snapshot, recorded, after, warnings: verdict.warnings };
     });
     if (typeof outcome === 'number') {
@@ -82,11 +82,11 @@ function refused(deps: Deps, message: string, fix: string): number {
   return 1;
 }
 
-const overrideEvent = (context: Context, command: string, policy: string, because: string): NewEvent => ({
+const overrideEvent = (context: Context, runId: string, command: string, policy: string, because: string): NewEvent => ({
   type: 'policy.overridden',
   v: 1,
   feature: context.feature,
-  runId: context.runId,
+  runId,
   actor: 'orchestrator',
   data: { policy, because, command },
 });
