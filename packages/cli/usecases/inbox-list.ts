@@ -10,6 +10,6 @@ export const inboxLines = (items: readonly InboxItem[]): string =>
         .map(
           ({ key, count, state, feature, problem, proposal, sources }) =>
             `${key} (${String(count)}) ${state}${feature ? `: ${feature}` : ''}\n  problem: ${problem}\n  proposal: ${proposal}\n` +
-            `  from: ${[...new Set(sources.map((source) => `${source.project} (${source.feature})`))].join(', ')}\n`,
+            `  from: ${[...new Set(sources.map((source) => `${source.project} (${source.feature}, ${source.run_id})`))].join(', ')}\n`,
         )
         .join('');

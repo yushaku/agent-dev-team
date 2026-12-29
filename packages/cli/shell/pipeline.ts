@@ -19,7 +19,7 @@ import { type Context, resolveFeature, resolvePlace } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
 import { applyAfter, applyEffects, notify, traced } from './executor.ts';
-import { withInboxStore } from './inbox-store.ts';
+import { inboxConfig, withInboxStore } from './inbox-store.ts';
 import { integrateDue } from './integrate.ts';
 
 export type RunOptions = {
@@ -131,20 +131,26 @@ export function readInbox(deps: Deps): Promise<readonly InboxItem[]> {
 
 /** A write that belongs to no Run, so no policy and no next list. Exit code: 0 done, 1 refused. */
 export function runInbox(deps: Deps, name: string, decide: (items: readonly InboxItem[]) => Decision): Promise<number> {
-  return deps.telemetry.span(`team.${name}`, {}, () =>
-    withInboxStore(deps, (store) => {
+  return deps.telemetry.span(`team.${name}`, {}, async () => {
+    const config = await inboxConfig(deps);
+    const recorded = await withInboxStore(deps, (store) => {
       const decision = decide(itemsOf(deps, store));
       if (decision.kind === 'refusal') {
         return refused(deps, decision.message, decision.fix);
       }
       const events = traced(deps, decision.record(new Map()));
       assertShape(events);
-      for (const event of store.append(events).recorded) {
-        deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
-      }
-      return 0;
-    }),
-  );
+      return store.append(events).recorded;
+    });
+    if (typeof recorded === 'number') {
+      return recorded;
+    }
+    for (const event of recorded) {
+      deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
+    }
+    await notify(deps, { mainCheckout: deps.teamHome }, config, recorded);
+    return 0;
+  });
 }
 
 /** Exit code: 0 done, 1 refused. */

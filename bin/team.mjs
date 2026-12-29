@@ -11049,7 +11049,7 @@ var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md
 function readTickets(flags) {
   const tickets = [];
   for (const flag2 of flags) {
-    const { path, no, slug: slug3, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
+    const { path, no, slug, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
     if (!path) {
       return {
         message: `--ticket "${flag2}" does not name a NN-slug.md file`,
@@ -11061,7 +11061,7 @@ function readTickets(flags) {
       return { message: `ticket ${no} is given twice: ${same.path} and ${path}`, fix: "give each ticket its own number and one --ticket" };
     }
     const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
-    tickets.push({ no: Number(no), slug: slug3, path, blocked_by });
+    tickets.push({ no: Number(no), slug, path, blocked_by });
   }
   const numbers = new Set(tickets.map(({ no }) => no));
   const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
@@ -11125,14 +11125,16 @@ var gateResolve = {
   }
 };
 
+// domain/slug.ts
+var isSlug = (text4) => /^[a-z0-9][a-z0-9-]*$/.test(text4);
+
 // usecases/init.ts
-var slug = /^[a-z0-9][a-z0-9-]*$/;
 var init = {
   name: "init",
   policies: [],
   startsRun: true,
   decide: ({ state, worktree, config }, input) => {
-    if (!slug.test(input.feature)) {
+    if (!isSlug(input.feature)) {
       return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');
     }
     if (state.runId !== "-") {
@@ -11168,12 +11170,12 @@ var inboxLines = (items) => items.length === 0 ? "inbox is empty\n" : items.map(
   ({ key, count: count2, state, feature, problem, proposal, sources }) => `${key} (${String(count2)}) ${state}${feature ? `: ${feature}` : ""}
   problem: ${problem}
   proposal: ${proposal}
-  from: ${[...new Set(sources.map((source) => `${source.project} (${source.feature})`))].join(", ")}
+  from: ${[...new Set(sources.map((source) => `${source.project} (${source.feature}, ${source.run_id})`))].join(", ")}
 `
 ).join("");
 
 // domain/inbox.ts
-var inboxFeature = "inbox";
+var inboxFeature = "@inbox";
 var isFeedback = (event) => event.type === "feedback.received" || event.type === "retro.finding" && field(event, "scope") === "team";
 function inboxItems(events, closed, teamHome2) {
   const triaged = new Map(events.filter(({ type }) => type === "feedback.triaged").map((event) => [field(event, "key"), field(event, "feature")]));
@@ -11208,8 +11210,11 @@ function inboxTriage(items, { key, feature, decline, because }) {
   if (!items.some((item) => item.key === key)) {
     return refuse(`no feedback "${key}"`, "team inbox lists the keys");
   }
-  if (decline === Boolean(feature)) {
+  if (decline === (feature !== void 0)) {
     return refuse("give either --feature or --decline", `team inbox triage ${key} --feature <f>, or --decline --because "<why>"`);
+  }
+  if (feature !== void 0 && !isSlug(feature)) {
+    return refuse(`feature "${feature}" is not a slug`, `lowercase letters, digits and dashes: team inbox triage ${key} --feature csv-export`);
   }
   if (decline && !because?.trim()) {
     return refuse("--decline needs --because", `team inbox triage ${key} --decline --because "<why>"`);
@@ -11267,7 +11272,6 @@ var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.
 
 // usecases/retro-add.ts
 var scopes = /* @__PURE__ */ new Set(["team", "project"]);
-var slug2 = /^[a-z0-9][a-z0-9-]*$/;
 var retroAdd = {
   name: "retro add",
   policies: [],
@@ -11275,7 +11279,7 @@ var retroAdd = {
     if (!scopes.has(scope)) {
       return refuse(`no scope "${scope}"`, "--scope team or --scope project");
     }
-    if (!slug2.test(key)) {
+    if (!isSlug(key)) {
       return refuse(`key "${key}" is not a slug`, "lowercase letters, digits and dashes: --key slow-gate");
     }
     const empty = Object.entries({ problem, evidence, proposal }).find(([, text4]) => !text4.trim());
@@ -11449,8 +11453,16 @@ var kindOf = (value) => {
   const kind = typeof value;
   return kind === "string" || kind === "number" || kind === "boolean" ? kind : "other";
 };
+var rules = {
+  "feedback.received": ({ source }) => ["project", "feature", "run_id"].filter((name) => typeof source?.[name] !== "string").map((name) => `source.${name}: string`),
+  "feedback.triaged": ({ feature, because }) => {
+    const given = [feature, because].filter((value) => value !== void 0);
+    return given.length === 1 && typeof given[0] === "string" ? [] : ["exactly one of feature, because: string"];
+  }
+};
 function shapeErrors(event) {
-  return Object.entries(required[event.type]).filter(([name, kind]) => kindOf(event.data[name]) !== kind).map(([name, kind]) => `${name}: ${kind}`);
+  const missing = Object.entries(required[event.type]).filter(([name, kind]) => kindOf(event.data[name]) !== kind).map(([name, kind]) => `${name}: ${kind}`);
+  return [...missing, ...rules[event.type]?.(event.data) ?? []];
 }
 function assertShape(events) {
   const malformed = events.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
@@ -11555,6 +11567,14 @@ async function workOf2(git, cwd, tip, state, ticket, worktrees) {
 
 // shell/inbox-store.ts
 import { join as join4 } from "node:path";
+async function inboxConfig(deps2) {
+  try {
+    return await deps2.config.load(deps2.teamHome);
+  } catch (error) {
+    const why = error.message.replaceAll(/\s+/g, " ");
+    throw new Error(`${why}; fix: set AGENT_TEAM_HOME to the team repo and repair its .team/config.yaml`, { cause: error });
+  }
+}
 async function withInboxStore(deps2, work) {
   const path = join4(deps2.teamHome, ".team", "team.db");
   try {
@@ -11654,7 +11674,9 @@ async function applyOneAfter(deps2, effect) {
       await deps2.orca.workerDone(effect.done);
     } else {
       assertShape([effect.event]);
-      await withInboxStore(deps2, (store) => store.append(traced(deps2, [effect.event])));
+      const config = await inboxConfig(deps2);
+      const { recorded } = await withInboxStore(deps2, (store) => store.append(traced(deps2, [effect.event])));
+      await notify(deps2, { mainCheckout: deps2.teamHome }, config, recorded);
     }
   } catch (error) {
     throw new Error(`${failed} (${error.message})`, { cause: error });
@@ -11793,23 +11815,27 @@ function readInbox(deps2) {
   return deps2.telemetry.span("team.inbox", {}, () => withInboxStore(deps2, (store) => itemsOf(deps2, store)));
 }
 function runInbox(deps2, name, decide) {
-  return deps2.telemetry.span(
-    `team.${name}`,
-    {},
-    () => withInboxStore(deps2, (store) => {
+  return deps2.telemetry.span(`team.${name}`, {}, async () => {
+    const config = await inboxConfig(deps2);
+    const recorded = await withInboxStore(deps2, (store) => {
       const decision = decide(itemsOf(deps2, store));
       if (decision.kind === "refusal") {
         return refused(deps2, decision.message, decision.fix);
       }
       const events = traced(deps2, decision.record(/* @__PURE__ */ new Map()));
       assertShape(events);
-      for (const event of store.append(events).recorded) {
-        deps2.io.out(`recorded ${event.type} #${String(event.seq)}
+      return store.append(events).recorded;
+    });
+    if (typeof recorded === "number") {
+      return recorded;
+    }
+    for (const event of recorded) {
+      deps2.io.out(`recorded ${event.type} #${String(event.seq)}
 `);
-      }
-      return 0;
-    })
-  );
+    }
+    await notify(deps2, { mainCheckout: deps2.teamHome }, config, recorded);
+    return 0;
+  });
 }
 function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();

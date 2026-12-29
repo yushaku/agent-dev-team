@@ -1,6 +1,7 @@
 // `team retro add`: one finding of a Run's retro, as an event. It changes nothing of the Run, so a closed one takes it too.
 import { inboxFeature } from '../domain/inbox.ts';
 import { type AfterEffect, plan, refuse } from '../domain/plan.ts';
+import { isSlug } from '../domain/slug.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type RetroAddInput = {
@@ -12,7 +13,6 @@ export type RetroAddInput = {
 };
 
 const scopes = new Set(['team', 'project']);
-const slug = /^[a-z0-9][a-z0-9-]*$/;
 
 export const retroAdd: UseCase<RetroAddInput> = {
   name: 'retro add',
@@ -21,7 +21,7 @@ export const retroAdd: UseCase<RetroAddInput> = {
     if (!scopes.has(scope)) {
       return refuse(`no scope "${scope}"`, '--scope team or --scope project');
     }
-    if (!slug.test(key)) {
+    if (!isSlug(key)) {
       return refuse(`key "${key}" is not a slug`, 'lowercase letters, digits and dashes: --key slow-gate');
     }
     const empty = Object.entries({ problem, evidence, proposal }).find(([, text]) => !text.trim());

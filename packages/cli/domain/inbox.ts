@@ -1,8 +1,8 @@
 // The team repo's inbox, folded from its store: team-scoped findings of every project, grouped by key.
 import { field, type TeamEvent } from './events.ts';
 
-/** The feature feedback is recorded under: it belongs to no Run. */
-export const inboxFeature = 'inbox';
+/** The feature feedback is recorded under. It belongs to no Run, and `@` keeps it from being a slug: no Run can take this name. */
+export const inboxFeature = '@inbox';
 
 type Source = { readonly project: string; readonly feature: string; readonly run_id: string };
 

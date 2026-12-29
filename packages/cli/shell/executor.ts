@@ -5,7 +5,7 @@ import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { type AfterEffect, type Effect, type Made, type PlannedLaunch, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
-import { withInboxStore } from './inbox-store.ts';
+import { inboxConfig, withInboxStore } from './inbox-store.ts';
 
 /** Every recorded event names the trace of the command that recorded it. */
 export function traced(deps: Deps, events: readonly NewEvent[]): readonly NewEvent[] {
@@ -95,15 +95,17 @@ async function applyOneAfter(deps: Deps, effect: AfterEffect): Promise<void> {
       await deps.orca.workerDone(effect.done);
     } else {
       assertShape([effect.event]);
-      await withInboxStore(deps, (store) => store.append(traced(deps, [effect.event])));
+      const config = await inboxConfig(deps);
+      const { recorded } = await withInboxStore(deps, (store) => store.append(traced(deps, [effect.event])));
+      await notify(deps, { mainCheckout: deps.teamHome }, config, recorded);
     }
   } catch (error) {
     throw new Error(`${failed} (${(error as Error).message})`, { cause: error });
   }
 }
 
-/** After the commit, from the main checkout: `.team/scripts/` is only there. A failing hook is reported, never undoes the command. */
-export async function notify(deps: Deps, context: Context, config: ProjectConfig, events: readonly TeamEvent[]): Promise<void> {
+/** After the commit, from the main checkout of the store that took the events: `.team/scripts/` is only there. A failing hook is reported, never undoes the command. */
+export async function notify(deps: Deps, context: Pick<Context, 'mainCheckout'>, config: ProjectConfig, events: readonly TeamEvent[]): Promise<void> {
   const runner = deps.hooks(context.mainCheckout);
   const calls = events.flatMap((event) => (config.hooks[event.type] ?? []).map((hook) => ({ hook, event })));
   await calls.reduce(async (previous, { hook, event }) => {

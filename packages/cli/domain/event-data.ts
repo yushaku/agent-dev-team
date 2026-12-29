@@ -39,11 +39,24 @@ const kindOf = (value: unknown): Kind | 'other' => {
   return kind === 'string' || kind === 'number' || kind === 'boolean' ? kind : 'other';
 };
 
+/** What the kinds of the top-level fields cannot say. */
+const rules: Partial<Record<EventType, (data: NewEvent['data']) => string[]>> = {
+  'feedback.received': ({ source }) =>
+    ['project', 'feature', 'run_id']
+      .filter((name) => typeof (source as Record<string, unknown> | undefined)?.[name] !== 'string')
+      .map((name) => `source.${name}: string`),
+  'feedback.triaged': ({ feature, because }) => {
+    const given = [feature, because].filter((value) => value !== undefined);
+    return given.length === 1 && typeof given[0] === 'string' ? [] : ['exactly one of feature, because: string'];
+  },
+};
+
 /** `field: expected kind` for each required field that is missing or of another kind; empty when the event is well formed. */
 function shapeErrors(event: NewEvent): string[] {
-  return Object.entries(required[event.type])
+  const missing = Object.entries(required[event.type])
     .filter(([name, kind]) => kindOf(event.data[name]) !== kind)
     .map(([name, kind]) => `${name}: ${kind}`);
+  return [...missing, ...(rules[event.type]?.(event.data) ?? [])];
 }
 
 /** A malformed event is a bug in `team`, not the caller's mistake: fail before anything is recorded. */
