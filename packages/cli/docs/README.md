@@ -8,6 +8,7 @@ Tài liệu thiết kế của `packages/cli`: vì sao viết lại, kiến trú
 | [architecture.md](architecture.md) | Các lớp, luồng một lệnh, luật import, bố cục thư mục |
 | [data.md](data.md) | Thiết kế DB: bảng `event`, các event type, md hay SQLite |
 | [db/](db/) | Sơ đồ DB (archify). Nguồn là `event-db.archify.json`; sửa nguồn rồi tạo lại `event-db.html` và `event-db.svg` (lệnh ở dưới) |
+| [orca-contract.md](orca-contract.md) | Lệnh Orca `team` dùng, những gì đã kiểm chứng bằng spike và hệ quả cho thiết kế |
 | [policies.md](policies.md) | Policy thay cho refusal: warn, deny, override |
 | [lifecycle.md](lifecycle.md) | Vòng đời Run và `team next` |
 | [extensions.md](extensions.md) | Role và hook bằng config, tracker, script dự án, OpenTelemetry |

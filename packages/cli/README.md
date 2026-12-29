@@ -21,7 +21,7 @@
 - **The CLI decides only on events, never on Markdown.** What a command needs (verdict, commit, report path, ticket list) arrives through flags and is recorded; specs, tickets and report bodies stay `.md` for people and agents to read. `docs/data.md` has the split and every event type.
 - **Events are append-only** (SQLite triggers refuse UPDATE and DELETE). A new shape bumps `v` and adds an upcaster in `domain/upcast.ts`; old rows stay readable forever. The `event` table is the contract a rewrite keeps.
 - **The store lives in the shared git dir** (`$(git rev-parse --git-common-dir)/team/team.db`): every worktree reaches it, git never tracks it.
-- **No session state.** `shell/context.ts` works out worktree, feature and Run on every call; the Orca adapter binds itself when Orca needs it.
+- **No session state.** `shell/context.ts` works out worktree and feature on every call; the Run comes from the feature's `run.started` event. Every Orca call passes `--run` and never `run-use`. What Orca does and returns: `docs/orca-contract.md`; rerun its spike before changing `adapters/orca-cli.ts`.
 - **Policy, not refusal.** Order and choice rules are `Policy` with `warn`; `deny` only where going on corrupts the Run or a worktree, and `--override <id> --because` records `policy.overridden`. A project sets severities in `.team/config.yaml` (`policies:`).
 - **Effects are idempotent** by `key`: applying a Plan twice reuses what the first made.
 - **Integrations are hooks** on events (`hooks:` in config): the tracker, PR drafts and `.team/scripts/*` run after the commit; a failing hook is reported, never undoes the command.
