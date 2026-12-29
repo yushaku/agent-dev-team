@@ -8,8 +8,8 @@ import { eventTypes } from '../domain/events.ts';
 import type { ConfigSource } from '../ports/config-source.ts';
 
 export const configFile: ConfigSource = {
-  load: async (worktree) => {
-    const file = join(worktree, '.team', 'config.yaml');
+  load: async (mainCheckout) => {
+    const file = join(mainCheckout, '.team', 'config.yaml');
     try {
       return toConfig(parse(await readFile(file, 'utf8')));
     } catch (error) {
@@ -26,14 +26,23 @@ function toConfig(source: unknown): ProjectConfig {
   const models = mapping(root.models, 'models');
   const everyEntry = entries(models.catalog, 'models.catalog', catalogEntry);
   const isEnabled = (alias: string): boolean => everyEntry[alias].enabled;
-  /** Disabled aliases are dropped, unknown ones are a mistake. */
+  /** Unknown aliases are a mistake; disabled ones stay until the end, so `prefer` is checked against the tier as written. */
   const aliases = (value: unknown, key: string): string[] => {
     const listed = texts(value, key);
     const unknown = listed.find((alias) => !Object.hasOwn(everyEntry, alias));
     if (unknown !== undefined) {
       throw new Error(`${key}: "${unknown}" is not in models.catalog`);
     }
-    return listed.filter(isEnabled);
+    return listed;
+  };
+  const tiers: ProjectConfig['tiers'] = { ...defaultConfig.tiers, ...entries(models.tiers, 'models.tiers', aliases, tierNames) };
+  const role = (value: unknown, key: string, id: string): RoleSpec => {
+    const spec = roleSpec(value, key, defaultConfig.roles[id], aliases);
+    const outside = spec.prefer?.find((alias) => !tiers[spec.tier].includes(alias));
+    if (outside !== undefined) {
+      throw new Error(`${key}.prefer: "${outside}" is not in models.tiers.${spec.tier}, the tier of role ${id}`);
+    }
+    return { ...spec, ...(spec.prefer && { prefer: spec.prefer.filter(isEnabled) }) };
   };
   return {
     base: text(mapping(root.branches, 'branches').base, 'branches.base') ?? defaultConfig.base,
@@ -42,11 +51,8 @@ function toConfig(source: unknown): ProjectConfig {
         .filter(([alias]) => isEnabled(alias))
         .map(([alias, { entry }]) => [alias, entry]),
     ),
-    tiers: { ...defaultConfig.tiers, ...entries(models.tiers, 'models.tiers', aliases, tierNames) },
-    roles: {
-      ...defaultConfig.roles,
-      ...entries(models.roles, 'models.roles', (value, key, role) => roleSpec(value, key, defaultConfig.roles[role], aliases)),
-    },
+    tiers: { fast: tiers.fast.filter(isEnabled), work: tiers.work.filter(isEnabled), top: tiers.top.filter(isEnabled) },
+    roles: { ...defaultConfig.roles, ...entries(models.roles, 'models.roles', role) },
     policies: entries(root.policies, 'policies', (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, 'hooks', texts, eventTypes),
   };

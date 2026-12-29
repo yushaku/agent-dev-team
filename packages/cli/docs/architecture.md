@@ -99,7 +99,7 @@ flowchart LR
 
 Mỗi effect có `key` mô tả thứ nó tạo, ví dụ `task:<feature>:<ticket>:<role>:<round>`. Adapter dùng lại thứ đã tồn tại có cùng key. Vì vậy chạy lại sau lỗi là an toàn, và `init --branch` dùng lại branch có sẵn thay vì tạo `-2`.
 
-Chỗ mơ hồ được giải bằng quy tắc có thứ tự, không refuse. Ví dụ chọn alias (`domain/pick-alias.ts`): `--catalog`, rồi alias đầu tiên của tier (`--tier`, hoặc tier mặc định của role), ưu tiên `prefer` của role. Lệnh in ra lựa chọn đã dùng.
+Chỗ mơ hồ được giải bằng quy tắc có thứ tự, không refuse. Ví dụ chọn alias (`domain/pick-alias.ts`): `--catalog`, rồi alias đầu tiên của tier (ưu tiên `prefer` của role). Tier là `--tier`, rồi tier mặc định của role, rồi tier đầu tiên có alias theo thứ tự `work`, `top`, `fast`. Riêng `--tier` chỉ vào tier rỗng thì refuse, vì đó là lựa chọn rõ ràng của người gọi. Lệnh in ra lựa chọn đã dùng.
 
 ## Bố cục
 

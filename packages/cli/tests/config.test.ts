@@ -5,8 +5,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { configFile } from '../adapters/config-file.ts';
+import { exec } from '../adapters/exec.ts';
+import { gitCli } from '../adapters/git-cli.ts';
+import { noTracker, scriptHooks } from '../adapters/integrations.ts';
+import { orcaCli } from '../adapters/orca-cli.ts';
+import { openSqliteStore } from '../adapters/sqlite-store.ts';
+import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
 import { pickAlias } from '../domain/pick-alias.ts';
+import type { Deps } from '../shell/deps.ts';
+import { runQuery } from '../shell/pipeline.ts';
+
+const deps: Omit<Deps, 'cwd'> = {
+  featureFromEnv: undefined,
+  git: gitCli,
+  orca: orcaCli('orca-is-not-called'),
+  config: configFile,
+  telemetry: noopTelemetry,
+  tracker: noTracker,
+  hooks: scriptHooks,
+  openStore: openSqliteStore,
+  io: { out: String, err: String },
+};
 
 /** Loads a worktree whose config holds `yaml`; without it the worktree has no config. */
 async function load(yaml?: string): Promise<ProjectConfig> {
@@ -33,7 +53,7 @@ models:
     deep: {agent: claude, model: m2}
   tiers:
     fast: [gone, quick, plain]
-    work: [quick, plain, deep]
+    work: [gone, quick, plain, deep]
     top: [deep]
   roles:
     builder: {prefer: [gone, plain]}
@@ -83,6 +103,10 @@ void test('a malformed file is an error with its path and key', async () => {
     ['models: {tiers: {huge: []}}', /models\.tiers\.huge: unknown, expected one of fast, work, top/],
     ['models: {tiers: {work: a}}', /models\.tiers\.work: expected a list of strings/],
     ['models: {roles: {builder: {prefer: [b]}}}', /models\.roles\.builder\.prefer: "b" is not in models\.catalog/],
+    [
+      'models: {catalog: {a: {agent: pi}, b: {agent: pi}}, tiers: {work: [a], top: [b]}, roles: {builder: {prefer: [b]}}}',
+      /models\.roles\.builder\.prefer: "b" is not in models\.tiers\.work, the tier of role builder/,
+    ],
     ['models: {roles: {qc: {reviews: builder}}}', /models\.roles\.qc\.tier: expected one of fast, work, top/],
     ['policies: {gate-open-once: maybe}', /policies\.gate-open-once: expected one of warn, deny, off/],
     ['hooks: {run.done: [pr.draft]}', /hooks\.run\.done: unknown, expected one of run\.started/],
@@ -104,8 +128,14 @@ void test('pickAlias: --catalog, then prefer, then the order of the tier', async
     const picked = pickAlias(config, role, flags);
     return 'alias' in picked ? picked.alias : picked.message;
   };
-  assert.deepEqual(pickAlias(config, 'builder', { catalog: 'quick', tier: 'top' }), { alias: 'quick', agent: 'codex', model: 'm1', effort: 'low' });
-  assert.deepEqual(pickAlias(config, 'builder'), { alias: 'plain', agent: 'pi' });
+  assert.deepEqual(pickAlias(config, 'builder', { catalog: 'quick', tier: 'top' }), {
+    alias: 'quick',
+    agent: 'codex',
+    model: 'm1',
+    effort: 'low',
+    fallback: false,
+  });
+  assert.deepEqual(pickAlias(config, 'builder'), { alias: 'plain', agent: 'pi', tier: 'work', fallback: false });
   assert.equal(alias('builder', { tier: 'fast' }), 'plain');
   assert.equal(alias('builder', { tier: 'top' }), 'deep', 'prefer outside the tier is skipped');
   assert.equal(alias('support-engineer'), 'quick');
@@ -123,8 +153,43 @@ void test('pickAlias: what cannot be picked comes with its fix', async () => {
     message: 'role "designer" is unknown',
     fix: 'use one of: builder, reviewer, support-engineer, qc, or add it under models.roles in .team/config.yaml',
   });
-  assert.deepEqual(pickAlias(defaultConfig, 'builder'), {
-    message: 'tier "work" has no enabled catalog alias for builder',
-    fix: 'add one to models.tiers.work in .team/config.yaml, or pass --tier or --catalog',
+  assert.deepEqual(pickAlias(defaultConfig, 'reviewer'), {
+    message: 'no tier has an enabled catalog alias',
+    fix: 'add one to models.tiers.top in .team/config.yaml, or pass --catalog',
   });
+});
+
+void test('pickAlias: an empty default tier falls back to work, top, fast; an empty --tier is refused', () => {
+  const entry = { agent: 'pi' };
+  const config = (tiers: Partial<ProjectConfig['tiers']>): ProjectConfig => ({
+    ...defaultConfig,
+    catalog: { f: entry, w: entry, t: entry },
+    tiers: { ...defaultConfig.tiers, ...tiers },
+  });
+  const fellBack = (alias: string, tier: string) => ({ alias, ...entry, tier, fallback: true });
+  assert.deepEqual(pickAlias(config({ fast: ['f'], work: ['w'] }), 'reviewer'), fellBack('w', 'work'));
+  assert.deepEqual(pickAlias(config({ fast: ['f'], top: ['t'] }), 'builder'), fellBack('t', 'top'));
+  assert.deepEqual(pickAlias(config({ fast: ['f'] }), 'builder'), fellBack('f', 'fast'));
+  assert.deepEqual(pickAlias(config({ fast: ['f'] }), 'builder', { tier: 'work' }), {
+    message: 'tier "work" has no enabled catalog alias',
+    fix: 'add one to models.tiers.work in .team/config.yaml, or leave out --tier',
+  });
+});
+
+void test('a linked worktree uses the config of the main checkout', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'team-worktree-'));
+  try {
+    const main = join(root, 'main');
+    const linked = join(root, 'linked');
+    await mkdir(join(main, '.team'), { recursive: true });
+    await writeFile(join(main, '.team', 'config.yaml'), 'branches: {base: develop}');
+    await exec('git', ['init', '-q'], main);
+    await exec('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'i'], main);
+    await exec('git', ['worktree', 'add', '-q', '-b', 'feat/x', linked], main);
+    const base = (cwd: string) => runQuery({ ...deps, cwd }, 'test', ({ config }) => config.base, {});
+    assert.equal(await base(main), 'develop');
+    assert.equal(await base(linked), 'develop');
+  } finally {
+    await rm(root, { recursive: true });
+  }
 });

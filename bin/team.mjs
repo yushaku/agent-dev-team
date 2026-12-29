@@ -7400,8 +7400,8 @@ var field = (event, key) => {
 
 // adapters/config-file.ts
 var configFile = {
-  load: async (worktree) => {
-    const file = join(worktree, ".team", "config.yaml");
+  load: async (mainCheckout) => {
+    const file = join(mainCheckout, ".team", "config.yaml");
     try {
       return toConfig((0, import_yaml.parse)(await readFile(file, "utf8")));
     } catch (error) {
@@ -7423,18 +7423,24 @@ function toConfig(source) {
     if (unknown !== void 0) {
       throw new Error(`${key}: "${unknown}" is not in models.catalog`);
     }
-    return listed.filter(isEnabled);
+    return listed;
+  };
+  const tiers = { ...defaultConfig.tiers, ...entries(models.tiers, "models.tiers", aliases, tierNames) };
+  const role = (value, key, id) => {
+    const spec = roleSpec(value, key, defaultConfig.roles[id], aliases);
+    const outside = spec.prefer?.find((alias) => !tiers[spec.tier].includes(alias));
+    if (outside !== void 0) {
+      throw new Error(`${key}.prefer: "${outside}" is not in models.tiers.${spec.tier}, the tier of role ${id}`);
+    }
+    return { ...spec, ...spec.prefer && { prefer: spec.prefer.filter(isEnabled) } };
   };
   return {
     base: text(mapping(root.branches, "branches").base, "branches.base") ?? defaultConfig.base,
     catalog: Object.fromEntries(
       Object.entries(everyEntry).filter(([alias]) => isEnabled(alias)).map(([alias, { entry }]) => [alias, entry])
     ),
-    tiers: { ...defaultConfig.tiers, ...entries(models.tiers, "models.tiers", aliases, tierNames) },
-    roles: {
-      ...defaultConfig.roles,
-      ...entries(models.roles, "models.roles", (value, key, role) => roleSpec(value, key, defaultConfig.roles[role], aliases))
-    },
+    tiers: { fast: tiers.fast.filter(isEnabled), work: tiers.work.filter(isEnabled), top: tiers.top.filter(isEnabled) },
+    roles: { ...defaultConfig.roles, ...entries(models.roles, "models.roles", role) },
     policies: entries(root.policies, "policies", (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, "hooks", texts, eventTypes)
   };
@@ -10251,11 +10257,12 @@ function ticketPosition(tickets) {
 }
 
 // shell/context.ts
-import { join as join2 } from "node:path";
+import { dirname as dirname2, join as join2 } from "node:path";
 async function resolveContext(deps2, feature) {
   const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
   return {
     worktree,
+    mainCheckout: dirname2(commonDir),
     storePath: join2(commonDir, "team", "team.db"),
     branch,
     feature: feature ?? deps2.featureFromEnv ?? (branch.split("/").pop() || branch)
@@ -10316,7 +10323,7 @@ async function withSnapshot(deps2, feature, work) {
     return await store.transaction(async (tx) => {
       const events = tx.read(context.feature);
       const state = fold(context.feature, events);
-      const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.worktree)]);
+      const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.mainCheckout)]);
       return work({ context, snapshot: { state, events, tasks, worktree: context.worktree, branch: context.branch, config }, tx });
     });
   } finally {

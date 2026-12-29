@@ -5,12 +5,12 @@ export const severities = ['warn', 'deny', 'off'] as const;
 export type Severity = Exclude<(typeof severities)[number], 'off'>;
 
 export const tierNames = ['fast', 'work', 'top'] as const;
-type Tier = (typeof tierNames)[number];
+export type Tier = (typeof tierNames)[number];
 
 export type RoleSpec = {
   /** The tier a role launches on when `--tier` is not given. */
   readonly tier: Tier;
-  /** Aliases to try before the rest of the tier; those outside the tier in use are skipped. */
+  /** Aliases to try before the rest of the tier; all in `tier`, so `--tier` with another one skips those it lacks. */
   readonly prefer?: readonly string[];
   /** The role whose work this one reviews. */
   readonly reviews?: string;

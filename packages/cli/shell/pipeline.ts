@@ -28,7 +28,7 @@ async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (l
     return await store.transaction(async (tx) => {
       const events = tx.read(context.feature);
       const state = fold(context.feature, events);
-      const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.worktree)]);
+      const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.mainCheckout)]);
       return work({ context, snapshot: { state, events, tasks, worktree: context.worktree, branch: context.branch, config }, tx });
     });
   } finally {
