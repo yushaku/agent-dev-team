@@ -14,7 +14,7 @@ import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { checkRoles, defaultConfig, type ProjectConfig } from '../domain/config.ts';
 import type { EventType, TeamEvent } from '../domain/events.ts';
-import { nextStep } from '../domain/next.ts';
+import { nextSteps } from '../domain/next.ts';
 import { pickAlias } from '../domain/pick-alias.ts';
 import { fold } from '../domain/state.ts';
 import type { Deps } from '../shell/deps.ts';
@@ -117,7 +117,10 @@ void test('after a build, next names the first check of the file, also before a 
     ['report.submitted', { orca_task_id: 't', verdict: 'implemented' }],
   ];
   const events = steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'r', actor: 'orchestrator', seq: index + 1, at: '' }));
-  assert.equal(nextStep(fold('f', events, checkRoles(config))), 'team dispatch qc --ticket 01');
+  assert.deepEqual(
+    nextSteps(fold('f', events, checkRoles(config))).map(({ line }) => line),
+    ['team dispatch qc --ticket 01'],
+  );
 });
 
 void test('a role without `skill` gets the built-in one, else team-<role>', async () => {

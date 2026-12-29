@@ -1,11 +1,13 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run } from '@stricli/core';
 import { close } from '../usecases/close.ts';
+import { itemLines } from '../domain/next.ts';
 import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
 import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
 import { log, logLine } from '../usecases/log.ts';
+import { next } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
 import { runCommand, runQuery } from './pipeline.ts';
@@ -57,12 +59,24 @@ const statusCommand = buildCommand<QueryFlags, [], AppContext>({
   func(flags) {
     return reported(this, async () => {
       const view = await runQuery(this.deps, 'status', status, { feature: flags.feature });
-      this.deps.io.out(flags.json ? `${JSON.stringify(view)}\n` : `${view.feature} (${view.runId}): ${view.stage}\nnext: ${view.next}\n`);
+      this.deps.io.out(flags.json ? `${JSON.stringify(view)}\n` : `${view.feature} (${view.runId}): ${view.stage}\n${itemLines(view.next)}`);
       return 0;
     });
   },
   parameters: { flags: queryFlags },
-  docs: { brief: 'Stage, gates, Tasks and the next command' },
+  docs: { brief: 'Stage, gates, Tasks and what team next lists' },
+});
+
+const nextCommand = buildCommand<QueryFlags, [], AppContext>({
+  func(flags) {
+    return reported(this, async () => {
+      const items = await runQuery(this.deps, 'next', next, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(items)}\n` : itemLines(items));
+      return 0;
+    });
+  },
+  parameters: { flags: queryFlags },
+  docs: { brief: 'Everything to do now, one command or judgement per line, judgement first' },
 });
 
 const logCommand = buildCommand<QueryFlags, [], AppContext>({
@@ -199,6 +213,7 @@ const app = buildApplication(
       submit: submitCommand,
       close: closeCommand,
       status: statusCommand,
+      next: nextCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),
     },

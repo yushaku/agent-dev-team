@@ -1,7 +1,6 @@
-// The next command for a Run, so the Orchestrator never works out order itself.
-import { builder, type RunState } from './state.ts';
+// Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
+import { builder, openWork, passed, type RunState, type TicketState } from './state.ts';
 
-const endTurn = 'end the turn; the worker wakes you with team submit';
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
 export const resolveGate = (gate: string): string =>
   `team gate resolve ${gate} --approve --answer "<answer>"${gate === 'gate1' ? ' --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)' : ''}, or --reject --answer "<answer>"`;
@@ -11,48 +10,71 @@ const openGate1 = 'team gate open gate1 --material <spec>';
 export const startRun = (feature: string): string => `team init ${feature} --objective "<text>"`;
 const dispatch = (role: string, ticket: string): string => `team dispatch ${role} --ticket ${ticket}`;
 
-export function nextStep(state: RunState): string {
+/** `line` is a literal command, or a sentence for the Orchestrator to judge; the other fields are the same facts as data. */
+export type Item = {
+  readonly kind: 'init' | 'judgement' | 'fix' | 'review' | 'build' | 'gate' | 'close';
+  readonly line: string;
+  readonly ticket?: string;
+  readonly role?: string;
+  readonly verdict?: string;
+};
+
+const nothingToDo = 'nothing to do; end the turn';
+
+/** One line each, as every command prints them. */
+export const itemLines = (items: readonly Item[]): string => (items.length > 0 ? items.map(({ line }) => `${line}\n`).join('') : `${nothingToDo}\n`);
+
+/** Judgement first, then fixes, reviews, new builds, gates and close; tickets in their order. */
+export function nextSteps(state: RunState): readonly Item[] {
   if (state.runId === '-') {
-    return startRun(state.feature);
+    return [{ kind: 'init', line: startRun(state.feature) }];
   }
-  switch (state.stage) {
-    case 'planning': {
-      return state.gates.gate1 === 'rejected' ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
-    }
-    case 'gate1': {
-      return askPo('gate1');
-    }
-    case 'building':
-    case 'fixing': {
-      return state.ticket.taskOut ? endTurn : dispatch(builder, state.ticket.no);
-    }
-    case 'reviewing': {
-      return state.ticket.taskOut ? endTurn : dispatch(state.checkRoles[0], state.ticket.no);
-    }
-    case 'judgement': {
-      return state.gates.gate2 === 'rejected'
-        ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch('builder', '<no>')}) or re-scope (${openGate1})`
-        : judgement(state.ticket);
-    }
-    case 'gate2': {
-      return state.gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>';
-    }
-    case 'closing': {
-      return 'team close';
-    }
-    case 'closed': {
-      return '-';
-    }
+  // The feature has one worker worktree: while a Task is out, its report is the only thing to wait for.
+  if (state.closed || state.tickets.some(({ taskOut }) => taskOut)) {
+    return [];
   }
+  if (state.gates.gate1 !== 'approved') {
+    return [gate1Item(state)];
+  }
+  if (state.gates.gate2 === 'rejected') {
+    const line = `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch(builder, '<no>')}) or re-scope (${openGate1})`;
+    return [{ kind: 'judgement', line }];
+  }
+  return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state);
 }
 
-function judgement(ticket: Extract<RunState, { stage: 'judgement' }>['ticket']): string {
-  if (!ticket?.report) {
-    return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+function gate1Item({ gates }: RunState): Item {
+  if (gates.gate1 === 'open') {
+    return { kind: 'gate', line: askPo('gate1') };
   }
+  return { kind: 'gate', line: gates.gate1 === 'rejected' ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1 };
+}
+
+function gate2Item({ gates }: RunState): Item {
+  if (gates.gate2 === 'approved') {
+    return { kind: 'close', line: 'team close' };
+  }
+  return { kind: 'gate', line: gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>' };
+}
+
+function ticketItems({ tickets, checkRoles }: RunState): readonly Item[] {
+  const work = openWork(tickets);
+  const sendOut = (kind: 'fix' | 'review' | 'build', role: string, list: readonly TicketState[]): Item[] =>
+    list.map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
+  const items = [
+    ...work.decide.map((ticket) => judgement(ticket)),
+    ...sendOut('fix', builder, work.fix),
+    ...sendOut('review', checkRoles[0], work.review),
+    ...sendOut('build', builder, work.build),
+  ];
+  const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+  return items.length > 0 ? items : [{ kind: 'judgement', line: stuck }];
+}
+
+function judgement({ no, checks, build, report }: TicketState): Item {
   // The check that did not pass, else the build: a report of another role may have come after either.
   const [role, verdict] =
-    Object.entries(ticket.checks).find(([, given]) => given !== 'pass') ??
-    (ticket.build ? [builder, ticket.build] : [ticket.report.role, ticket.report.verdict]);
-  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
+    Object.entries(checks).find(([, given]) => given !== 'pass') ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? '']);
+  const line = `decide on ticket ${no} (${role}: ${verdict}): send back (${dispatch(role, no)}), re-scope (${openGate1}) or ask the PO`;
+  return { kind: 'judgement', line, ticket: no, role, verdict };
 }

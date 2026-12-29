@@ -75,7 +75,7 @@ void test('builder, round 1: a new worktree, the recorded event, the pick and ne
   onPlan(async (run) => {
     assert.deepEqual(await run.dispatch('builder', '1'), {
       code: 0,
-      out: 'recorded task.dispatched #5\nbuilder on claude-work (tier work)\nnext: end the turn; the worker wakes you with team submit\n',
+      out: 'recorded task.dispatched #5\nbuilder on claude-work (tier work)\nnothing to do; end the turn\n',
       err: '',
     });
     const event = await latest(run);
@@ -385,7 +385,7 @@ void test('a step another call recorded meanwhile is not recorded twice, and wha
     ({ record }) => record({ type: 'task.dispatched', idemKey: 'task:f:01:builder:1:1', data }),
     async ({ record }, { code, out, err }) => {
       assert.equal(code, 0);
-      assert.equal(out, 'already recorded: task.dispatched #5\nnext: end the turn; the worker wakes you with team submit\n');
+      assert.equal(out, 'already recorded: task.dispatched #5\nnothing to do; end the turn\n');
       assert.match(err, /what this one made is not recorded: task_1, ctx_1, \/w\/f\n {2}fix: stop it in Orca/);
       assert.equal((await record()).length, 5);
     },

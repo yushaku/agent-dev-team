@@ -30,13 +30,13 @@ void test('nothing dispatched: the branch stays, the Run closes once', () =>
     await approveGate2(run);
     assert.deepEqual(await run.team('close', removeFlag), {
       code: 0,
-      out: `recorded run.closed #4\n${branch} stays at full-feature\nno worker worktree to remove\nnext: -\n`,
+      out: `recorded run.closed #4\n${branch} stays at full-feature\nno worker worktree to remove\nnothing to do; end the turn\n`,
       err: '',
     });
     const [event] = await closedEvents(run);
     assert.deepEqual([event.actor, event.idemKey, event.runId], ['orchestrator', 'close:f', 'run_1']);
     assert.deepEqual(event.data, { merged: false, branch, commit: 'full-feature', worktree_removed: false });
-    assert.deepEqual(await run.team('close'), { code: 0, out: 'no change: already recorded\nnext: -\n', err: '' });
+    assert.deepEqual(await run.team('close'), { code: 0, out: 'no change: already recorded\nnothing to do; end the turn\n', err: '' });
     assert.equal((await closedEvents(run)).length, 1);
   }));
 
@@ -130,7 +130,7 @@ void test("moves the feature branch to the worker's HEAD and leaves the main che
     const { dir, worker, team, removed } = repo;
     const head = await commit(worker, 'two.txt');
     const main = await git(dir, 'rev-parse', 'main');
-    assert.deepEqual(await team('close'), { code: 0, out: `recorded run.closed #5\n${branch} moved to ${head}\nnext: -\n`, err: '' });
+    assert.deepEqual(await team('close'), { code: 0, out: `recorded run.closed #5\n${branch} moved to ${head}\nnothing to do; end the turn\n`, err: '' });
     assert.equal(await git(dir, 'rev-parse', branch), head);
     assert.deepEqual([await git(dir, 'rev-parse', 'HEAD'), await git(dir, 'branch', '--show-current')], [main, 'main']);
     assert.equal(await git(dir, 'status', '--porcelain'), '');
@@ -203,7 +203,7 @@ void test('--remove-worktree: refused over uncommitted work, but untracked .team
     await git(worker, 'commit', '-q', '-m', 'rest');
     const done = await team('close', removeFlag);
     assert.deepEqual({ code: done.code, err: done.err }, { code: 0, err: '' });
-    assert.match(done.out, /\nremoved .*worker\nnext: -\n$/);
+    assert.match(done.out, /\nremoved .*worker\nnothing to do; end the turn\n$/);
     assert.deepEqual(removed, [{ path: worker, force: true }]);
     assert.equal((await closedEvents(repo))[0].data.worktree_removed, true);
   }));

@@ -9,7 +9,7 @@ Take one objective from request to delivery. Plan with the PO using Matt Pocock'
 
 ## Fixed rules
 
-- **`team` for state:** Run, worker worktree, Tasks, rounds, gates and close go through `team`. Every command ends with a `next:` line: follow it. `team status` prints it again.
+- **`team` for state:** Run, worker worktree, Tasks, rounds, gates and close go through `team`. Order comes from `team next`; write commands and `team status` print the same list.
 - **`team dispatch` writes the worker's spec** from the ticket and the reports. What a worker must know goes in the ticket file before you dispatch.
 - **Matt skills for planning** (below). Load them by absolute path `$AGENT_SKILLS_DIR/<name>/SKILL.md` (default `~/.agents/skills`).
 - **PO owns** scope and business rules, Gate 1 (spec + tickets), Gate 2 (delivery), merge into the base branch, deploy and anything posted to clients. Approval is an explicit PO answer.
@@ -29,7 +29,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 1. **Start:** read `.team/config.yaml` (missing: run `init-team`) and `.team/SCRIPTS.md` when it exists. New objective: `team init <feature> --objective "<text>"`. Resume: `team status`, then `.team/<feature>/decisions.md`. With several features open at once, `team` refuses to guess: pass `--feature <feature>`.
 2. **Plan** with the Matt skills. When a choice is hard to reverse, needs a new dependency or is new to this repo, run solution research with read-only subagents before asking the PO about it: `$AGENT_TEAM_HOME/skills/researcher/references/solution-research.md` (default home `~/.agents/teams`). Put the chosen approach, the rejected options and their sources in the spec's implementation decisions, so Gate 1 covers them.
 3. **Gate 1:** `team gate open gate1 --material <spec>`, show the PO the spec and tickets, and wait. Record the answer with `team gate resolve gate1 --approve --answer "<answer>" --ticket <path>[:<blocked-by>,...]` (one `--ticket` per ticket), or `--reject --answer "<answer>"`. Record PO decisions in `.team/<feature>/decisions.md`.
-4. **Build and review:** follow `next:` until it names gate2. After a dispatch, end the turn; the worker's `team submit` wakes you. On each wake read the report, then run `team status`. When it asks you to decide, see Judgement.
+4. **Build and review:** on every wake, run `team next`, do every item, and run it again until it lists nothing; only then end the turn. An item that waits for the PO is done once you have asked. A notification only wakes you: reports arrive merged, late or not at all, so take the work from the list, never from the notification. For a `decide` item, read the report, then see Judgement.
 5. **Gate 2:** write the delivery notes (what changed, evidence, open risks, `human_only` steps), then open and resolve `gate2` the same way, without `--ticket`. A PO rejection reaches the Builder word for word through `--answer`, so record what to fix.
 6. **Deliver:** `team close`. The base branch is untouched: merge, PR and push follow `delivery` in the config and the PO's word.
 7. **Retro** (optional): when `.team/<feature>/retro.md` has hand-step notes, `team log` shows an override, a repeated attempt, more than one fix round or a Gate 2 rejection, or the PO asks, follow `references/retro.md` before you end. Otherwise end with the close message.

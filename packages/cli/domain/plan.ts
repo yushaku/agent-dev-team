@@ -43,7 +43,7 @@ type PlanOptions = {
   readonly after?: readonly AfterEffect[];
   /** Lines to print once recorded: choices made for the caller. */
   readonly notes?: readonly string[];
-  /** What to print as `next:` when the caller is not the Orchestrator; the Run's next step otherwise. */
+  /** What to print as `next:` when the caller is not the Orchestrator; the Run's next list otherwise. */
   readonly next?: string;
 };
 

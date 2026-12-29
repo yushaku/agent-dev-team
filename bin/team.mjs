@@ -1055,8 +1055,8 @@ var require_foldFlowLines = __commonJS({
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
-            const next = text3[i + 1];
-            if (next && next !== " " && next !== "\n" && next !== "	")
+            const next2 = text3[i + 1];
+            if (next2 && next2 !== " " && next2 !== "\n" && next2 !== "	")
               split = i;
           }
           if (i >= end) {
@@ -3773,7 +3773,7 @@ ${pointer}
 var require_resolve_props = __commonJS({
   "../../node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-props.js"(exports) {
     "use strict";
-    function resolveProps(tokens, { flow, indicator, next, offset, onError, parentIndent, startOnNewline }) {
+    function resolveProps(tokens, { flow, indicator, next: next2, offset, onError, parentIndent, startOnNewline }) {
       let spaceBefore = false;
       let atNewline = startOnNewline;
       let hasSpace = startOnNewline;
@@ -3802,7 +3802,7 @@ var require_resolve_props = __commonJS({
         }
         switch (token.type) {
           case "space":
-            if (!flow && (indicator !== "doc-start" || next?.type !== "flow-collection") && token.source.includes("	")) {
+            if (!flow && (indicator !== "doc-start" || next2?.type !== "flow-collection") && token.source.includes("	")) {
               tab = token;
             }
             hasSpace = true;
@@ -3881,10 +3881,10 @@ var require_resolve_props = __commonJS({
       }
       const last = tokens[tokens.length - 1];
       const end = last ? last.offset + last.source.length : offset;
-      if (reqSpace && next && next.type !== "space" && next.type !== "newline" && next.type !== "comma" && (next.type !== "scalar" || next.source !== "")) {
-        onError(next.offset, "MISSING_CHAR", "Tags and anchors must be separated from the next token by white space");
+      if (reqSpace && next2 && next2.type !== "space" && next2.type !== "newline" && next2.type !== "comma" && (next2.type !== "scalar" || next2.source !== "")) {
+        onError(next2.offset, "MISSING_CHAR", "Tags and anchors must be separated from the next token by white space");
       }
-      if (tab && (atNewline && tab.indent <= parentIndent || next?.type === "block-map" || next?.type === "block-seq"))
+      if (tab && (atNewline && tab.indent <= parentIndent || next2?.type === "block-map" || next2?.type === "block-seq"))
         onError(tab, "TAB_AS_INDENT", "Tabs are not allowed as indentation");
       return {
         comma,
@@ -4744,20 +4744,20 @@ var require_resolve_flow_scalar = __commonJS({
           res += fold2;
           i = offset;
         } else if (ch === "\\") {
-          let next = source[++i];
-          const cc = escapeCodes[next];
+          let next2 = source[++i];
+          const cc = escapeCodes[next2];
           if (cc)
             res += cc;
-          else if (next === "\n") {
-            next = source[i + 1];
-            while (next === " " || next === "	")
-              next = source[++i + 1];
-          } else if (next === "\r" && source[i + 1] === "\n") {
-            next = source[++i + 1];
-            while (next === " " || next === "	")
-              next = source[++i + 1];
-          } else if (next === "x" || next === "u" || next === "U") {
-            const length = next === "x" ? 2 : next === "u" ? 4 : 8;
+          else if (next2 === "\n") {
+            next2 = source[i + 1];
+            while (next2 === " " || next2 === "	")
+              next2 = source[++i + 1];
+          } else if (next2 === "\r" && source[i + 1] === "\n") {
+            next2 = source[++i + 1];
+            while (next2 === " " || next2 === "	")
+              next2 = source[++i + 1];
+          } else if (next2 === "x" || next2 === "u" || next2 === "U") {
+            const length = next2 === "x" ? 2 : next2 === "u" ? 4 : 8;
             res += parseCharCode(source, i + 1, length, onError);
             i += length;
           } else {
@@ -4767,10 +4767,10 @@ var require_resolve_flow_scalar = __commonJS({
           }
         } else if (ch === " " || ch === "	") {
           const wsStart = i;
-          let next = source[i + 1];
-          while (next === " " || next === "	")
-            next = source[++i + 1];
-          if (next !== "\n" && !(next === "\r" && source[i + 2] === "\n"))
+          let next2 = source[i + 1];
+          while (next2 === " " || next2 === "	")
+            next2 = source[++i + 1];
+          if (next2 !== "\n" && !(next2 === "\r" && source[i + 2] === "\n"))
             res += i > wsStart ? source.slice(wsStart, i + 1) : ch;
         } else {
           res += ch;
@@ -5772,9 +5772,9 @@ var require_lexer = __commonJS({
           this.lineEndPos = null;
         }
         this.atEnd = !incomplete;
-        let next = this.next ?? "stream";
-        while (next && (incomplete || this.hasChars(1)))
-          next = yield* this.parseNext(next);
+        let next2 = this.next ?? "stream";
+        while (next2 && (incomplete || this.hasChars(1)))
+          next2 = yield* this.parseNext(next2);
       }
       atLineEnd() {
         let i = this.pos;
@@ -5797,8 +5797,8 @@ var require_lexer = __commonJS({
           while (ch === " ")
             ch = this.buffer[++indent + offset];
           if (ch === "\r") {
-            const next = this.buffer[indent + offset + 1];
-            if (next === "\n" || !next && !this.atEnd)
+            const next2 = this.buffer[indent + offset + 1];
+            if (next2 === "\n" || !next2 && !this.atEnd)
               return offset + indent + 1;
           }
           return ch === "\n" || indent >= this.indentNext || !ch && !this.atEnd ? offset + indent : -1;
@@ -5835,8 +5835,8 @@ var require_lexer = __commonJS({
       peek(n) {
         return this.buffer.substr(this.pos, n);
       }
-      *parseNext(next) {
-        switch (next) {
+      *parseNext(next2) {
+        switch (next2) {
           case "stream":
             return yield* this.parseStream();
           case "line-start":
@@ -6025,8 +6025,8 @@ var require_lexer = __commonJS({
             this.flowKey = true;
             return yield* this.parseQuotedScalar();
           case ":": {
-            const next = this.charAt(1);
-            if (this.flowKey || isEmpty(next) || next === ",") {
+            const next2 = this.charAt(1);
+            if (this.flowKey || isEmpty(next2) || next2 === ",") {
               this.flowKey = false;
               yield* this.pushCount(1);
               yield* this.pushSpaces(true);
@@ -6105,10 +6105,10 @@ var require_lexer = __commonJS({
               indent = 0;
               break;
             case "\r": {
-              const next = this.buffer[i2 + 1];
-              if (!next && !this.atEnd)
+              const next2 = this.buffer[i2 + 1];
+              if (!next2 && !this.atEnd)
                 return this.setNext("block-scalar");
-              if (next === "\n")
+              if (next2 === "\n")
                 break;
             }
             // fallthrough
@@ -6170,21 +6170,21 @@ var require_lexer = __commonJS({
         let ch;
         while (ch = this.buffer[++i]) {
           if (ch === ":") {
-            const next = this.buffer[i + 1];
-            if (isEmpty(next) || inFlow && flowIndicatorChars.has(next))
+            const next2 = this.buffer[i + 1];
+            if (isEmpty(next2) || inFlow && flowIndicatorChars.has(next2))
               break;
             end = i;
           } else if (isEmpty(ch)) {
-            let next = this.buffer[i + 1];
+            let next2 = this.buffer[i + 1];
             if (ch === "\r") {
-              if (next === "\n") {
+              if (next2 === "\n") {
                 i += 1;
                 ch = "\n";
-                next = this.buffer[i + 1];
+                next2 = this.buffer[i + 1];
               } else
                 end = i;
             }
-            if (next === "#" || inFlow && flowIndicatorChars.has(next))
+            if (next2 === "#" || inFlow && flowIndicatorChars.has(next2))
               break;
             if (ch === "\n") {
               const cs = this.continueScalar(i + 1);
@@ -8995,14 +8995,14 @@ function buildRouteScanner(root, config, startingPrefix, additionalFlags) {
       }
       const camelCaseRouteName = convertKebabCaseToCamelCase(input);
       let internalRouteName = input;
-      let next = current.getRoutingTargetForInput(internalRouteName);
-      if (config.caseStyle === "allow-kebab-for-camel" && !next) {
-        next = current.getRoutingTargetForInput(camelCaseRouteName);
-        if (next) {
+      let next2 = current.getRoutingTargetForInput(internalRouteName);
+      if (config.caseStyle === "allow-kebab-for-camel" && !next2) {
+        next2 = current.getRoutingTargetForInput(camelCaseRouteName);
+        if (next2) {
           internalRouteName = camelCaseRouteName;
         }
       }
-      if (!next) {
+      if (!next2) {
         const defaultCommand = current.getDefaultCommand();
         unprocessedInputs.push(input);
         if (defaultCommand) {
@@ -9013,7 +9013,7 @@ function buildRouteScanner(root, config, startingPrefix, additionalFlags) {
         return { input, routeMap: current };
       }
       parent = [current, input];
-      current = next;
+      current = next2;
       prefix.push(input);
     },
     finish: () => {
@@ -10109,7 +10109,7 @@ var closeBeforeGate2 = {
   // Once the Run is closed there is nothing for a policy to protect.
   check: ({ state }) => !state.closed && state.gates.gate2 !== "approved" ? {
     message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
-    fix: "team status prints the step before it"
+    fix: "team next lists what comes before it"
   } : void 0
 };
 var workerRunning = {
@@ -10203,31 +10203,6 @@ var close = {
   }
 };
 
-// domain/pick-alias.ts
-var fallbackOrder = ["work", "top", "fast"];
-function pickAlias(config, role, flags = {}) {
-  const spec = Object.hasOwn(config.roles, role) ? config.roles[role] : void 0;
-  if (!spec) {
-    return { message: `role "${role}" is unknown`, fix: `use one of: ${names(Object.keys(config.roles))}, or add it under models.roles in .team/config.yaml` };
-  }
-  if (flags.catalog !== void 0) {
-    return Object.hasOwn(config.catalog, flags.catalog) ? { alias: flags.catalog, ...config.catalog[flags.catalog], fallback: false } : { message: `catalog alias "${flags.catalog}" is unknown or disabled`, fix: `--catalog with one of: ${names(Object.keys(config.catalog))}` };
-  }
-  const asked = tierNames.find((name) => name === flags.tier);
-  if (flags.tier !== void 0 && !asked) {
-    return { message: `tier "${flags.tier}" is unknown`, fix: `--tier with one of: ${names(tierNames)}` };
-  }
-  const own = asked ?? spec.tier;
-  const tier = [own, ...asked ? [] : fallbackOrder].find((name) => config.tiers[name].length > 0);
-  if (!tier) {
-    return asked ? { message: `tier "${asked}" has no enabled catalog alias`, fix: `add one to models.tiers.${asked} in .team/config.yaml, or leave out --tier` } : { message: "no tier has an enabled catalog alias", fix: `add one to models.tiers.${own} in .team/config.yaml, or pass --catalog` };
-  }
-  const aliases = config.tiers[tier];
-  const alias = spec.prefer?.find((name) => aliases.includes(name)) ?? aliases[0];
-  return { alias, ...config.catalog[alias], tier, fallback: tier !== own };
-}
-var names = (list) => list.join(", ") || "(none)";
-
 // domain/state.ts
 var noFacts = (feature, checkRoles2) => ({
   feature,
@@ -10243,7 +10218,7 @@ var noFacts = (feature, checkRoles2) => ({
 });
 function fold(feature, events, checkRoles2) {
   const facts = events.reduce(apply, noFacts(feature, checkRoles2));
-  return { ...facts, ...positionOf(facts) };
+  return { ...facts, stage: stageOf(facts) };
 }
 function apply(facts, event) {
   switch (event.type) {
@@ -10323,43 +10298,125 @@ var changesRequested = "changes requested";
 var allPass = (verdicts2) => Object.keys(verdicts2).length > 0 && Object.values(verdicts2).every((verdict) => verdict === "pass");
 var passed = ({ checks }) => allPass(checks);
 var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
-function positionOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2 }) {
+function stageOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2 }) {
   if (closed) {
-    return { stage: "closed" };
+    return "closed";
   }
   const out = tickets.find(({ taskOut }) => taskOut);
   if (out) {
-    return { stage: checkRoles2.includes(out.taskOut?.role ?? "") ? "reviewing" : "building", ticket: out };
+    return checkRoles2.includes(out.taskOut?.role ?? "") ? "reviewing" : "building";
   }
   if (gates2.gate1 !== "approved") {
-    return { stage: gates2.gate1 === "open" ? "gate1" : "planning" };
+    return gates2.gate1 === "open" ? "gate1" : "planning";
   }
   if (gates2.gate2 === "rejected") {
-    return { stage: "judgement" };
+    return "judgement";
   }
-  return ticketPosition(tickets) ?? { stage: gates2.gate2 === "approved" ? "closing" : "gate2" };
+  if (tickets.every((ticket) => passed(ticket))) {
+    return gates2.gate2 === "approved" ? "closing" : "gate2";
+  }
+  const { decide, fix, review, build } = openWork(tickets);
+  if (decide.length > 0) {
+    return "judgement";
+  }
+  if (fix.length > 0) {
+    return "fixing";
+  }
+  if (review.length > 0) {
+    return "reviewing";
+  }
+  return build.length > 0 ? "building" : "judgement";
 }
-function ticketPosition(tickets) {
+function openWork(tickets) {
   const left = tickets.filter((ticket) => !passed(ticket));
-  if (left.length === 0) {
-    return void 0;
-  }
-  const toFix = left.filter((ticket) => asksChanges(ticket));
-  const toReview = left.filter(({ build, checks }) => Object.keys(checks).length === 0 && build === "implemented");
-  const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
-  if (toDecide) {
-    return { stage: "judgement", ticket: toDecide };
-  }
-  if (toFix[0]) {
-    return { stage: "fixing", ticket: toFix[0] };
-  }
-  if (toReview[0]) {
-    return { stage: "reviewing", ticket: toReview[0] };
-  }
-  const done = new Set(tickets.filter(passed).map(({ no }) => no));
-  const ready = left.find(({ blockedBy }) => blockedBy.every((no) => done.has(no)));
-  return ready ? { stage: "building", ticket: ready } : { stage: "judgement" };
+  const fix = left.filter((ticket) => asksChanges(ticket));
+  const review = left.filter(({ build: build2, checks }) => Object.keys(checks).length === 0 && build2 === "implemented");
+  const decide = left.filter((ticket) => ticket.report && !fix.includes(ticket) && !review.includes(ticket));
+  const done = new Set(tickets.filter((ticket) => passed(ticket)).map(({ no }) => no));
+  const build = left.filter(({ report, blockedBy }) => !report && blockedBy.every((no) => done.has(no)));
+  return { decide, fix, review, build };
 }
+
+// domain/next.ts
+var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
+var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
+var openGate1 = "team gate open gate1 --material <spec>";
+var startRun = (feature) => `team init ${feature} --objective "<text>"`;
+var dispatch = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
+var nothingToDo = "nothing to do; end the turn";
+var itemLines = (items) => items.length > 0 ? items.map(({ line }) => `${line}
+`).join("") : `${nothingToDo}
+`;
+function nextSteps(state) {
+  if (state.runId === "-") {
+    return [{ kind: "init", line: startRun(state.feature) }];
+  }
+  if (state.closed || state.tickets.some(({ taskOut }) => taskOut)) {
+    return [];
+  }
+  if (state.gates.gate1 !== "approved") {
+    return [gate1Item(state)];
+  }
+  if (state.gates.gate2 === "rejected") {
+    const line = `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch(builder, "<no>")}) or re-scope (${openGate1})`;
+    return [{ kind: "judgement", line }];
+  }
+  return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state);
+}
+function gate1Item({ gates: gates2 }) {
+  if (gates2.gate1 === "open") {
+    return { kind: "gate", line: askPo("gate1") };
+  }
+  return { kind: "gate", line: gates2.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1 };
+}
+function gate2Item({ gates: gates2 }) {
+  if (gates2.gate2 === "approved") {
+    return { kind: "close", line: "team close" };
+  }
+  return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>" };
+}
+function ticketItems({ tickets, checkRoles: checkRoles2 }) {
+  const work = openWork(tickets);
+  const sendOut = (kind, role, list) => list.map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
+  const items = [
+    ...work.decide.map((ticket) => judgement(ticket)),
+    ...sendOut("fix", builder, work.fix),
+    ...sendOut("review", checkRoles2[0], work.review),
+    ...sendOut("build", builder, work.build)
+  ];
+  const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+  return items.length > 0 ? items : [{ kind: "judgement", line: stuck }];
+}
+function judgement({ no, checks, build, report }) {
+  const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
+  const line = `decide on ticket ${no} (${role}: ${verdict}): send back (${dispatch(role, no)}), re-scope (${openGate1}) or ask the PO`;
+  return { kind: "judgement", line, ticket: no, role, verdict };
+}
+
+// domain/pick-alias.ts
+var fallbackOrder = ["work", "top", "fast"];
+function pickAlias(config, role, flags = {}) {
+  const spec = Object.hasOwn(config.roles, role) ? config.roles[role] : void 0;
+  if (!spec) {
+    return { message: `role "${role}" is unknown`, fix: `use one of: ${names(Object.keys(config.roles))}, or add it under models.roles in .team/config.yaml` };
+  }
+  if (flags.catalog !== void 0) {
+    return Object.hasOwn(config.catalog, flags.catalog) ? { alias: flags.catalog, ...config.catalog[flags.catalog], fallback: false } : { message: `catalog alias "${flags.catalog}" is unknown or disabled`, fix: `--catalog with one of: ${names(Object.keys(config.catalog))}` };
+  }
+  const asked = tierNames.find((name) => name === flags.tier);
+  if (flags.tier !== void 0 && !asked) {
+    return { message: `tier "${flags.tier}" is unknown`, fix: `--tier with one of: ${names(tierNames)}` };
+  }
+  const own = asked ?? spec.tier;
+  const tier = [own, ...asked ? [] : fallbackOrder].find((name) => config.tiers[name].length > 0);
+  if (!tier) {
+    return asked ? { message: `tier "${asked}" has no enabled catalog alias`, fix: `add one to models.tiers.${asked} in .team/config.yaml, or leave out --tier` } : { message: "no tier has an enabled catalog alias", fix: `add one to models.tiers.${own} in .team/config.yaml, or pass --catalog` };
+  }
+  const aliases = config.tiers[tier];
+  const alias = spec.prefer?.find((name) => aliases.includes(name)) ?? aliases[0];
+  return { alias, ...config.catalog[alias], tier, fallback: tier !== own };
+}
+var names = (list) => list.join(", ") || "(none)";
 
 // domain/worker-spec.ts
 var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
@@ -10460,7 +10517,7 @@ var ticketBlocked = {
     const waitsFor = ticket?.blockedBy.filter((no) => !done.has(no)) ?? [];
     return ticket && input.role === builder && waitsFor.length > 0 ? {
       message: `ticket ${ticket.no} is blocked by tickets that have not passed: ${waitsFor.join(", ")}`,
-      fix: "finish those first (team status prints the next step)"
+      fix: "finish those first (team next lists what to do)"
     } : void 0;
   }
 };
@@ -10550,7 +10607,7 @@ function pickNote(config, role, { alias, tier, fallback }) {
   return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ""})`;
 }
 var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
-var dispatch = {
+var dispatch2 = {
   name: "dispatch",
   policies: [oneTaskPerWorktree, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
@@ -10564,7 +10621,7 @@ var dispatch = {
       const known = planned2.map((one) => ticketNo(one.no)).join(", ");
       return refuse(
         `ticket ${no} is not in the plan`,
-        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : "approve a plan first: team status prints the next step"
+        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : "approve a plan first: team next lists what to do"
       );
     }
     const picked = pickAlias(config, role, input);
@@ -10625,53 +10682,6 @@ var dispatch = {
     );
   }
 };
-
-// domain/next.ts
-var endTurn = "end the turn; the worker wakes you with team submit";
-var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
-var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
-var openGate1 = "team gate open gate1 --material <spec>";
-var startRun = (feature) => `team init ${feature} --objective "<text>"`;
-var dispatch2 = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
-function nextStep(state) {
-  if (state.runId === "-") {
-    return startRun(state.feature);
-  }
-  switch (state.stage) {
-    case "planning": {
-      return state.gates.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
-    }
-    case "gate1": {
-      return askPo("gate1");
-    }
-    case "building":
-    case "fixing": {
-      return state.ticket.taskOut ? endTurn : dispatch2(builder, state.ticket.no);
-    }
-    case "reviewing": {
-      return state.ticket.taskOut ? endTurn : dispatch2(state.checkRoles[0], state.ticket.no);
-    }
-    case "judgement": {
-      return state.gates.gate2 === "rejected" ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch2("builder", "<no>")}) or re-scope (${openGate1})` : judgement(state.ticket);
-    }
-    case "gate2": {
-      return state.gates.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>";
-    }
-    case "closing": {
-      return "team close";
-    }
-    case "closed": {
-      return "-";
-    }
-  }
-}
-function judgement(ticket) {
-  if (!ticket?.report) {
-    return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  }
-  const [role, verdict] = Object.entries(ticket.checks).find(([, given]) => given !== "pass") ?? (ticket.build ? [builder, ticket.build] : [ticket.report.role, ticket.report.verdict]);
-  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch2(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
-}
 
 // usecases/gate-open.ts
 var gates = /* @__PURE__ */ new Set(["gate1", "gate2"]);
@@ -10816,6 +10826,9 @@ var init = {
 var log = ({ events }) => events;
 var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
 
+// usecases/next.ts
+var next = ({ state }) => nextSteps(state);
+
 // usecases/status.ts
 var status = ({ state, tasks }) => ({
   feature: state.feature,
@@ -10823,7 +10836,7 @@ var status = ({ state, tasks }) => ({
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextStep(state)
+  next: nextSteps(state)
 });
 
 // domain/policy.ts
@@ -11058,7 +11071,8 @@ function runCommand2(deps2, useCase, input, options2) {
 `);
       return 1;
     }
-    deps2.io.out(`next: ${outcome.decision.next ?? nextStep(outcome.after)}
+    const { next: next2 } = outcome.decision;
+    deps2.io.out(next2 === void 0 ? itemLines(nextSteps(outcome.after)) : `next: ${next2}
 `);
     return 0;
   });
@@ -11220,13 +11234,24 @@ var statusCommand = buildCommand({
       const view = await runQuery(this.deps, "status", status, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(view)}
 ` : `${view.feature} (${view.runId}): ${view.stage}
-next: ${view.next}
-`);
+${itemLines(view.next)}`);
       return 0;
     });
   },
   parameters: { flags: queryFlags },
-  docs: { brief: "Stage, gates, Tasks and the next command" }
+  docs: { brief: "Stage, gates, Tasks and what team next lists" }
+});
+var nextCommand = buildCommand({
+  func(flags) {
+    return reported(this, async () => {
+      const items = await runQuery(this.deps, "next", next, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(items)}
+` : itemLines(items));
+      return 0;
+    });
+  },
+  parameters: { flags: queryFlags },
+  docs: { brief: "Everything to do now, one command or judgement per line, judgement first" }
 });
 var logCommand = buildCommand({
   func(flags) {
@@ -11278,7 +11303,7 @@ var gateResolveCommand = buildCommand({
 var dispatchCommand = buildCommand({
   func(flags, role) {
     const { ticket, catalog, tier } = flags;
-    return reported(this, () => runCommand2(this.deps, dispatch, { role, ticket, catalog, tier }, options(flags)));
+    return reported(this, () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier }, options(flags)));
   },
   parameters: {
     flags: {
@@ -11346,6 +11371,7 @@ var app = buildApplication(
       submit: submitCommand,
       close: closeCommand,
       status: statusCommand,
+      next: nextCommand,
       log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })
     },

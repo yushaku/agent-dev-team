@@ -19,7 +19,7 @@ flowchart TB
     subgraph Domain["domain/: thuần, không I/O"]
         D1["fold(events) → RunState"]
         D2["evaluate(policies) → warn / deny"]
-        D3["nextStep(state)"]
+        D3["nextSteps(state)"]
     end
     subgraph Ports["ports/: interface"]
         P1["EventStore, Orca, Git, ConfigSource,<br/>Tracker, HookRunner, Telemetry"]
@@ -93,7 +93,7 @@ Các điểm cần giữ:
 ### Giả định và cửa sổ crash
 
 - **Một Orchestrator, dispatch lần lượt.** `one-task-per-worktree` đọc event trước khi chạy effect, nên hai `team dispatch` chạy đồng thời đều có thể qua policy và start hai worker trong cùng một worktree. `idem_key` chỉ bắt được khi cả hai là cùng một bước.
-- **Crash giữa lúc worker start và lúc ghi event.** Worker đang chạy nhưng `team` không biết: `team status` vẫn gợi ý dispatch bước đó, và `team submit` của worker này bị refuse hoặc trả lời nhầm Task được dispatch sau. Trước khi dispatch lại, tìm worker đó bằng `orca orchestration worker-list --run <id>` và dừng nó trong Orca.
+- **Crash giữa lúc worker start và lúc ghi event.** Worker đang chạy nhưng `team` không biết: `team next` vẫn gợi ý dispatch bước đó, và `team submit` của worker này bị refuse hoặc trả lời nhầm Task được dispatch sau. Trước khi dispatch lại, tìm worker đó bằng `orca orchestration worker-list --run <id>` và dừng nó trong Orca.
 
 ## Plan và effect
 

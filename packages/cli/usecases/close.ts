@@ -14,7 +14,7 @@ const closeBeforeGate2: Policy<CloseInput> = {
     !state.closed && state.gates.gate2 !== 'approved'
       ? {
           message: `the PO has not approved gate2 (it is ${'gate2' in state.gates ? state.gates.gate2 : 'not opened'})`,
-          fix: 'team status prints the step before it',
+          fix: 'team next lists what comes before it',
         }
       : undefined,
 };

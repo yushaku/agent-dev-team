@@ -23,33 +23,32 @@ stateDiagram-v2
     closed --> [*]
 ```
 
-`fold` (`domain/state.ts`) tính stage từ event, `nextStep` (`domain/next.ts`) trả lệnh tiếp theo:
+`fold` (`domain/state.ts`) tính stage từ event, `nextSteps` (`domain/next.ts`) trả mọi việc làm được ngay, mỗi việc một dòng (`team next`):
 
-| Stage | Khi nào | `next:` |
+| Stage | Khi nào | `team next` |
 |---|---|---|
 | `planning` | chưa mở gate1 | `team gate open gate1 --material <spec>` |
 | | PO trả lại gate1 | sửa spec, rồi `team gate open gate1 --material <spec>` |
 | `gate1` | gate1 đang mở | chờ PO, rồi `team gate resolve gate1` với `--approve --ticket …` hoặc `--reject` |
-| `building` | Task của builder đang chạy | kết thúc lượt, chờ `team submit` |
-| | có ticket sẵn sàng (mọi `blocked_by` đã đạt) | `team dispatch builder --ticket <no>`, số nhỏ nhất trước |
-| `reviewing` | Task của một check role đang chạy | kết thúc lượt, chờ `team submit` |
+| `building` | Task của builder đang chạy | `nothing to do; end the turn` |
+| | có ticket sẵn sàng (mọi `blocked_by` đã đạt) | `team dispatch builder --ticket <no>`, mỗi ticket một dòng, số nhỏ trước |
+| `reviewing` | Task của một check role đang chạy | `nothing to do; end the turn` |
 | | report gần nhất của builder là `implemented`, chưa check nào báo | `team dispatch <check role đầu trong config> --ticket <no>` (mặc định `reviewer`; role trong YAML giữ đúng thứ tự, role mặc định không khai báo xếp sau) |
 | `fixing` | một check báo `changes requested` | `team dispatch builder --ticket <no>` |
 | `judgement` | một check hoặc builder báo verdict khác (`partial`, `blocked`, `failed`, `inconclusive`), hoặc các ticket còn lại chặn nhau | Orchestrator quyết: gửi lại, đổi phạm vi hoặc hỏi PO |
 | | PO trả lại gate2 | Orchestrator quyết: dispatch builder sửa theo câu trả lời của PO, hoặc đổi phạm vi (mở lại gate1) |
 | `gate2` | mọi ticket đạt | `team gate open gate2 --material <delivery notes>`; đang mở thì chờ PO, rồi `team gate resolve gate2` với `--approve` hoặc `--reject` |
 | `closing` | PO duyệt gate2 | `team close` |
-| `closed` | `run.closed` | `-` |
+| `closed` | `run.closed` | `nothing to do; end the turn` |
 
 - Check role là mọi role có `reviews` trong config. Chỉ tính verdict mới nhất của mỗi check role kể từ report gần nhất của builder (report mới của builder làm mọi verdict cũ hết hiệu lực). Report của role không phải builder hay check (vd `support-engineer`) không che build. Theo thứ tự: có `changes requested` → `fixing`; có verdict khác `pass` → `judgement`; ít nhất một check và tất cả `pass` → ticket đạt.
-- Còn Task nào đang chạy thì chờ, kể cả khi một gate đang mở. Hết Task và không có gate1 đang mở thì theo thứ tự `judgement`, `fixing`, `reviewing`, rồi mới build ticket mới.
+- Còn Task nào đang chạy thì chờ, kể cả khi một gate đang mở. Hết Task và gate1 đã duyệt thì liệt kê việc của mọi ticket theo thứ tự `judgement`, `fixing`, `reviewing`, rồi build ticket mới; stage là loại đứng đầu.
 - `round` của ticket bắt đầu từ 1 và tăng một lần cho mỗi vòng sửa, dù bao nhiêu check báo `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
 - Sau khi PO trả lại gate2, spec của builder kèm câu trả lời của PO, cho tới khi có `tickets.planned` mới hoặc gate2 được duyệt.
 - Report của một Task đã bị dispatch sau thay thế thì không đổi stage.
 - Dispatch hoặc `tickets.planned` mới sau gate2 làm câu trả lời gate2 cũ hết hiệu lực.
 - `tickets.planned` mới thay plan cũ; ticket có trong cả hai giữ nguyên tiến độ. Bỏ một ticket còn Task đang chạy thì có cảnh báo `plan-drops-ticket-in-flight`.
-- Mỗi lệnh ghi in ra `next: …`. `team status` cũng in ra dòng này.
-- Bảng "Report → Command" trong `skills/orchestrator/SKILL.md` là phần cơ học và sẽ chuyển sang `team next`. Khi đó skill chỉ giữ các ca **judgement**, tức các ca cần con người phán đoán: gửi lại, đổi phạm vi, hoặc hỏi PO.
+- Mỗi lệnh ghi và `team status` in ra cùng danh sách với `team next`; `--json` của `next`/`status` trả các item dạng dữ liệu.
 
 ## Lệnh tối thiểu (theo tần suất trong retro)
 

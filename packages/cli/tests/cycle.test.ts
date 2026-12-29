@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { EventType, TeamEvent } from '../domain/events.ts';
-import { nextStep } from '../domain/next.ts';
+import { itemLines, nextSteps } from '../domain/next.ts';
 import { fold } from '../domain/state.ts';
 
 type Step = readonly [EventType, Readonly<Record<string, unknown>>];
 
-const endTurn = 'end the turn; the worker wakes you with team submit';
+const endTurn = 'nothing to do; end the turn';
 const openGate1 = 'team gate open gate1 --material <spec>';
 const changes = 'changes requested';
 /** A role that does not check. */
@@ -37,6 +37,9 @@ const passed = (ticket: string): Step[] => [...built(ticket), ...reviewed('pass'
 
 const checked = (role: string, verdict: string, ticket: string, round = 1): Step[] => [sent(role, ticket, round), report(verdict, role, ticket, round)];
 
+const decideFor = (ticket: string, role: string, verdict: string) =>
+  `decide on ticket ${ticket} (${role}: ${verdict}): send back (team dispatch ${role} --ticket ${ticket}), re-scope (${openGate1}) or ask the PO`;
+
 const run = (...steps: Step[]) =>
   fold(
     'f',
@@ -50,7 +53,7 @@ const oneTicket = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 
 
 function expectStep(steps: Step[], stage: string, next: string) {
   const state = run(...steps);
-  assert.deepEqual({ stage: state.stage, next: nextStep(state) }, { stage, next });
+  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state)) }, { stage, next: `${next}\n` });
 }
 
 void test('planning until gate1 opens, then the PO answers', () => {
@@ -95,23 +98,21 @@ void test('changes requested starts a fix round that ends in a new review', () =
   expectStep([...sentBack, ...built('01', 2), ...reviewed('pass', '01', 2)], 'building', build('02'));
 });
 
-void test('the lowest-numbered ready ticket is next, whatever order the plan lists', () => {
+void test('ready tickets are listed lowest number first, whatever order the plan lists', () => {
   const plan = planned({ no: 10 }, { no: 2 }, { no: '01', blocked_by: ['02'] });
   const start = [started, opened('gate1'), resolved('gate1'), plan];
-  expectStep(start, 'building', build('02'));
-  expectStep([...start, ...passed('02')], 'building', build('01'));
+  expectStep(start, 'building', `${build('02')}\n${build('10')}`);
+  expectStep([...start, ...passed('02')], 'building', `${build('01')}\n${build('10')}`);
   expectStep([...start, ...passed('02'), ...passed('01')], 'building', build('10'));
 });
 
 void test('any other verdict is for the Orchestrator to decide', () => {
-  const decide = (role: string, verdict: string) =>
-    `decide on ticket 01 (${role}: ${verdict}): send back (team dispatch ${role} --ticket 01), re-scope (team gate open gate1 --material <spec>) or ask the PO`;
   for (const verdict of ['partial', 'blocked', 'failed', 'inconclusive']) {
-    expectStep([...approved, sent('builder', '01'), report(verdict, 'builder', '01')], 'judgement', decide('builder', verdict));
-    expectStep([...approved, ...built('01'), ...reviewed(verdict, '01')], 'judgement', decide('reviewer', verdict));
+    expectStep([...approved, sent('builder', '01'), report(verdict, 'builder', '01')], 'judgement', decideOn('builder', verdict));
+    expectStep([...approved, ...built('01'), ...reviewed(verdict, '01')], 'judgement', decideOn('reviewer', verdict));
   }
   // A builder cannot pass its own ticket.
-  expectStep([...approved, sent('builder', '01'), report('pass', 'builder', '01')], 'judgement', decide('builder', 'pass'));
+  expectStep([...approved, sent('builder', '01'), report('pass', 'builder', '01')], 'judgement', decideOn('builder', 'pass'));
   expectStep([...approved, sent('builder', '01'), report('blocked', 'builder', '01'), sent('builder', '01', 1, 2)], 'building', endTurn);
 });
 
@@ -142,8 +143,8 @@ void test('with parallel tickets: wait while any Task is out, then decide, fix, 
   const reviewing = [...start, ...built('03')];
   const fixing = [...reviewing, ...built('02'), ...reviewed(changes, '02')];
   expectStep([...reviewing, sent('builder', '02')], 'building', endTurn);
-  expectStep(reviewing, 'reviewing', review('03'));
-  expectStep(fixing, 'fixing', build('02'));
+  expectStep(reviewing, 'reviewing', [review('03'), build('01'), build('02'), build('04')].join('\n'));
+  expectStep(fixing, 'fixing', [build('02'), review('03'), build('01'), build('04')].join('\n'));
   assert.equal(run(...fixing, sent('builder', '04'), report('blocked', 'builder', '04')).stage, 'judgement');
 });
 
@@ -153,7 +154,7 @@ void test('every ticket passed: gate2, close, closed', () => {
   expectStep(done, 'gate2', openGate2);
   expectStep([...done, opened('gate2')], 'gate2', askGate2);
   expectStep(answered, 'closing', 'team close');
-  expectStep([...answered, ['run.closed', { merged: false }]], 'closed', '-');
+  expectStep([...answered, ['run.closed', { merged: false }]], 'closed', endTurn);
 });
 
 void test('work sent out after gate2 needs a new gate2', () => {
@@ -167,8 +168,7 @@ void test('a new plan keeps the progress of the tickets it still lists', () => {
   expectStep(replanned, 'building', build('03'));
 });
 
-const decideOn = (role: string, verdict: string) =>
-  `decide on ticket 01 (${role}: ${verdict}): send back (team dispatch ${role} --ticket 01), re-scope (${openGate1}) or ask the PO`;
+const decideOn = (role: string, verdict: string) => decideFor('01', role, verdict);
 
 void test('a ticket passes when every check since the latest build passed', () => {
   const after = [...oneTicket, ...built('01')];
@@ -214,4 +214,27 @@ void test('a report of a role that does not check does not hide the latest build
   expectStep([...after, ...looked], 'reviewing', review('01'));
   const partial = [...oneTicket, sent('builder', '01'), report('partial', 'builder', '01')];
   expectStep([...partial, ...looked], 'judgement', decideOn('builder', 'partial'));
+});
+
+void test('every actionable ticket is listed: judgement, then fix, review, build', () => {
+  const plan = planned({ no: 1 }, { no: 2 }, { no: 3 }, { no: 4 }, { no: 5, blocked_by: [1] });
+  const steps = [
+    started,
+    opened('gate1'),
+    resolved('gate1'),
+    plan,
+    ...built('02'),
+    ...built('03'),
+    ...reviewed(changes, '03'),
+    sent('builder', '04'),
+    report('blocked', 'builder', '04'),
+  ];
+  assert.deepEqual(nextSteps(run(...steps)), [
+    { kind: 'judgement', line: decideFor('04', 'builder', 'blocked'), ticket: '04', role: 'builder', verdict: 'blocked' },
+    { kind: 'fix', line: build('03'), ticket: '03', role: 'builder' },
+    { kind: 'review', line: review('02'), ticket: '02', role: 'reviewer' },
+    { kind: 'build', line: build('01'), ticket: '01', role: 'builder' },
+  ]);
+  // One worker worktree: nothing else can start until the Task out reports.
+  assert.deepEqual(nextSteps(run(...steps, sent('builder', '01'))), []);
 });

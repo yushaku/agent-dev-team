@@ -6,7 +6,7 @@
 
 | Layer | Holds | Imports |
 |---|---|---|
-| `domain/` | events, `fold` → `RunState`, policies, `Decision`, next step | nothing |
+| `domain/` | events, `fold` → `RunState`, policies, `Decision`, next list | nothing |
 | `usecases/` | one file per command: `UseCase` (pure `decide`) or a query | `domain` |
 | `ports/` | interfaces for Orca, git, event store, config, tracker, hooks, telemetry | `domain` |
 | `adapters/` | the real ports: SQLite, CLIs, scripts; `env.ts` is the only reader of `process.env` | `ports`, `domain` |

@@ -3,7 +3,7 @@ import { field, type TeamEvent } from './events.ts';
 
 type GateStatus = 'open' | 'approved' | 'rejected';
 
-type TicketState = {
+export type TicketState = {
   /** Two digits, as in the ticket's file name and `--ticket`: '01'. */
   readonly no: string;
   readonly blockedBy: readonly string[];
@@ -32,11 +32,7 @@ export type Report = {
   readonly commit: string;
 };
 
-/** Where the Run stands, with the ticket the next step is about. A `judgement` without a ticket: gate 2 was rejected, or no ticket can start. */
-type Position =
-  | { readonly stage: 'planning' | 'gate1' | 'gate2' | 'closing' | 'closed' }
-  | { readonly stage: 'building' | 'reviewing' | 'fixing'; readonly ticket: TicketState }
-  | { readonly stage: 'judgement'; readonly ticket?: TicketState };
+type Stage = 'planning' | 'gate1' | 'building' | 'reviewing' | 'fixing' | 'judgement' | 'gate2' | 'closing' | 'closed';
 
 type Facts = {
   readonly feature: string;
@@ -55,7 +51,7 @@ type Facts = {
   readonly overrides: readonly string[];
 };
 
-export type RunState = Facts & Position;
+export type RunState = Facts & { readonly stage: Stage };
 
 const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   feature,
@@ -73,7 +69,7 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
 /** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
 export function fold(feature: string, events: readonly TeamEvent[], checkRoles: readonly string[]): RunState {
   const facts = events.reduce(apply, noFacts(feature, checkRoles));
-  return { ...facts, ...positionOf(facts) };
+  return { ...facts, stage: stageOf(facts) };
 }
 
 function apply(facts: Facts, event: TeamEvent): Facts {
@@ -178,44 +174,45 @@ export const passed = ({ checks }: TicketState): boolean => allPass(checks);
 
 export const asksChanges = ({ checks }: Pick<TicketState, 'checks'>): boolean => Object.values(checks).includes(changesRequested);
 
-function positionOf({ closed, gates, tickets, checkRoles }: Facts): Position {
+function stageOf({ closed, gates, tickets, checkRoles }: Facts): Stage {
   if (closed) {
-    return { stage: 'closed' };
+    return 'closed';
   }
   // Before any gate: the Orchestrator has nothing to do until the worker reports.
   const out = tickets.find(({ taskOut }) => taskOut);
   if (out) {
-    return { stage: checkRoles.includes(out.taskOut?.role ?? '') ? 'reviewing' : 'building', ticket: out };
+    return checkRoles.includes(out.taskOut?.role ?? '') ? 'reviewing' : 'building';
   }
   if (gates.gate1 !== 'approved') {
-    return { stage: gates.gate1 === 'open' ? 'gate1' : 'planning' };
+    return gates.gate1 === 'open' ? 'gate1' : 'planning';
   }
   // Before the tickets: they all passed, and the PO still wants something else.
   if (gates.gate2 === 'rejected') {
-    return { stage: 'judgement' };
+    return 'judgement';
   }
-  return ticketPosition(tickets) ?? { stage: gates.gate2 === 'approved' ? 'closing' : 'gate2' };
+  if (tickets.every((ticket) => passed(ticket))) {
+    return gates.gate2 === 'approved' ? 'closing' : 'gate2';
+  }
+  const { decide, fix, review, build } = openWork(tickets);
+  if (decide.length > 0) {
+    return 'judgement';
+  }
+  if (fix.length > 0) {
+    return 'fixing';
+  }
+  if (review.length > 0) {
+    return 'reviewing';
+  }
+  return build.length > 0 ? 'building' : 'judgement';
 }
 
-/** With no Task out: decide, fix and review what was started, then start a ticket. Undefined when every ticket passed. */
-function ticketPosition(tickets: readonly TicketState[]): Position | undefined {
+/** The tickets that have not passed, by what each needs while no Task is out. A blocked one is in no list. */
+export function openWork(tickets: readonly TicketState[]) {
   const left = tickets.filter((ticket) => !passed(ticket));
-  if (left.length === 0) {
-    return undefined;
-  }
-  const toFix = left.filter((ticket) => asksChanges(ticket));
-  const toReview = left.filter(({ build, checks }) => Object.keys(checks).length === 0 && build === 'implemented');
-  const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
-  if (toDecide) {
-    return { stage: 'judgement', ticket: toDecide };
-  }
-  if (toFix[0]) {
-    return { stage: 'fixing', ticket: toFix[0] };
-  }
-  if (toReview[0]) {
-    return { stage: 'reviewing', ticket: toReview[0] };
-  }
-  const done = new Set(tickets.filter(passed).map(({ no }) => no));
-  const ready = left.find(({ blockedBy }) => blockedBy.every((no) => done.has(no)));
-  return ready ? { stage: 'building', ticket: ready } : { stage: 'judgement' };
+  const fix = left.filter((ticket) => asksChanges(ticket));
+  const review = left.filter(({ build, checks }) => Object.keys(checks).length === 0 && build === 'implemented');
+  const decide = left.filter((ticket) => ticket.report && !fix.includes(ticket) && !review.includes(ticket));
+  const done = new Set(tickets.filter((ticket) => passed(ticket)).map(({ no }) => no));
+  const build = left.filter(({ report, blockedBy }) => !report && blockedBy.every((no) => done.has(no)));
+  return { decide, fix, review, build };
 }

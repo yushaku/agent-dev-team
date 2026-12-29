@@ -57,7 +57,7 @@ const ticketBlocked: Policy<DispatchInput> = {
     return ticket && input.role === builder && waitsFor.length > 0
       ? {
           message: `ticket ${ticket.no} is blocked by tickets that have not passed: ${waitsFor.join(', ')}`,
-          fix: 'finish those first (team status prints the next step)',
+          fix: 'finish those first (team next lists what to do)',
         }
       : undefined;
   },
@@ -199,9 +199,7 @@ export const dispatch: UseCase<DispatchInput> = {
       const known = planned.map((one) => ticketNo(one.no)).join(', ');
       return refuse(
         `ticket ${no} is not in the plan`,
-        known
-          ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>`
-          : 'approve a plan first: team status prints the next step',
+        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : 'approve a plan first: team next lists what to do',
       );
     }
     const picked = pickAlias(config, role, input);

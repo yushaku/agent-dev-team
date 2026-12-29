@@ -1,9 +1,9 @@
 // Every command runs this one path:
-// resolve context → load snapshot → policies → decide → apply effects → record events → hooks → `after` effects → print next.
+// resolve context → load snapshot → policies → decide → apply effects → record events → hooks → `after` effects → print the next list.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
 import { checkRoles } from '../domain/config.ts';
 import type { NewEvent } from '../domain/events.ts';
-import { nextStep, startRun } from '../domain/next.ts';
+import { itemLines, nextSteps, startRun } from '../domain/next.ts';
 import type { Decision, Made, Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { shapeErrors } from '../domain/event-data.ts';
@@ -95,7 +95,8 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       deps.io.err(`team: ${(error as Error).message.replaceAll(/\s+/g, ' ')}; rerun the same team ${useCase.name}\n`);
       return 1;
     }
-    deps.io.out(`next: ${outcome.decision.next ?? nextStep(outcome.after)}\n`);
+    const { next } = outcome.decision;
+    deps.io.out(next === undefined ? itemLines(nextSteps(outcome.after)) : `next: ${next}\n`);
     return 0;
   });
 }
