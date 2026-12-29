@@ -115,7 +115,7 @@ const refusals: readonly (readonly [string, string[], RegExp])[] = [
     /no Task for ticket 01 and role "reviewer"\n {2}fix: check --feature, --ticket and --role/,
   ],
   ['no Task for the ticket', ['--ticket', '02'], /no Task for ticket 02/],
-  ['no Task in the feature', ['--feature', 'other'], /feature "other" has no Task/],
+  ['a feature without a Run', ['--feature', 'other'], /feature "other" has no Run\n {2}fix: team init other --objective/],
   [
     "another role's verdict",
     ['--verdict', 'pass'],

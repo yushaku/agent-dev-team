@@ -9,7 +9,7 @@ Hai pattern chính:
 ```mermaid
 flowchart TB
     subgraph Shell["shell/: nhận lệnh, in kết quả"]
-        S1["app.ts: parse argv"] --> S2["context.ts: cwd → worktree → feature → Run"]
+        S1["app.ts: parse argv"] --> S2["context.ts: cwd → worktree, feature"]
         S3["pipeline.ts"]
         S4["executor.ts"]
     end
@@ -60,11 +60,15 @@ sequenceDiagram
     participant Ex as shell/executor.ts
 
     O->>Sh: team gate open gate1 --material spec.md
-    Sh->>Ctx: resolveContext()
-    Ctx-->>Sh: {worktree, storePath, branch, feature}
+    Sh->>Ctx: resolvePlace()
+    Ctx-->>Sh: {worktree, storePath, branch}
+    Sh->>Ctx: resolveFeature()
+    Ctx->>DB: runs(), khi không có --feature và TEAM_FEATURE
+    Ctx-->>Sh: feature
     Sh->>DB: read(feature) → events (runId lấy từ run.started)
     Sh->>Orca: tasks(--run runId)
     Sh->>Dom: fold → Snapshot
+    Note over Sh: chưa có run.started: refuse (trừ init)
     Sh->>Dom: evaluate(policies)
     alt deny và không override
         Sh-->>O: refuse + cách sửa (exit 1)
@@ -81,6 +85,7 @@ sequenceDiagram
 
 Các điểm cần giữ:
 - **Không có bước bind.** Context được tính lại ở mỗi lệnh, `runId` lấy từ event `run.started`, và mọi lệnh Orca truyền `--run`. Session mới chỉ cần gõ lệnh. Chi tiết: [orca-contract.md](orca-contract.md).
+- **Feature lấy từ Run đã ghi, không từ tên branch.** Thứ tự: `--feature`, `TEAM_FEATURE`, feature có `branch` trong `run.started` trùng branch hiện tại, rồi Run duy nhất đang mở. Orchestrator làm việc trên `main`, nên tên branch không nói lên feature. Nhiều Run đang mở thì refuse và liệt kê chúng.
 - **Chỉ khóa store khi ghi event.** Effect có thể chạy lâu (Orca start worker), nên không giữ lock lúc đó. Hai lệnh cùng ghi một lúc thì xếp hàng (`busy_timeout`). `idem_key` chặn ghi trùng một bước; lệnh đến sau in ra những gì nó đã tạo thừa trong Orca.
 - **Hook chạy sau commit**, từ main checkout (chỉ nơi đó có `.team/scripts/`). Hook lỗi chỉ được báo ra, không rollback lệnh.
 - **Effect `after` chạy sau hook** (`team submit` gửi `worker_done`). Lỗi thì lệnh exit 1 và event vẫn còn; chạy lại cùng lệnh thấy event đã ghi, không ghi thêm, không chạy lại hook, chỉ chạy lại `after`.

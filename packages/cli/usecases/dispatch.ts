@@ -116,7 +116,7 @@ function rejectionOf(events: readonly TeamEvent[]): string | undefined {
 }
 
 /** What the worker is to do, from the reports so far. */
-function workOf(snapshot: Snapshot, role: string, no: string, base: string): Work {
+function workOf(snapshot: Snapshot, role: string, no: string): Work {
   const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== undefined) {
@@ -124,7 +124,7 @@ function workOf(snapshot: Snapshot, role: string, no: string, base: string): Wor
     return {
       kind: 'review',
       of: reviewed,
-      from: reviewFrom(snapshot, no, built) ?? base,
+      from: reviewFrom(snapshot, no, built) ?? snapshot.state.base,
       ...(built?.path && { report: built.path }),
       ...(built?.commit && { commit: built.commit }),
     };
@@ -137,9 +137,9 @@ function workOf(snapshot: Snapshot, role: string, no: string, base: string): Wor
 }
 
 /** The worktree of the feature's earlier Tasks, else a new one off the feature branch. */
-function worktreeOf({ state, events }: Snapshot, branch: string): WorkerLaunch['worktree'] {
+function worktreeOf({ state, events }: Snapshot): WorkerLaunch['worktree'] {
   const path = workerWorktree(events);
-  return path ? { path } : { newChild: state.feature, baseBranch: branch };
+  return path ? { path } : { newChild: state.feature, baseBranch: state.branch };
 }
 
 function pickNote(config: ProjectConfig, role: string, { alias, tier, fallback }: Picked): string {
@@ -156,10 +156,6 @@ export const dispatch: UseCase<DispatchInput> = {
     const { state, events, config, mainCheckout, skillsDir, teamBin } = snapshot;
     const { feature, runId } = state;
     const { role } = input;
-    const started = events.find(({ type }) => type === 'run.started');
-    if (!started) {
-      return refuse(`feature "${feature}" has no Run`, `team init ${feature} --objective "<text>"`);
-    }
     const no = ticketNo(input.ticket);
     const planned = planOf(events);
     const ticket = planned.find((known) => ticketNo(known.no) === no);
@@ -189,7 +185,7 @@ export const dispatch: UseCase<DispatchInput> = {
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir,
       teamBin,
-      work: workOf(snapshot, role, no, field(started, 'base')),
+      work: workOf(snapshot, role, no),
     });
     return plan(
       (made) => [
@@ -221,7 +217,7 @@ export const dispatch: UseCase<DispatchInput> = {
             kind: 'orca.startWorker',
             key: workerKey,
             taskKey: key,
-            launch: { worktree: worktreeOf(snapshot, field(started, 'branch')), agent, ...(model && { model }), ...(effort && { effort }) },
+            launch: { worktree: worktreeOf(snapshot), agent, ...(model && { model }), ...(effort && { effort }) },
           },
         ],
         notes: [pickNote(config, role, picked)],

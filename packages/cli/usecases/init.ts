@@ -14,6 +14,7 @@ const slug = /^[a-z0-9][a-z0-9-]*$/;
 export const init: UseCase<InitInput> = {
   name: 'init',
   policies: [],
+  startsRun: true,
   decide: ({ state, worktree, config }, input) => {
     if (!slug.test(input.feature)) {
       return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');

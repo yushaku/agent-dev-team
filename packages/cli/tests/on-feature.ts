@@ -30,11 +30,15 @@ type Options = {
   readonly config?: Partial<ProjectConfig>;
   readonly orca?: Partial<Orca>;
   readonly git?: Partial<Git>;
+  /** TEAM_FEATURE is not set; else it is `f`. */ readonly noEnv?: boolean;
   /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
 };
 
 /** A feature `f` after `team init`. */
-export async function onFeature(work: (team: Team) => Promise<void>, { config = {}, orca = {}, git = {}, prepare }: Options = {}): Promise<void> {
+export async function onFeature(
+  work: (team: Team) => Promise<void>,
+  { config = {}, orca = {}, git = {}, noEnv = false, prepare }: Options = {},
+): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
   const notUsed = () => Promise.reject(new Error('not used'));
   const teamIn: Team['teamIn'] = async (worktree, ...argv) => {
@@ -42,7 +46,7 @@ export async function onFeature(work: (team: Team) => Promise<void>, { config = 
     const err: string[] = [];
     const deps: Deps = {
       cwd: worktree,
-      featureFromEnv: 'f',
+      featureFromEnv: noEnv ? undefined : 'f',
       teamBin: '/bin/team',
       skillsDir: '/skills',
       git: {

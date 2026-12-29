@@ -34,6 +34,9 @@ type Position =
 type Facts = {
   readonly feature: string;
   readonly runId: string;
+  /** The feature branch and the one it started from; '' until `run.started`. */
+  readonly branch: string;
+  readonly base: string;
   readonly closed: boolean;
   readonly gates: Readonly<Record<string, GateStatus>>;
   /** In ticket order. */
@@ -48,6 +51,8 @@ export type RunState = Facts & Position;
 const noFacts = (feature: string): Facts => ({
   feature,
   runId: '-',
+  branch: '',
+  base: '',
   closed: false,
   gates: {},
   tickets: [],
@@ -64,7 +69,7 @@ export function fold(feature: string, events: readonly TeamEvent[]): RunState {
 function apply(facts: Facts, event: TeamEvent): Facts {
   switch (event.type) {
     case 'run.started': {
-      return { ...facts, runId: event.runId };
+      return { ...facts, runId: event.runId, branch: field(event, 'branch'), base: field(event, 'base') };
     }
     case 'tickets.planned': {
       return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };

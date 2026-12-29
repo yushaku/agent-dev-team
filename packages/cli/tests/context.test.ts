@@ -1,0 +1,93 @@
+// Which feature a command is about, and the refusal when that feature has no Run.
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { onFeature, type Team } from './on-feature.ts';
+
+const objective = '--objective';
+const openGate1 = ['gate', 'open', 'gate1', '--material', 'm.md'];
+const otherName = 'work/other-name';
+
+type Run = Team & { readonly checkout: (branch: string) => void };
+
+/** Feature `f` on `feat/f`; the command runs on `main` until `checkout`. */
+const onMain = (work: (run: Run) => Promise<void>, noEnv = true): Promise<void> => {
+  let current = 'main';
+  const checkout: Run['checkout'] = (branch) => {
+    current = branch;
+  };
+  return onFeature((team) => work({ ...team, checkout }), { noEnv, git: { branch: () => Promise.resolve(current) } });
+};
+const init = ({ team }: Team, feature: string) => team('init', feature, objective, 'o');
+const closeRun = ({ team }: Team, feature: string) => team('close', '--feature', feature, '--override', 'close-before-gate2', '--because', 'abandoned');
+const featureOf = async ({ team }: Team, ...flags: string[]): Promise<string> =>
+  (JSON.parse((await team('status', '--json', ...flags)).out) as { feature: string }).feature;
+
+void test('the flag, then TEAM_FEATURE, come before the branch and the open Run', () =>
+  onMain(async (run) => {
+    await init(run, 'g');
+    run.checkout('feat/g');
+    assert.equal(await featureOf(run), 'f');
+    assert.equal(await featureOf(run, '--feature', 'h'), 'h');
+  }, false));
+
+void test('the only open Run, from any branch, for reads and writes', () =>
+  onMain(async (run) => {
+    assert.equal(await featureOf(run), 'f');
+    assert.equal((await run.team(...openGate1)).code, 0);
+    assert.deepEqual(
+      (await run.record()).map(({ type }) => type),
+      ['run.started', 'gate.opened'],
+    );
+    await init(run, 'g');
+    await closeRun(run, 'f');
+    assert.equal(await featureOf(run), 'g');
+  }));
+
+void test('the Run on the current branch, whatever the branch is called, also once closed', () =>
+  onMain(async (run) => {
+    await run.team('init', 'g', objective, 'o', '--branch', otherName);
+    run.checkout(otherName);
+    assert.equal(await featureOf(run), 'g');
+    await closeRun(run, 'g');
+    assert.equal(await featureOf(run), 'g');
+    await run.team('init', 'h', objective, 'o', '--branch', otherName);
+    assert.equal(await featureOf(run), 'h');
+  }));
+
+void test('several open Runs: refused with their list, nothing recorded', () =>
+  onMain(async (run) => {
+    await init(run, 'g');
+    const refusal = { code: 1, out: '', err: 'team: several features have an open Run: f (run_1, feat/f), g (run_1, feat/g)\n  fix: --feature <f>\n' };
+    assert.deepEqual(await run.team(...openGate1), refusal);
+    assert.deepEqual(await run.team('status'), refusal);
+    assert.equal((await run.record()).length, 1);
+  }));
+
+void test('no open Run: refused with team init and the closed features', () =>
+  onMain(async (run) => {
+    await closeRun(run, 'f');
+    const { code, err } = await run.team('status');
+    assert.equal(code, 1);
+    assert.equal(err, 'team: no feature has an open Run\n  fix: team init <f> --objective "<text>", or --feature <f> for a closed one: f\n');
+  }));
+
+const writes: readonly (readonly string[])[] = [
+  openGate1,
+  ['gate', 'resolve', 'gate1', '--reject', '--answer', 'no'],
+  ['dispatch', 'builder', '--ticket', '01'],
+  ['submit', '--ticket', '01', '--role', 'builder', '--verdict', 'implemented', '--report', 'r.md'],
+  ['close'],
+];
+for (const argv of writes) {
+  void test(`a feature without a Run is refused by ${argv.join(' ')}, and can still be read`, () =>
+    onMain(async (run) => {
+      await writeFile(join(run.dir, 'r.md'), 'report');
+      const other = ['--feature', 'other'];
+      const refusal = { code: 1, out: '', err: 'team: feature "other" has no Run\n  fix: team init other --objective "<text>"\n' };
+      assert.deepEqual(await run.team(...argv, ...other), refusal);
+      assert.deepEqual(await run.team('log', ...other), { code: 0, out: '', err: '' });
+      assert.equal((await run.team('status', ...other)).code, 0);
+    }));
+}

@@ -7,9 +7,14 @@ export const resolveGate = (gate: string): string =>
   `team gate resolve ${gate} --approve --answer "<answer>"${gate === 'gate1' ? ' --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)' : ''}, or --reject --answer "<answer>"`;
 const askPo = (gate: string): string => `wait for the PO, then: ${resolveGate(gate)}`;
 const openGate1 = 'team gate open gate1 --material <spec>';
+/** Every command but this one needs the feature's Run. */
+export const startRun = (feature: string): string => `team init ${feature} --objective "<text>"`;
 const dispatch = (role: string, ticket: string): string => `team dispatch ${role} --ticket ${ticket}`;
 
 export function nextStep(state: RunState): string {
+  if (state.runId === '-') {
+    return startRun(state.feature);
+  }
   switch (state.stage) {
     case 'planning': {
       return state.gates.gate1 === 'rejected' ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;

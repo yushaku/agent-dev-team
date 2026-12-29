@@ -17,7 +17,12 @@ type QueryFlags = { readonly feature?: string; readonly json?: boolean };
 type CommandFlags = { readonly feature?: string; readonly override?: readonly string[]; readonly because?: string };
 
 const featureFlag = {
-  feature: { kind: 'parsed', parse: String, brief: 'Feature (default: TEAM_FEATURE, then the branch topic)', optional: true },
+  feature: {
+    kind: 'parsed',
+    parse: String,
+    brief: 'Feature (default: TEAM_FEATURE, then the Run on the current branch, then the only open Run)',
+    optional: true,
+  },
 } as const;
 
 /** Read commands: no policy runs, so no override. */

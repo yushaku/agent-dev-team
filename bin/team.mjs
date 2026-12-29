@@ -7736,6 +7736,7 @@ function openSqliteStore(path) {
   const db = new DatabaseSync(path);
   db.exec(schema);
   const select = db.prepare("SELECT * FROM event WHERE feature = ? ORDER BY seq");
+  const selectRuns = db.prepare("SELECT * FROM event WHERE type IN ('run.started', 'run.closed') ORDER BY seq");
   const insert = db.prepare(
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`
@@ -7761,6 +7762,11 @@ function openSqliteStore(path) {
   };
   return {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
+    runs() {
+      const events = selectRuns.all().map((row) => upcast(toEvent(row)));
+      const closed = new Set(events.filter(({ type }) => type === "run.closed").map(({ feature }) => feature));
+      return events.filter(({ type }) => type === "run.started").map((event) => ({ feature: event.feature, runId: event.runId, branch: field(event, "branch"), closed: closed.has(event.feature) }));
+    },
     append(events) {
       db.exec("BEGIN IMMEDIATE");
       try {
@@ -10079,11 +10085,11 @@ var plan = (events, options2 = {}) => ({
 var refuse = (message, fix) => ({ kind: "refusal", message, fix });
 
 // usecases/close.ts
-var isOpen = ({ runId, closed }) => runId !== "-" && !closed;
 var closeBeforeGate2 = {
   id: "close-before-gate2",
   severity: "deny",
-  check: ({ state }) => isOpen(state) && state.gates.gate2 !== "approved" ? {
+  // Once the Run is closed there is nothing for a policy to protect.
+  check: ({ state }) => !state.closed && state.gates.gate2 !== "approved" ? {
     message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
     fix: "team status prints the step before it"
   } : void 0
@@ -10093,7 +10099,7 @@ var workerRunning = {
   severity: "deny",
   check: ({ state, tasks }) => {
     const running = tasks.filter(({ status: status2 }) => status2 === "dispatched");
-    return isOpen(state) && running.length > 0 ? {
+    return !state.closed && running.length > 0 ? {
       message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
     } : void 0;
@@ -10102,7 +10108,7 @@ var workerRunning = {
 var workerWorktreeGone = {
   id: "worker-worktree-gone",
   severity: "deny",
-  check: ({ state, delivery }) => isOpen(state) && delivery?.worker && !delivery.worker.head ? {
+  check: ({ state, delivery }) => !state.closed && delivery?.worker && !delivery.worker.head ? {
     message: `the worker worktree ${delivery.worker.path} is gone; commits that are not on ${delivery.branch} would be left behind`,
     fix: `check that ${delivery.branch} has the work (team log lists the reported commits)`
   } : void 0
@@ -10145,17 +10151,16 @@ var close = {
   name: "close",
   policies: [closeBeforeGate2, workerRunning, workerWorktreeGone],
   readsDelivery: true,
-  decide: ({ state, events, delivery }, { removeWorktree }) => {
+  decide: ({ state, delivery }, { removeWorktree }) => {
     const { feature, runId } = state;
-    const started = events.find(({ type }) => type === "run.started");
-    if (!delivery || !started) {
-      return refuse(`feature "${feature}" has no Run`, "pass --feature <f>; team log --feature <f> shows what a feature recorded");
+    if (!delivery) {
+      throw new Error("team close: the snapshot has no delivery");
     }
     const worker = presentWorker(delivery);
     if (state.closed) {
       return removeWorktree && worker ? refuse(`feature "${feature}" is already closed and kept its worktree`, `orca worktree rm --worktree 'path:${worker.path}'`) : plan([]);
     }
-    const move = moveOf(delivery, worker, field(started, "base"));
+    const move = moveOf(delivery, worker, state.base);
     if ("message" in move) {
       return refuse(move.message, move.fix);
     }
@@ -10209,6 +10214,8 @@ var names = (list) => list.join(", ") || "(none)";
 var noFacts = (feature) => ({
   feature,
   runId: "-",
+  branch: "",
+  base: "",
   closed: false,
   gates: {},
   tickets: [],
@@ -10222,7 +10229,7 @@ function fold(feature, events) {
 function apply(facts, event) {
   switch (event.type) {
     case "run.started": {
-      return { ...facts, runId: event.runId };
+      return { ...facts, runId: event.runId, branch: field(event, "branch"), base: field(event, "base") };
     }
     case "tickets.planned": {
       return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
@@ -10460,7 +10467,7 @@ function rejectionOf(events) {
   const last = events.findLast((event) => event.type === "tickets.planned" || event.type === "gate.resolved" && field(event, "gate") === "gate2");
   return last?.type === "gate.resolved" && last.data.approved === false ? field(last, "answer") : void 0;
 }
-function workOf(snapshot, role, no, base) {
+function workOf(snapshot, role, no) {
   const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== void 0) {
@@ -10468,7 +10475,7 @@ function workOf(snapshot, role, no, base) {
     return {
       kind: "review",
       of: reviewed,
-      from: reviewFrom(snapshot, no, built) ?? base,
+      from: reviewFrom(snapshot, no, built) ?? snapshot.state.base,
       ...built?.path && { report: built.path },
       ...built?.commit && { commit: built.commit }
     };
@@ -10478,9 +10485,9 @@ function workOf(snapshot, role, no, base) {
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
   return report || poAnswer ? { kind: "fix", ...report && { report }, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
-function worktreeOf({ state, events }, branch) {
+function worktreeOf({ state, events }) {
   const path = workerWorktree(events);
-  return path ? { path } : { newChild: state.feature, baseBranch: branch };
+  return path ? { path } : { newChild: state.feature, baseBranch: state.branch };
 }
 function pickNote(config, role, { alias, tier, fallback }) {
   const why = tier ? `tier ${tier}` : "--catalog";
@@ -10494,10 +10501,6 @@ var dispatch = {
     const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
     const { feature, runId } = state;
     const { role } = input;
-    const started = events.find(({ type }) => type === "run.started");
-    if (!started) {
-      return refuse(`feature "${feature}" has no Run`, `team init ${feature} --objective "<text>"`);
-    }
     const no = ticketNo(input.ticket);
     const planned2 = planOf(events);
     const ticket = planned2.find((known) => ticketNo(known.no) === no);
@@ -10525,7 +10528,7 @@ var dispatch = {
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir: skillsDir2,
       teamBin: teamBin2,
-      work: workOf(snapshot, role, no, field(started, "base"))
+      work: workOf(snapshot, role, no)
     });
     return plan(
       (made) => [
@@ -10557,7 +10560,7 @@ var dispatch = {
             kind: "orca.startWorker",
             key: workerKey,
             taskKey: key,
-            launch: { worktree: worktreeOf(snapshot, field(started, "branch")), agent, ...model && { model }, ...effort && { effort } }
+            launch: { worktree: worktreeOf(snapshot), agent, ...model && { model }, ...effort && { effort } }
           }
         ],
         notes: [pickNote(config, role, picked)]
@@ -10571,8 +10574,12 @@ var endTurn = "end the turn; the worker wakes you with team submit";
 var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
 var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
 var openGate1 = "team gate open gate1 --material <spec>";
+var startRun = (feature) => `team init ${feature} --objective "<text>"`;
 var dispatch2 = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
 function nextStep(state) {
+  if (state.runId === "-") {
+    return startRun(state.feature);
+  }
   switch (state.stage) {
     case "planning": {
       return state.gates.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
@@ -10716,6 +10723,7 @@ var slug = /^[a-z0-9][a-z0-9-]*$/;
 var init = {
   name: "init",
   policies: [],
+  startsRun: true,
   decide: ({ state, worktree, config }, input) => {
     if (!slug.test(input.feature)) {
       return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');
@@ -10816,16 +10824,29 @@ function shapeErrors(event) {
 
 // shell/context.ts
 import { dirname as dirname2, join as join3 } from "node:path";
-async function resolveContext(deps2, feature) {
+async function resolvePlace(deps2) {
   const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  return {
-    worktree,
-    mainCheckout: dirname2(commonDir),
-    storePath: join3(commonDir, "team", "team.db"),
-    branch,
-    feature: feature ?? deps2.featureFromEnv ?? (branch.split("/").pop() || branch)
-  };
+  return { worktree, mainCheckout: dirname2(commonDir), storePath: join3(commonDir, "team", "team.db"), branch };
 }
+function resolveFeature(deps2, store, branch, flag2) {
+  const given = flag2 ?? deps2.featureFromEnv;
+  if (given !== void 0) {
+    return given;
+  }
+  const runs = store.runs();
+  const open = runs.filter(({ closed }) => !closed);
+  const here = runs.filter((run3) => run3.branch === branch);
+  const found = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
+  if (found) {
+    return found.feature;
+  }
+  throw new Error(
+    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
+  fix: --feature <f>` : `no feature has an open Run
+  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
+  );
+}
+var only = (runs) => runs.length === 1 ? runs[0] : void 0;
 
 // shell/delivery.ts
 async function deliveryOf(git, { mainCheckout: cwd, worktree }, events) {
@@ -10918,9 +10939,10 @@ async function notify(deps2, context, config, events) {
 
 // shell/pipeline.ts
 async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
-  const context = await resolveContext(deps2, feature);
-  const store = deps2.openStore(context.storePath);
+  const place = await resolvePlace(deps2);
+  const store = deps2.openStore(place.storePath);
   try {
+    const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
     const events = store.read(context.feature);
     const state = fold(context.feature, events);
     const [tasks, config, delivery] = await Promise.all([
@@ -10942,6 +10964,9 @@ function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
   return deps2.telemetry.span(`team.${useCase.name}`, {}, async () => {
     const outcome = await withSnapshot(deps2, { feature: options2.feature, readsDelivery: useCase.readsDelivery }, async ({ context, snapshot, store }) => {
+      if (!useCase.startsRun && snapshot.state.runId === "-") {
+        return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
+      }
       const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
       if (verdict.denied) {
         return refused(deps2, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
@@ -11103,7 +11128,12 @@ async function runSubmit(deps2, { feature, ticket, role, verdict, report, commit
 
 // shell/app.ts
 var featureFlag = {
-  feature: { kind: "parsed", parse: String, brief: "Feature (default: TEAM_FEATURE, then the branch topic)", optional: true }
+  feature: {
+    kind: "parsed",
+    parse: String,
+    brief: "Feature (default: TEAM_FEATURE, then the Run on the current branch, then the only open Run)",
+    optional: true
+  }
 };
 var queryFlags = { ...featureFlag, json: { kind: "boolean", brief: "Print as JSON", optional: true } };
 var commandFlags = {

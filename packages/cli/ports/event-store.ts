@@ -6,10 +6,14 @@ export type Appended = {
   readonly existing: readonly TeamEvent[];
 };
 
+export type RecordedRun = { readonly feature: string; readonly runId: string; readonly branch: string; readonly closed: boolean };
+
 /** One per repository, shared by every worktree. It never holds a lock between calls. */
 export interface EventStore {
   /** The feature's events in `seq` order, already upcast. */
   read(feature: string): TeamEvent[];
+  /** Every feature with a `run.started`, oldest first. */
+  runs(): RecordedRun[];
   /** All of them or none, in one short write transaction. */
   append(events: readonly NewEvent[]): Appended;
   close(): void;

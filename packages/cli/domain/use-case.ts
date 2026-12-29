@@ -9,5 +9,7 @@ export type UseCase<Input> = {
   readonly policies: readonly Policy<Input>[];
   /** Load `snapshot.delivery`: Git calls the other commands do not need. */
   readonly readsDelivery?: boolean;
+  /** Runs on a feature without a Run; every other command is refused there, before its policies. */
+  readonly startsRun?: boolean;
   readonly decide: (snapshot: Snapshot, input: Input) => Decision;
 };

@@ -2,7 +2,7 @@
 // resolve context → load snapshot → policies → decide → apply effects → record events → hooks → `after` effects → print next.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
 import type { NewEvent } from '../domain/events.ts';
-import { nextStep } from '../domain/next.ts';
+import { nextStep, startRun } from '../domain/next.ts';
 import type { Decision, Made, Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { shapeErrors } from '../domain/event-data.ts';
@@ -10,7 +10,7 @@ import type { Snapshot } from '../domain/snapshot.ts';
 import { fold } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import type { Appended, EventStore } from '../ports/event-store.ts';
-import { type Context, resolveContext } from './context.ts';
+import { type Context, resolveFeature, resolvePlace } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
 import { applyAfter, applyEffects, notify } from './executor.ts';
@@ -28,9 +28,10 @@ async function withSnapshot<T>(
   { feature, readsDelivery = false }: { feature?: string; readsDelivery?: boolean },
   work: (loaded: Loaded) => Promise<T>,
 ): Promise<T> {
-  const context = await resolveContext(deps, feature);
-  const store = deps.openStore(context.storePath);
+  const place = await resolvePlace(deps);
+  const store = deps.openStore(place.storePath);
   try {
+    const context = { ...place, feature: resolveFeature(deps, store, place.branch, feature) };
     const events = store.read(context.feature);
     const state = fold(context.feature, events);
     const [tasks, config, delivery] = await Promise.all([
@@ -55,6 +56,9 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
   const overrides = options.overrides ?? new Map<string, string>();
   return deps.telemetry.span(`team.${useCase.name}`, {}, async () => {
     const outcome = await withSnapshot(deps, { feature: options.feature, readsDelivery: useCase.readsDelivery }, async ({ context, snapshot, store }) => {
+      if (!useCase.startsRun && snapshot.state.runId === '-') {
+        return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
+      }
       const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
       if (verdict.denied) {
         return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);

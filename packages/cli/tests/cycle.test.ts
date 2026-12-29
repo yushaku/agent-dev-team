@@ -49,7 +49,7 @@ function expectStep(steps: Step[], stage: string, next: string) {
 }
 
 void test('planning until gate1 opens, then the PO answers', () => {
-  expectStep([], 'planning', openGate1);
+  expectStep([], 'planning', 'team init f --objective "<text>"');
   expectStep([started], 'planning', openGate1);
   expectStep([started, opened('gate1')], 'gate1', askGate1);
 });

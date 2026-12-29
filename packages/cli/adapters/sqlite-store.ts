@@ -3,7 +3,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Actor, EventType, NewEvent, TeamEvent } from '../domain/events.ts';
+import { type Actor, type EventType, field, type NewEvent, type TeamEvent } from '../domain/events.ts';
 import { upcast } from '../domain/upcast.ts';
 import type { EventStore } from '../ports/event-store.ts';
 
@@ -33,6 +33,7 @@ export function openSqliteStore(path: string): EventStore {
   const db = new DatabaseSync(path);
   db.exec(schema);
   const select = db.prepare('SELECT * FROM event WHERE feature = ? ORDER BY seq');
+  const selectRuns = db.prepare("SELECT * FROM event WHERE type IN ('run.started', 'run.closed') ORDER BY seq");
   const insert = db.prepare(
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`,
@@ -59,6 +60,13 @@ export function openSqliteStore(path: string): EventStore {
   };
   return {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
+    runs() {
+      const events = selectRuns.all().map((row) => upcast(toEvent(row)));
+      const closed = new Set(events.filter(({ type }) => type === 'run.closed').map(({ feature }) => feature));
+      return events
+        .filter(({ type }) => type === 'run.started')
+        .map((event) => ({ feature: event.feature, runId: event.runId, branch: field(event, 'branch'), closed: closed.has(event.feature) }));
+    },
     append(events) {
       db.exec('BEGIN IMMEDIATE');
       try {

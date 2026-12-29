@@ -1,21 +1,17 @@
 // `team close`: fast-forwards the feature branch to the worker worktree's commits and closes the Run. It never merges into the base branch.
-import { field } from '../domain/events.ts';
 import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Delivery } from '../domain/snapshot.ts';
-import type { RunState } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type CloseInput = { readonly removeWorktree: boolean };
 
-/** Without a Run, or once it is closed, there is nothing for a policy to protect. */
-const isOpen = ({ runId, closed }: RunState): boolean => runId !== '-' && !closed;
-
 const closeBeforeGate2: Policy<CloseInput> = {
   id: 'close-before-gate2',
   severity: 'deny',
+  // Once the Run is closed there is nothing for a policy to protect.
   check: ({ state }) =>
-    isOpen(state) && state.gates.gate2 !== 'approved'
+    !state.closed && state.gates.gate2 !== 'approved'
       ? {
           message: `the PO has not approved gate2 (it is ${'gate2' in state.gates ? state.gates.gate2 : 'not opened'})`,
           fix: 'team status prints the step before it',
@@ -28,7 +24,7 @@ const workerRunning: Policy<CloseInput> = {
   severity: 'deny',
   check: ({ state, tasks }) => {
     const running = tasks.filter(({ status }) => status === 'dispatched');
-    return isOpen(state) && running.length > 0
+    return !state.closed && running.length > 0
       ? {
           message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(', ')}`,
           fix: 'end the turn and wait for its team submit; if that worker is gone, stop it in Orca first',
@@ -42,7 +38,7 @@ const workerWorktreeGone: Policy<CloseInput> = {
   id: 'worker-worktree-gone',
   severity: 'deny',
   check: ({ state, delivery }) =>
-    isOpen(state) && delivery?.worker && !delivery.worker.head
+    !state.closed && delivery?.worker && !delivery.worker.head
       ? {
           message: `the worker worktree ${delivery.worker.path} is gone; commits that are not on ${delivery.branch} would be left behind`,
           fix: `check that ${delivery.branch} has the work (team log lists the reported commits)`,
@@ -108,11 +104,10 @@ export const close: UseCase<CloseInput> = {
   name: 'close',
   policies: [closeBeforeGate2, workerRunning, workerWorktreeGone],
   readsDelivery: true,
-  decide: ({ state, events, delivery }, { removeWorktree }) => {
+  decide: ({ state, delivery }, { removeWorktree }) => {
     const { feature, runId } = state;
-    const started = events.find(({ type }) => type === 'run.started');
-    if (!delivery || !started) {
-      return refuse(`feature "${feature}" has no Run`, 'pass --feature <f>; team log --feature <f> shows what a feature recorded');
+    if (!delivery) {
+      throw new Error('team close: the snapshot has no delivery');
     }
     const worker = presentWorker(delivery);
     if (state.closed) {
@@ -120,7 +115,7 @@ export const close: UseCase<CloseInput> = {
         ? refuse(`feature "${feature}" is already closed and kept its worktree`, `orca worktree rm --worktree 'path:${worker.path}'`)
         : plan([]);
     }
-    const move = moveOf(delivery, worker, field(started, 'base'));
+    const move = moveOf(delivery, worker, state.base);
     if ('message' in move) {
       return refuse(move.message, move.fix);
     }
