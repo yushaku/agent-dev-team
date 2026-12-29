@@ -44,6 +44,7 @@ function toConfig(source: unknown): ProjectConfig {
     }
     return { ...spec, ...(spec.prefer && { prefer: spec.prefer.filter(isEnabled) }) };
   };
+  const roles = entries(models.roles, 'models.roles', role);
   return {
     base: text(mapping(root.branches, 'branches').base, 'branches.base') ?? defaultConfig.base,
     catalog: Object.fromEntries(
@@ -52,7 +53,8 @@ function toConfig(source: unknown): ProjectConfig {
         .map(([alias, { entry }]) => [alias, entry]),
     ),
     tiers: { fast: tiers.fast.filter(isEnabled), work: tiers.work.filter(isEnabled), top: tiers.top.filter(isEnabled) },
-    roles: { ...defaultConfig.roles, ...entries(models.roles, 'models.roles', role) },
+    // The file's order first (`next` suggests its first check), then the defaults it leaves out.
+    roles: { ...roles, ...defaultConfig.roles, ...roles },
     policies: entries(root.policies, 'policies', (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, 'hooks', texts, eventTypes),
   };

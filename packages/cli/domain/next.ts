@@ -1,5 +1,5 @@
 // The next command for a Run, so the Orchestrator never works out order itself.
-import type { RunState } from './state.ts';
+import { builder, type RunState } from './state.ts';
 
 const endTurn = 'end the turn; the worker wakes you with team submit';
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
@@ -24,7 +24,7 @@ export function nextStep(state: RunState): string {
     }
     case 'building':
     case 'fixing': {
-      return state.ticket.taskOut ? endTurn : dispatch('builder', state.ticket.no);
+      return state.ticket.taskOut ? endTurn : dispatch(builder, state.ticket.no);
     }
     case 'reviewing': {
       return state.ticket.taskOut ? endTurn : dispatch(state.checkRoles[0], state.ticket.no);
@@ -50,7 +50,9 @@ function judgement(ticket: Extract<RunState, { stage: 'judgement' }>['ticket']):
   if (!ticket?.report) {
     return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   }
-  // The check that did not pass, even when another reported after it.
-  const [role, verdict] = Object.entries(ticket.checks).find(([, given]) => given !== 'pass') ?? [ticket.report.role, ticket.report.verdict];
+  // The check that did not pass, else the build: a report of another role may have come after either.
+  const [role, verdict] =
+    Object.entries(ticket.checks).find(([, given]) => given !== 'pass') ??
+    (ticket.build ? [builder, ticket.build] : [ticket.report.role, ticket.report.verdict]);
   return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
 }

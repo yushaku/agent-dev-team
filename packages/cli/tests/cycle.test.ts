@@ -10,6 +10,8 @@ type Step = readonly [EventType, Readonly<Record<string, unknown>>];
 const endTurn = 'end the turn; the worker wakes you with team submit';
 const openGate1 = 'team gate open gate1 --material <spec>';
 const changes = 'changes requested';
+/** A role that does not check. */
+const outsider = 'support-engineer';
 const askGate1 =
   'wait for the PO, then: team gate resolve gate1 --approve --answer "<answer>" --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket), or --reject --answer "<answer>"';
 const askGate2 = 'wait for the PO, then: team gate resolve gate2 --approve --answer "<answer>", or --reject --answer "<answer>"';
@@ -176,7 +178,7 @@ void test('a ticket passes when every check since the latest build passed', () =
   expectStep([...pass, ...checked('qc', 'pass', '01')], 'gate2', openGate2);
   expectStep([...after, ...checked('qc', 'pass', '01')], 'gate2', openGate2);
   // A role that does not check says nothing about the build.
-  expectStep([...pass, ...checked('support-engineer', 'implemented', '01')], 'gate2', openGate2);
+  expectStep([...pass, ...checked(outsider, 'implemented', '01')], 'gate2', openGate2);
 });
 
 void test('any check asking for changes starts one fix round', () => {
@@ -185,7 +187,7 @@ void test('any check asking for changes starts one fix round', () => {
   assert.equal(run(...asked).tickets[0]?.round, 2);
   const both = [...oneTicket, ...built('01'), ...checked('reviewer', changes, '01'), ...checked('qc', changes, '01', 2)];
   assert.equal(run(...both).tickets[0]?.round, 2);
-  expectStep([...both, ...checked('support-engineer', 'blocked', '01', 2)], 'fixing', build('01'));
+  expectStep([...both, ...checked(outsider, 'blocked', '01', 2)], 'fixing', build('01'));
 });
 
 void test('a check after the fix round counts only the checks after the new build', () => {
@@ -202,4 +204,14 @@ void test('a judgement verdict of any check is for the Orchestrator, whichever r
   expectStep([...after, ...pass, ...unsure], 'judgement', decideOn('qc', 'inconclusive'));
   expectStep([...after, ...unsure, ...pass], 'judgement', decideOn('qc', 'inconclusive'));
   expectStep([...after, ...pass, ...unsure, sent('qc', '01', 1, 2), report('pass', 'qc', '01', 1, 2)], 'gate2', openGate2);
+});
+
+const done = 'implemented';
+
+void test('a report of a role that does not check does not hide the latest build', () => {
+  const looked = checked(outsider, done, '01');
+  const after = [...oneTicket, ...built('01')];
+  expectStep([...after, ...looked], 'reviewing', review('01'));
+  const partial = [...oneTicket, sent('builder', '01'), report('partial', 'builder', '01')];
+  expectStep([...partial, ...looked], 'judgement', decideOn('builder', 'partial'));
 });

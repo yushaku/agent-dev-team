@@ -9,7 +9,12 @@ const work = { agent: 'claude', model: 'sonnet', effort: 'medium' };
 const config: Partial<ProjectConfig> = {
   catalog: { 'claude-work': work, plain: { agent: 'pi' } },
   tiers: { fast: ['plain'], work: ['claude-work'], top: [] },
-  roles: { builder: { tier: 'work' }, reviewer: { tier: 'top', reviews: 'builder' }, qc: { tier: 'fast', reviews: 'builder' } },
+  roles: {
+    builder: { tier: 'work' },
+    reviewer: { tier: 'top', reviews: 'builder' },
+    qc: { tier: 'fast', reviews: 'builder' },
+    'support-engineer': { tier: 'work' },
+  },
 };
 const changes = 'changes requested';
 const newTicket = 't/03-docs.md';
@@ -298,6 +303,35 @@ void test('two checks asking for changes are both listed for the builder', () =>
     await run.report(changes, 'c1');
     await run.dispatch('builder', '01');
     assert.match(specOf(run), /asked for changes: `r2\.md`, `r3\.md`\./);
+  }));
+
+void test('a build a check could not judge does not anchor the next range', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
+    await sendAndReport(run, 'qc', '01', 'inconclusive', 'c1');
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c2');
+    await run.dispatch('reviewer', '01');
+    assert.match(specOf(run), /Range: `main\.\.c2`/);
+  }));
+
+void test('review-without-build: retrying inconclusive is fine, unless another check asked for changes', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'qc', '01', 'inconclusive');
+    const retry = await run.dispatch('qc', '01');
+    assert.doesNotMatch(retry.err, /review-without-build/);
+    await run.report('inconclusive');
+    await sendAndReport(run, 'reviewer', '01', changes);
+    assert.match((await run.dispatch('qc', '01')).err, /\[review-without-build\]/);
+  }));
+
+void test('a report of a role that does not check leaves the build to review', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'support-engineer', '01', 'implemented');
+    assert.match((await run.team('status')).out, /team dispatch reviewer --ticket 01/);
+    assert.doesNotMatch((await run.dispatch('reviewer', '01')).err, /review-without-build/);
   }));
 
 void test('a worker that does not start leaves no event', () =>

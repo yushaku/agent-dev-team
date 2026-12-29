@@ -5,7 +5,7 @@ import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
-import { allPass, asksChanges, builder, changesRequested, isReport, passed, type Report, type RunState, ticketNo, workerWorktree } from '../domain/state.ts';
+import { allPass, asksChanges, builder, changesRequested, passed, type Report, type RunState, ticketNo, workerWorktree } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
@@ -73,9 +73,10 @@ const reviewWithoutBuild: Policy<DispatchInput> = {
       return;
     }
     const judged = Object.hasOwn(ticket.checks, input.role);
-    // A build nobody sent back that this role has not judged; or its own unsettled verdict, to try again.
-    const fresh = !judged && !asksChanges(ticket) && (isReport(ticket.report, reviewed, implemented) || allPass(ticket.checks));
-    if (fresh || (judged && ticket.checks[input.role] === 'inconclusive')) {
+    const built = reviewed === builder ? ticket.build === implemented : ticket.report?.role === reviewed && ticket.report.verdict === implemented;
+    // A build nobody sent back, that this role has not judged or could not settle.
+    const fresh = judged ? ticket.checks[input.role] === 'inconclusive' : built || allPass(ticket.checks);
+    if (fresh && !asksChanges(ticket)) {
       return;
     }
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : 'nothing was reported';
@@ -94,22 +95,26 @@ const planOf = (events: readonly TeamEvent[]): readonly PlannedTicket[] =>
 const dispatchesOf = (events: readonly TeamEvent[], no: string): readonly TeamEvent[] =>
   events.filter((event) => event.type === dispatchedType && ticketNo(field(event, 'ticket')) === no);
 
-/** One build of a ticket and what each check last settled on it. */
-type Build = { readonly ticket: string; readonly commit: string; readonly checks: Map<string, Report> };
+/** One build of a ticket: what each check last settled on it, and each check's latest verdict of any kind. */
+type Build = { readonly ticket: string; readonly commit: string; readonly checks: Map<string, Report>; readonly verdicts: Map<string, string> };
 
 /** The reports split at each builder report, oldest first; builds no check settled are left out. */
 function checkedBuilds({ reports, checkRoles }: RunState): readonly Build[] {
   const latest = new Map<string, Build>();
   const builds = new Set<Build>();
+  const newBuild = (ticket: string, commit: string): Build => ({ ticket, commit, checks: new Map(), verdicts: new Map() });
   for (const report of reports) {
     const { ticket, role, verdict } = report;
     if (role === builder) {
-      latest.set(ticket, { ticket, commit: report.commit, checks: new Map() });
-    } else if (checkRoles.includes(role) && (verdict === 'pass' || verdict === changesRequested)) {
-      const build = latest.get(ticket) ?? { ticket, commit: '', checks: new Map<string, Report>() };
+      latest.set(ticket, newBuild(ticket, report.commit));
+    } else if (checkRoles.includes(role)) {
+      const build = latest.get(ticket) ?? newBuild(ticket, '');
       latest.set(ticket, build);
-      builds.add(build);
-      build.checks.set(role, report);
+      build.verdicts.set(role, verdict);
+      if (verdict === 'pass' || verdict === changesRequested) {
+        builds.add(build);
+        build.checks.set(role, report);
+      }
     }
   }
   return [...builds];
@@ -118,7 +123,7 @@ function checkedBuilds({ reports, checkRoles }: RunState): readonly Build[] {
 /** A passed build: the commit its checks covered (their `--commit`, else the build's) and when the last of them passed. */
 const passesOf = (builds: readonly Build[]) =>
   builds
-    .filter(({ checks }) => allPass(Object.fromEntries([...checks].map(([role, { verdict }]) => [role, verdict]))))
+    .filter(({ verdicts }) => allPass(Object.fromEntries(verdicts)))
     .map(({ ticket, commit, checks }) => {
       const reports = [...checks.values()];
       return { ticket, commit: reports.findLast((report) => report.commit)?.commit ?? commit, seq: Math.max(...reports.map(({ seq }) => seq)) };

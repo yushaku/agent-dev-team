@@ -12,7 +12,7 @@ import { noTracker, scriptHooks } from '../adapters/integrations.ts';
 import { orcaCli } from '../adapters/orca-cli.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
-import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
+import { checkRoles, defaultConfig, type ProjectConfig } from '../domain/config.ts';
 import { pickAlias } from '../domain/pick-alias.ts';
 import type { Deps } from '../shell/deps.ts';
 import { runQuery } from '../shell/pipeline.ts';
@@ -96,6 +96,12 @@ void test('defaults for a missing file, an empty one and missing keys', async ()
   });
 });
 
+void test('roles keep the order of the file, omitted defaults after them', async () => {
+  const config = await load('models: {roles: {qc: {tier: fast, reviews: builder}, reviewer: {tier: top}}}');
+  assert.deepEqual(Object.keys(config.roles), ['qc', 'reviewer', 'builder', 'support-engineer']);
+  assert.deepEqual(checkRoles(config), ['qc', 'reviewer']);
+});
+
 void test('a malformed file is an error with its path and key', async () => {
   const cases: [string, RegExp][] = [
     ['models: [unclosed\n', /line \d+/],
@@ -155,7 +161,7 @@ void test('pickAlias: what cannot be picked comes with its fix', async () => {
   assert.deepEqual(pickAlias(config, 'builder', { tier: 'huge' }), { message: 'tier "huge" is unknown', fix: '--tier with one of: fast, work, top' });
   assert.deepEqual(pickAlias(config, 'designer'), {
     message: 'role "designer" is unknown',
-    fix: 'use one of: builder, reviewer, support-engineer, qc, or add it under models.roles in .team/config.yaml',
+    fix: 'use one of: builder, support-engineer, qc, reviewer, or add it under models.roles in .team/config.yaml',
   });
   assert.ok('message' in pickAlias(config, 'designer', { catalog: 'quick' }), '--catalog does not make a role known');
   assert.deepEqual(pickAlias(defaultConfig, 'reviewer'), {

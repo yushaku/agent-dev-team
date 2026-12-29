@@ -7436,13 +7436,15 @@ function toConfig(source) {
     }
     return { ...spec, ...spec.prefer && { prefer: spec.prefer.filter(isEnabled) } };
   };
+  const roles = entries(models.roles, "models.roles", role);
   return {
     base: text(mapping(root.branches, "branches").base, "branches.base") ?? defaultConfig.base,
     catalog: Object.fromEntries(
       Object.entries(everyEntry).filter(([alias]) => isEnabled(alias)).map(([alias, { entry }]) => [alias, entry])
     ),
     tiers: { fast: tiers.fast.filter(isEnabled), work: tiers.work.filter(isEnabled), top: tiers.top.filter(isEnabled) },
-    roles: { ...defaultConfig.roles, ...entries(models.roles, "models.roles", role) },
+    // The file's order first (`next` suggests its first check), then the defaults it leaves out.
+    roles: { ...roles, ...defaultConfig.roles, ...roles },
     policies: entries(root.policies, "policies", (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, "hooks", texts, eventTypes)
   };
@@ -10289,10 +10291,11 @@ function withReport(facts, event) {
   const { taskOut, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, "verdict") };
   const isCheck = facts.checkRoles.includes(report.role);
-  const before = report.role === builder ? {} : ticket.checks;
+  const isBuild = report.role === builder;
+  const before = isBuild ? {} : ticket.checks;
   const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
   const newRound = !asksChanges(ticket) && asksChanges({ checks });
-  const after = { ...rest, report, checks, round: newRound ? ticket.round + 1 : ticket.round };
+  const after = { ...rest, ...isBuild && { build: report.verdict }, report, checks, round: newRound ? ticket.round + 1 : ticket.round };
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
@@ -10302,7 +10305,6 @@ function withReport(facts, event) {
 var workerWorktree = (events) => events.filter(({ type }) => type === "task.dispatched").map((event) => field(event, "workspace")).findLast(Boolean);
 var builder = "builder";
 var changesRequested = "changes requested";
-var isReport = (report, role, verdict) => report?.role === role && report.verdict === verdict;
 var allPass = (verdicts2) => Object.keys(verdicts2).length > 0 && Object.values(verdicts2).every((verdict) => verdict === "pass");
 var passed = ({ checks }) => allPass(checks);
 var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
@@ -10328,7 +10330,7 @@ function ticketPosition(tickets) {
     return void 0;
   }
   const toFix = left.filter((ticket) => asksChanges(ticket));
-  const toReview = left.filter(({ report, checks }) => Object.keys(checks).length === 0 && isReport(report, builder, "implemented"));
+  const toReview = left.filter(({ build, checks }) => Object.keys(checks).length === 0 && build === "implemented");
   const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
   if (toDecide) {
     return { stage: "judgement", ticket: toDecide };
@@ -10457,8 +10459,9 @@ var reviewWithoutBuild = {
       return;
     }
     const judged = Object.hasOwn(ticket.checks, input.role);
-    const fresh = !judged && !asksChanges(ticket) && (isReport(ticket.report, reviewed, implemented) || allPass(ticket.checks));
-    if (fresh || judged && ticket.checks[input.role] === "inconclusive") {
+    const built = reviewed === builder ? ticket.build === implemented : ticket.report?.role === reviewed && ticket.report.verdict === implemented;
+    const fresh = judged ? ticket.checks[input.role] === "inconclusive" : built || allPass(ticket.checks);
+    if (fresh && !asksChanges(ticket)) {
       return;
     }
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : "nothing was reported";
@@ -10473,20 +10476,24 @@ var dispatchesOf = (events, no) => events.filter((event) => event.type === dispa
 function checkedBuilds({ reports, checkRoles: checkRoles2 }) {
   const latest = /* @__PURE__ */ new Map();
   const builds = /* @__PURE__ */ new Set();
+  const newBuild = (ticket, commit) => ({ ticket, commit, checks: /* @__PURE__ */ new Map(), verdicts: /* @__PURE__ */ new Map() });
   for (const report of reports) {
     const { ticket, role, verdict } = report;
     if (role === builder) {
-      latest.set(ticket, { ticket, commit: report.commit, checks: /* @__PURE__ */ new Map() });
-    } else if (checkRoles2.includes(role) && (verdict === "pass" || verdict === changesRequested)) {
-      const build = latest.get(ticket) ?? { ticket, commit: "", checks: /* @__PURE__ */ new Map() };
+      latest.set(ticket, newBuild(ticket, report.commit));
+    } else if (checkRoles2.includes(role)) {
+      const build = latest.get(ticket) ?? newBuild(ticket, "");
       latest.set(ticket, build);
-      builds.add(build);
-      build.checks.set(role, report);
+      build.verdicts.set(role, verdict);
+      if (verdict === "pass" || verdict === changesRequested) {
+        builds.add(build);
+        build.checks.set(role, report);
+      }
     }
   }
   return [...builds];
 }
-var passesOf = (builds) => builds.filter(({ checks }) => allPass(Object.fromEntries([...checks].map(([role, { verdict }]) => [role, verdict])))).map(({ ticket, commit, checks }) => {
+var passesOf = (builds) => builds.filter(({ verdicts: verdicts2 }) => allPass(Object.fromEntries(verdicts2))).map(({ ticket, commit, checks }) => {
   const reports = [...checks.values()];
   return { ticket, commit: reports.findLast((report) => report.commit)?.commit ?? commit, seq: Math.max(...reports.map(({ seq }) => seq)) };
 }).toSorted((a, b) => a.seq - b.seq);
@@ -10623,7 +10630,7 @@ function nextStep(state) {
     }
     case "building":
     case "fixing": {
-      return state.ticket.taskOut ? endTurn : dispatch2("builder", state.ticket.no);
+      return state.ticket.taskOut ? endTurn : dispatch2(builder, state.ticket.no);
     }
     case "reviewing": {
       return state.ticket.taskOut ? endTurn : dispatch2(state.checkRoles[0], state.ticket.no);
@@ -10646,7 +10653,7 @@ function judgement(ticket) {
   if (!ticket?.report) {
     return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   }
-  const [role, verdict] = Object.entries(ticket.checks).find(([, given]) => given !== "pass") ?? [ticket.report.role, ticket.report.verdict];
+  const [role, verdict] = Object.entries(ticket.checks).find(([, given]) => given !== "pass") ?? (ticket.build ? [builder, ticket.build] : [ticket.report.role, ticket.report.verdict]);
   return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch2(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
 }
 

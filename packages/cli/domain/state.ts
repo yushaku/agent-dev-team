@@ -13,6 +13,8 @@ type TicketState = {
   readonly taskOut?: { readonly id: string; readonly role: string };
   /** The latest report; it stays while a later Task is out. */
   readonly report?: { readonly role: string; readonly verdict: string };
+  /** The latest builder verdict; other roles' reports leave it. */
+  readonly build?: string;
   /** The latest verdict of each check role since the latest builder report. */
   readonly checks: Verdicts;
 };
@@ -146,11 +148,12 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   const report = { role: taskOut.role, verdict: field(event, 'verdict') };
   const isCheck = facts.checkRoles.includes(report.role);
   // New code: every earlier verdict was about older code.
-  const before = report.role === builder ? {} : ticket.checks;
+  const isBuild = report.role === builder;
+  const before = isBuild ? {} : ticket.checks;
   const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
   // One fix round however many checks ask for it.
   const newRound = !asksChanges(ticket) && asksChanges({ checks });
-  const after = { ...rest, report, checks, round: newRound ? ticket.round + 1 : ticket.round };
+  const after = { ...rest, ...(isBuild && { build: report.verdict }), report, checks, round: newRound ? ticket.round + 1 : ticket.round };
   return {
     ...facts,
     tickets: facts.tickets.map((known) => (known === ticket ? after : known)),
@@ -167,8 +170,6 @@ export const workerWorktree = (events: readonly TeamEvent[]): string | undefined
 
 export const builder = 'builder';
 export const changesRequested = 'changes requested';
-
-export const isReport = (report: TicketState['report'], role: string, verdict: string): boolean => report?.role === role && report.verdict === verdict;
 
 /** At least one check, and every one of them passed. */
 export const allPass = (verdicts: Verdicts): boolean => Object.keys(verdicts).length > 0 && Object.values(verdicts).every((verdict) => verdict === 'pass');
@@ -203,7 +204,7 @@ function ticketPosition(tickets: readonly TicketState[]): Position | undefined {
     return undefined;
   }
   const toFix = left.filter((ticket) => asksChanges(ticket));
-  const toReview = left.filter(({ report, checks }) => Object.keys(checks).length === 0 && isReport(report, builder, 'implemented'));
+  const toReview = left.filter(({ build, checks }) => Object.keys(checks).length === 0 && build === 'implemented');
   const toDecide = left.find((ticket) => ticket.report && !toFix.includes(ticket) && !toReview.includes(ticket));
   if (toDecide) {
     return { stage: 'judgement', ticket: toDecide };
