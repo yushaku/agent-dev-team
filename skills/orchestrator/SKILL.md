@@ -26,7 +26,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 
 ## Flow
 
-1. **Start:** read `.team/config.yaml` (missing: run `init-team`) and `.team/SCRIPTS.md` when it exists. New objective: `team init <feature> --objective "<text>"`. Resume: `team status`, then `.team/<feature>/decisions.md`. Pass `--feature <feature>` to later commands when your branch is not the feature's.
+1. **Start:** read `.team/config.yaml` (missing: run `init-team`) and `.team/SCRIPTS.md` when it exists. New objective: `team init <feature> --objective "<text>"`. Resume: `team status`, then `.team/<feature>/decisions.md`. With several features open at once, `team` refuses to guess: pass `--feature <feature>`.
 2. **Plan** with the Matt skills. When a choice is hard to reverse, needs a new dependency or is new to this repo, run solution research with read-only subagents before asking the PO about it: `$AGENT_TEAM_HOME/skills/researcher/references/solution-research.md` (default home `~/.agents/teams`). Put the chosen approach, the rejected options and their sources in the spec's implementation decisions, so Gate 1 covers them.
 3. **Gate 1:** `team gate open gate1 --material <spec>`, show the PO the spec and tickets, and wait. Record the answer with `team gate resolve gate1 --approve --answer "<answer>" --ticket <path>[:<blocked-by>,...]` (one `--ticket` per ticket), or `--reject --answer "<answer>"`. Record PO decisions in `.team/<feature>/decisions.md`.
 4. **Build and review:** follow `next:` until it names gate2. After a dispatch, end the turn; the worker's `team submit` wakes you. On each wake read the report, then run `team status`. When it asks you to decide, see Judgement.
