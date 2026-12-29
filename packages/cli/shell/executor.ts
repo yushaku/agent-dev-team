@@ -1,7 +1,7 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
 import type { TeamEvent } from '../domain/events.ts';
-import { type AfterEffect, type Effect, type Made, startCommitKey, workspaceKey } from '../domain/plan.ts';
+import { type AfterEffect, type Effect, type Made, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
 
@@ -21,6 +21,14 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       made.set(effect.key, await deps.orca.createRun(effect.objective));
       return;
     }
+    case 'git.readCommit': {
+      const commit = await deps.git.commit(context.mainCheckout, `refs/heads/${effect.branch}`);
+      if (!commit) {
+        throw new Error(`no commit for branch "${effect.branch}"; nothing was started\n  fix: restore the feature branch, then rerun`);
+      }
+      made.set(effect.key, commit);
+      return;
+    }
     case 'git.ensureBranch': {
       await deps.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
@@ -37,11 +45,6 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       const { dispatchId, workspace } = await deps.orca.startWorker(runId, taskId, effect.launch);
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
-      // Read at once, before the worker can commit: what its ticket's reviews start from.
-      const head = 'newChild' in effect.launch.worktree ? await deps.git.commit(workspace, 'HEAD') : undefined;
-      if (head) {
-        made.set(startCommitKey(effect.key), head);
-      }
       return;
     }
     case 'git.moveBranch': {

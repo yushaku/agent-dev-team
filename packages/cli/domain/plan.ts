@@ -10,6 +10,8 @@ export type WorkerLaunch = CatalogEntry & {
 /** `key` names what an effect makes; one that makes nothing has none. Orca creates a new one each time: the recorded event is what stops a repeat. */
 export type Effect =
   | { readonly kind: 'orca.createRun'; readonly key: string; readonly objective: string }
+  /** The commit `branch` is at; fails when it has none. */
+  | { readonly kind: 'git.readCommit'; readonly key: string; readonly branch: string }
   | { readonly kind: 'git.ensureBranch'; readonly key: string; readonly branch: string; readonly base: string }
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
   | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: WorkerLaunch }

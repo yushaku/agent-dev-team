@@ -41,7 +41,7 @@ const decideFor = (ticket: string, role: string, verdict: string) =>
   `decide on ticket ${ticket} (${role}: ${verdict}): send back (team dispatch ${role} --ticket ${ticket}), re-scope (${openGate1}) or ask the PO`;
 
 const decideBusy = (ticket: string, role: string, verdict: string) =>
-  `decide on ticket ${ticket} (${role}: ${verdict}): re-scope (${openGate1}) or ask the PO; no agent slot is free, send back later`;
+  `decide on ticket ${ticket} (${role}: ${verdict}): re-scope (${openGate1}) or ask the PO; no agent slot is left, send back later`;
 
 const run = (...steps: Step[]) =>
   fold(
@@ -131,7 +131,10 @@ void test('tickets that block each other are for the Orchestrator to decide', ()
 void test('a retry replaces the Task: only its report counts', () => {
   const retried = [...approved, sent('builder', '01'), sent('builder', '01', 1, 2)];
   expectStep([...retried, report('failed', 'builder', '01')], 'building', endTurn);
-  expectStep([...retried, report('implemented', 'builder', '01', 1, 2)], 'reviewing', review('01'));
+  // The replaced worker may still write in the ticket's worktree: nothing else goes there until it reports or ends.
+  const rebuilt = [...retried, report('implemented', 'builder', '01', 1, 2)];
+  expectStep(rebuilt, 'reviewing', endTurn);
+  expectStep([...rebuilt, report('failed', 'builder', '01')], 'reviewing', review('01'));
 });
 
 void test('a gate opened while a Task is out still waits for the PO', () => {
@@ -243,7 +246,7 @@ void test('every actionable ticket is listed: judgement, then fix, review, build
   expectStep([...steps, sent('builder', '01')], 'building', decideBusy('04', 'builder', 'blocked'), 1);
   // A ticket with a worker out is offered for nothing; the free slots go to the others in the same order.
   expectStep([...steps, sent('builder', '04', 1, 2)], 'building', `${build('03')}\n${review('02')}`, 3);
-  expectStep([...steps, sent('builder', '03', 2)], 'building', `${decideFor('04', 'builder', 'blocked')}\n${review('02')}\n${build('01')}`);
+  expectStep([...steps, sent('builder', '03', 2)], 'building', `${decideBusy('04', 'builder', 'blocked')}\n${review('02')}\n${build('01')}`);
 });
 
 void test('while a Task is out, a rejected gate2 can still be decided', () => {
@@ -251,7 +254,7 @@ void test('while a Task is out, a rejected gate2 can still be decided', () => {
   expectStep(
     steps,
     'building',
-    "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); no agent slot is free, dispatch fixes later",
+    "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); no agent slot is left, dispatch fixes later",
     1,
   );
 });

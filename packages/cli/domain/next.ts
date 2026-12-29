@@ -1,5 +1,5 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
-import { builder, openWork, passed, type RunState, type TicketState, type Waiting } from './state.ts';
+import { builder, holderOf, openWork, passed, type RunState, type TicketState, type Waiting } from './state.ts';
 
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
 export const resolveGate = (gate: string): string =>
@@ -50,14 +50,40 @@ function waitingItem(waiting: Waiting, runId: string): Item {
   return { kind: 'waiting', line: `${who} ${answer(waiting, runId)}`, ...(ticket && { ticket }), ...(role && { role }) };
 }
 
-const noSlot = 'no agent slot is free';
+const noSlot = 'no agent slot is left';
 
-/** The first `free` of them carry their dispatch. */
-const endedItems = (tickets: readonly TicketState[], free: number): Item[] =>
+/**
+ * The free slots, one worker per worktree, so that a listed dispatch is never refused. `claim` takes one for the ticket
+ * or says why none can; `free` is how many are left.
+ */
+function slots(state: RunState, maxAgents: number) {
+  let free = Math.max(0, maxAgents - state.tasksOut.length);
+  const claimed = new Set<string>();
+  return {
+    free: () => free,
+    claim: (no: string): string | undefined => {
+      const worktree = state.workspaces[no] ?? `ticket ${no}`;
+      if (holderOf(state, no) || claimed.has(worktree)) {
+        return 'its worktree is in use';
+      }
+      if (free === 0) {
+        return noSlot;
+      }
+      free -= 1;
+      claimed.add(worktree);
+      return;
+    },
+  };
+}
+
+type Slots = ReturnType<typeof slots>;
+
+const endedItems = (tickets: readonly TicketState[], { claim }: Slots): Item[] =>
   tickets
     .flatMap(({ no, lost }) => (lost ? [{ no, ...lost }] : []))
-    .map(({ no, role, status, dispatchId }, index) => {
-      const retry = index < free ? `then: ${dispatch(role, no)}` : `${noSlot}, start it again later`;
+    .map(({ no, role, status, dispatchId }) => {
+      const busy = claim(no);
+      const retry = busy ? `${busy}, start it again later` : `then: ${dispatch(role, no)}`;
       const line = `${no} ${role}: worker ended without team submit (${status}); read: ${readWorker(dispatchId)}, ${retry}`;
       return { kind: 'ended', line, ticket: no, role };
     });
@@ -66,7 +92,7 @@ const sendsOut = new Set<Item['kind']>(['fix', 'review', 'build']);
 
 /**
  * Waiting workers and ended ones first, then judgement, then fixes, reviews, new builds, gates and close; tickets in their order.
- * No more dispatches than the slots `maxAgents` leaves free.
+ * The slots `maxAgents` leaves free go to ended, fix, review and build in that order; a judgement's send back gets what is left.
  */
 export function nextSteps(state: RunState, maxAgents: number): readonly Item[] {
   if (state.runId === '-') {
@@ -75,25 +101,23 @@ export function nextSteps(state: RunState, maxAgents: number): readonly Item[] {
   if (state.closed) {
     return [];
   }
-  const free = Math.max(0, maxAgents - state.tasksOut.length);
-  const ended = endedItems(state.tickets, free);
-  const fromOrca = [...state.waiting.map((waiting) => waitingItem(waiting, state.runId)), ...ended];
+  const free = slots(state, maxAgents);
+  const fromOrca = [...state.waiting.map((waiting) => waitingItem(waiting, state.runId)), ...endedItems(state.tickets, free)];
   // An open gate is never hidden: answering the PO needs no agent.
   const waiting = ['gate1', 'gate2'].filter((gate) => state.gates[gate] === 'open').map((gate): Item => ({ kind: 'gate', line: askPo(gate) }));
   const rest = actionable(state, free).filter(({ line }) => waiting.every((gate) => gate.line !== line));
-  const dispatches = new Set(rest.filter(({ kind }) => sendsOut.has(kind)).slice(0, Math.max(0, free - ended.length)));
   // Gates and close cover all the work: they wait until no worker is out.
-  const allowed = rest.filter((item) => (sendsOut.has(item.kind) ? dispatches.has(item) : item.kind === 'judgement' || state.tasksOut.length === 0));
+  const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === 'judgement' || state.tasksOut.length === 0);
   return [...fromOrca, ...allowed, ...waiting];
 }
 
-function actionable(state: RunState, free: number): readonly Item[] {
+function actionable(state: RunState, free: Slots): readonly Item[] {
   if (state.gates.gate1 !== 'approved') {
     return [gate1Item(state)];
   }
   if (state.gates.gate2 === 'rejected') {
     const rescope = `re-scope (${openGate1})`;
-    const choice = free === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, '<no>')}) or ${rescope}`;
+    const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, '<no>')}) or ${rescope}`;
     return [{ kind: 'judgement', line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
   return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state, free);
@@ -113,29 +137,26 @@ function gate2Item({ gates }: RunState): Item {
   return { kind: 'gate', line: gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>' };
 }
 
-function ticketItems({ tickets, checkRoles, tasksOut }: RunState, free: number): readonly Item[] {
+function ticketItems({ tickets, checkRoles, tasksOut }: RunState, { claim }: Slots): readonly Item[] {
   const work = openWork(tickets);
   const sendOut = (kind: 'fix' | 'review' | 'build', role: string, list: readonly TicketState[]): Item[] =>
     // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
-    list.filter(({ lost, taskOut }) => !lost && !taskOut).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
-  const items = [
-    // A ticket a worker still has was already sent back.
-    ...work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, free === 0)),
-    ...sendOut('fix', builder, work.fix),
-    ...sendOut('review', checkRoles[0], work.review),
-    ...sendOut('build', builder, work.build),
-  ];
+    list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
+  const sent = [...sendOut('fix', builder, work.fix), ...sendOut('review', checkRoles[0], work.review), ...sendOut('build', builder, work.build)];
+  // Claimed after them, listed before them. A ticket a worker still has was already sent back.
+  const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, claim(ticket.no)));
+  const items = [...decide, ...sent];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   // A Task that is out may unblock the rest.
   return items.length > 0 || tasksOut.length > 0 || tickets.some(({ lost }) => lost) ? items : [{ kind: 'judgement', line: stuck }];
 }
 
-function judgement({ no, checks, build, report }: TicketState, busy: boolean): Item {
+function judgement({ no, checks, build, report }: TicketState, busy: string | undefined): Item {
   // The check that did not pass, else the build: a report of another role may have come after either.
   const [role, verdict] =
     Object.entries(checks).find(([, given]) => given !== 'pass') ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? '']);
   const others = `re-scope (${openGate1}) or ask the PO`;
-  const choice = busy ? `${others}; ${noSlot}, send back later` : `send back (${dispatch(role, no)}), ${others}`;
+  const choice = busy ? `${others}; ${busy}, send back later` : `send back (${dispatch(role, no)}), ${others}`;
   const line = `decide on ticket ${no} (${role}: ${verdict}): ${choice}`;
   return { kind: 'judgement', line, ticket: no, role, verdict };
 }

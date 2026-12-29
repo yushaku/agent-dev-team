@@ -25,11 +25,15 @@ const secondTicket = '/abs/02-ui.md';
 const material = 'm.md';
 const gate1 = 'gate1';
 const endTurn = 'nothing to do; end the turn\n';
+const reviewFirst = 'team dispatch reviewer --ticket 01\n';
+const reportType = 'report.submitted';
+const dispatchType = 'task.dispatched';
+const hung = 'it hung';
 const perTicket = 'one-task-per-ticket';
 const override = '--override';
 const newWorktree = { newChild: 'f-01', baseBranch: 'feat/f' };
-/** Where a ticket's worktree started, as the fake Git reads it. */
-const start = 'start:/w/f-01';
+/** Where the feature branch is when ticket 01 starts, as the fake Git reads it. */
+const start = 'start:0';
 
 type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch };
 type Run = Team & {
@@ -58,22 +62,25 @@ async function rejectGate2(team: Team['team'], answer: string): Promise<void> {
 /** Gate 1 approved with tickets 01 and 02, where 02 waits for 01. */
 const onPlan = (body: (run: Run) => Promise<void>, options: Partial<ProjectConfig> = {}): Promise<void> => {
   const sent: Sent[] = [];
+  /** The feature branch's commit: it moves once each new worktree exists, as a fast worker or a close would. */
+  let worktrees = 0;
   const orca = {
     createTask: (_run: string, title: string, spec: string) => Promise.resolve(`task_${String(sent.push({ title, spec }))}`),
     startWorker: (_run: string, taskId: string, launch: WorkerLaunch) => {
       sent[sent.length - 1] = { ...sent[sent.length - 1], launch };
       const { worktree } = launch;
+      worktrees += 'newChild' in worktree ? 1 : 0;
       return Promise.resolve({ dispatchId: `ctx_of_${taskId}`, workspace: 'path' in worktree ? worktree.path : `/w/${worktree.newChild}` });
     },
   };
-  const git = { commit: (cwd: string) => Promise.resolve(`start:${cwd}`) };
+  const git = { commit: () => Promise.resolve(`start:${String(worktrees)}`) };
   return onFeature(
     async (team) => {
       await approvePlan(team.team, firstTicket, `${secondTicket}:01`);
       const report: Run['report'] = (verdict, commit) => {
         const task = String(sent.length);
         const data = { orca_task_id: `task_${task}`, verdict, report_path: `r${task}.md`, ...(commit && { commit }) };
-        return team.record({ type: 'report.submitted', data });
+        return team.record({ type: reportType, data });
       };
       await body({ ...team, sent, report, dispatch: (role, ticket, ...flags) => team.team('dispatch', role, '--ticket', ticket, ...flags) });
     },
@@ -168,13 +175,13 @@ void test('a fix round names the review to fix, also when it is retried', () =>
     assert.match(specOf(run), /asked for changes: `r2\.md`/);
     assert.equal((await run.record()).at(-2)?.idemKey, 'task:f:01:builder:2:2');
     await run.dispatch('reviewer', '01');
-    assert.match(specOf(run), /Range: `start:\/w\/f-01\.\.c2`/);
+    assert.match(specOf(run), /Range: `start:0\.\.c2`/);
   }));
 
 void test('a retry writes its own report file: a late write of the replaced attempt leaves it alone', () =>
   onPlan(async (run) => {
     await run.dispatch('builder', '01');
-    await run.dispatch('builder', '01', override, perTicket, '--because', 'it hung');
+    await run.dispatch('builder', '01', override, perTicket, '--because', hung);
     const [first, second] = run.sent.map(({ spec }) => join(run.dir, /--report (\S+)/.exec(spec)?.[1] ?? 'none'));
     await mkdir(dirname(first), { recursive: true });
     await writeFile(second, 'replacement');
@@ -189,7 +196,7 @@ void test('attempts count per ticket, role and round', () =>
     assert.equal((await run.record()).at(-2)?.data.attempt, 2);
     await run.dispatch('reviewer', '01');
     assert.equal((await latest(run))?.data.attempt, 1);
-    assert.match(specOf(run), /none was reported; review `HEAD`.\n- Range: `start:\/w\/f-01\.\.HEAD`/);
+    assert.match(specOf(run), /none was reported; review `HEAD`.\n- Range: `start:0\.\.HEAD`/);
   }));
 
 void test("a review covers the ticket's own branch, also on rework after a pass", () =>
@@ -198,12 +205,12 @@ void test("a review covers the ticket's own branch, also on rework after a pass"
     await sendAndReport(run, 'reviewer', '01', 'pass');
     await sendAndReport(run, 'builder', '02', 'implemented', 'c2');
     await sendAndReport(run, 'reviewer', '02', 'pass', 'c2');
-    assert.match(specOf(run), /Range: `start:\/w\/f-02\.\.c2`/);
+    assert.match(specOf(run), /Range: `start:1\.\.c2`/);
     await rejectGate2(run.team, 'no\nnot yet');
     await sendAndReport(run, 'builder', '01', 'implemented', 'c3');
     assert.match(specOf(run), /The PO rejected gate 2\. .*:\n\n> no\n> not yet\n\nCommit/);
     await run.dispatch('reviewer', '01');
-    assert.match(specOf(run), /Range: `start:\/w\/f-01\.\.c3`/);
+    assert.match(specOf(run), /Range: `start:0\.\.c3`/);
   }));
 
 void test('the answer to a rejected gate2 stays with every builder until a new plan', () =>
@@ -264,6 +271,80 @@ void test('one-task-per-ticket denies a second Task of the ticket, and can be ov
     assert.equal((await run.record()).at(-2)?.data.attempt, 2);
   }));
 
+const overLimit = 'max-concurrent-agents';
+
+void test('the worktree and the agent limit are overridden each on its own; a replaced worker counts until it ends or reports', () =>
+  onPlan(
+    async (run) => {
+      await approvePlan(run.team, firstTicket, secondTicket);
+      await run.dispatch('builder', '01');
+      const why = ['--because', hung];
+      const onlyTicket = await run.dispatch('builder', '01', override, perTicket, ...why);
+      assert.deepEqual([onlyTicket.code, /workers out: 1, the limit is 1/.test(onlyTicket.err)], [1, true]);
+      const onlyLimit = await run.dispatch('builder', '01', override, overLimit, ...why);
+      assert.deepEqual([onlyLimit.code, /a worker still has task_1/.test(onlyLimit.err)], [1, true]);
+      assert.equal(run.sent.length, 1);
+      assert.equal((await run.dispatch('builder', '01', override, perTicket, override, overLimit, ...why)).code, 0);
+      // The replacement reports; its predecessor has not.
+      await run.report('implemented', 'c1');
+      assert.equal((await run.team('next')).out, endTurn);
+      assert.match((await run.dispatch('builder', '02')).err, /workers out: 1, the limit is 1/);
+      assert.match((await run.dispatch('reviewer', '01', override, overLimit, ...why)).err, /a worker still has task_1/);
+    },
+    { maxAgents: 1 },
+  ));
+
+/** Tickets 01 and 02 as an older CLI built them: one worktree for both, no recorded start. */
+const sharedWorktree = (run: Run) =>
+  run.record(
+    ...['01', '02'].flatMap((ticket): Parameters<Run['record']> => [
+      {
+        type: dispatchType,
+        data: { ticket, role: 'builder', round: 1, attempt: 1, orca_task_id: `old_${ticket}`, dispatch_id: 'd', catalog: 'plain', workspace: '/old' },
+      },
+      { type: reportType, data: { orca_task_id: `old_${ticket}`, verdict: 'implemented', report_path: 'r.md', commit: `c${ticket}` } },
+    ]),
+  );
+
+void test('tickets an older CLI put in one worktree take one worker at a time', () =>
+  onPlan(async (run) => {
+    await approvePlan(run.team, firstTicket, secondTicket);
+    await sharedWorktree(run);
+    const next = async () => (await run.team('next')).out;
+    assert.equal(await next(), reviewFirst);
+    assert.equal((await run.dispatch('reviewer', '01')).out.endsWith(endTurn), true);
+    const { code, err } = await run.dispatch('reviewer', '02');
+    assert.equal(code, 1);
+    assert.match(err, /a worker still has task_1 .*in \/old, where ticket 02 works too.*\n.*--override one-task-per-ticket/);
+    assert.equal(run.sent.length, 1);
+    await run.report('pass');
+    assert.equal(await next(), 'team dispatch reviewer --ticket 02\n');
+  }));
+
+void test('a ticket with no recorded start gets no range in its place', () =>
+  onPlan(async (run) => {
+    await approvePlan(run.team, firstTicket, secondTicket);
+    await sharedWorktree(run);
+    await run.dispatch('reviewer', '01');
+    assert.match(specOf(run), /- Range: up to `c01`; where this ticket started was not recorded\./);
+    assert.doesNotMatch(specOf(run), /\.\.c01/);
+    assert.equal('start_commit' in ((await latest(run))?.data ?? {}), false);
+  }));
+
+void test('a branch with no commit to start from: nothing is sent or recorded', () => {
+  const git = { commit: () => Promise.resolve(undefined) };
+  return onFeature(
+    async ({ team, record }) => {
+      await approvePlan(team, '01-api.md');
+      const { code, err } = await team('dispatch', 'builder', '--ticket', '01');
+      assert.equal(code, 1);
+      assert.match(err, /no commit for branch "feat\/f"; nothing was started\n {2}fix:/);
+      assert.equal((await record()).length, 4);
+    },
+    { config, git },
+  );
+});
+
 const threeTickets = ['01-api.md', '02-ui.md', '03-docs.md'];
 
 /** One builder each, one after the other, as an Orchestrator sends them. */
@@ -284,15 +365,15 @@ void test('independent tickets run at once, each in its own worktree and reviewe
     );
     // They report in another order than they started.
     await run.record(
-      ...[2, 3, 1].map((no) => ({
-        type: 'report.submitted' as const,
+      ...[2, 3, 1].map((no): Parameters<Run['record']>[number] => ({
+        type: reportType,
         data: { orca_task_id: `task_${String(no)}`, verdict: 'implemented', report_path: 'r.md', commit: `c${String(no)}` },
       })),
     );
     const reviewed = async (no: number): Promise<void> => {
       await run.dispatch('reviewer', `0${String(no)}`);
       assert.deepEqual(run.sent.at(-1)?.launch?.worktree, { path: `/w/f-0${String(no)}` });
-      assert.ok(specOf(run).includes(`Range: \`start:/w/f-0${String(no)}..c${String(no)}\``), specOf(run));
+      assert.ok(specOf(run).includes(`Range: \`start:${String(no - 1)}..c${String(no)}\``), specOf(run));
     };
     await reviewed(1);
     await reviewed(2);
@@ -402,7 +483,7 @@ void test('a build passes only when every check passed: the fix round lists each
     await sendAndReport(run, 'builder', '01', 'implemented', 'c2');
     assert.match(specOf(run), /asked for changes: `r3\.md`\./);
     await run.dispatch('reviewer', '01');
-    assert.match(specOf(run), /Range: `start:\/w\/f-01\.\.c2`/);
+    assert.match(specOf(run), /Range: `start:0\.\.c2`/);
     await run.report(changes, 'c2');
     await run.dispatch('builder', '01');
     assert.match(specOf(run), /asked for changes: `r5\.md`\./);
@@ -485,7 +566,7 @@ void test('another store connection writes while the worker starts', () => {
 void test('a step another call recorded meanwhile is not recorded twice, and what this call made is named', () => {
   const data = { ticket: '01', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_0', dispatch_id: 'ctx_0', catalog: 'plain', workspace: '/w/f' };
   return whileStarting(
-    ({ record }) => record({ type: 'task.dispatched', idemKey: 'task:f:01:builder:1:1', data }),
+    ({ record }) => record({ type: dispatchType, idemKey: 'task:f:01:builder:1:1', data }),
     async ({ record }, { code, out, err }) => {
       assert.equal(code, 0);
       assert.equal(out, 'already recorded: task.dispatched #5\nnothing to do; end the turn\n');

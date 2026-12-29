@@ -10267,6 +10267,7 @@ var noFacts = (feature, checkRoles2) => ({
   base: "",
   closed: false,
   gates: {},
+  workspaces: {},
   tickets: [],
   reports: [],
   overrides: []
@@ -10277,10 +10278,17 @@ function fold(feature, events, checkRoles2) {
 }
 function tasksOutOf(events) {
   const reported2 = new Set(events.filter(({ type }) => type === "report.submitted").map((event) => field(event, "orca_task_id")));
-  const latest = new Map(events.filter(({ type }) => type === dispatchedType).map((event) => [ticketNo(field(event, "ticket")), event]));
-  return inOrder(
-    [...latest].map(([no, event]) => ({ no, id: field(event, "orca_task_id"), role: field(event, "role") })).filter(({ id }) => id && !reported2.has(id))
-  ).map(({ no, id, role }) => ({ id, role, ticket: no }));
+  const out = events.filter(({ type }) => type === dispatchedType).map((event) => ({
+    no: ticketNo(field(event, "ticket")),
+    id: field(event, "orca_task_id"),
+    role: field(event, "role"),
+    workspace: field(event, "workspace")
+  })).filter(({ id }) => id && !reported2.has(id));
+  return inOrder(out).map(({ no, ...task }) => ({ ...task, ticket: no }));
+}
+function holderOf({ tasksOut, workspaces }, no) {
+  const path = workspaces[no];
+  return tasksOut.find(({ ticket, workspace }) => ticket === no || Boolean(path) && workspace === path);
 }
 function apply(facts, event) {
   switch (event.type) {
@@ -10297,7 +10305,9 @@ function apply(facts, event) {
       return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: event.data.approved === true ? "approved" : "rejected" } };
     }
     case "task.dispatched": {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const path = field(event, "workspace");
+      const workspaces = path ? { ...facts.workspaces, [ticketNo(field(event, "ticket"))]: path } : facts.workspaces;
+      return { ...facts, workspaces, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
       return withReport(facts, event);
@@ -10432,9 +10442,29 @@ function waitingItem(waiting, runId) {
   const who = ticket && role ? `${ticket} ${role} (${dispatchId})` : `worker ${dispatchId}`;
   return { kind: "waiting", line: `${who} ${answer(waiting, runId)}`, ...ticket && { ticket }, ...role && { role } };
 }
-var noSlot = "no agent slot is free";
-var endedItems = (tickets, free) => tickets.flatMap(({ no, lost }) => lost ? [{ no, ...lost }] : []).map(({ no, role, status: status2, dispatchId }, index) => {
-  const retry = index < free ? `then: ${dispatch(role, no)}` : `${noSlot}, start it again later`;
+var noSlot = "no agent slot is left";
+function slots(state, maxAgents) {
+  let free = Math.max(0, maxAgents - state.tasksOut.length);
+  const claimed = /* @__PURE__ */ new Set();
+  return {
+    free: () => free,
+    claim: (no) => {
+      const worktree = state.workspaces[no] ?? `ticket ${no}`;
+      if (holderOf(state, no) || claimed.has(worktree)) {
+        return "its worktree is in use";
+      }
+      if (free === 0) {
+        return noSlot;
+      }
+      free -= 1;
+      claimed.add(worktree);
+      return;
+    }
+  };
+}
+var endedItems = (tickets, { claim }) => tickets.flatMap(({ no, lost }) => lost ? [{ no, ...lost }] : []).map(({ no, role, status: status2, dispatchId }) => {
+  const busy = claim(no);
+  const retry = busy ? `${busy}, start it again later` : `then: ${dispatch(role, no)}`;
   const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, ${retry}`;
   return { kind: "ended", line, ticket: no, role };
 });
@@ -10446,13 +10476,11 @@ function nextSteps(state, maxAgents) {
   if (state.closed) {
     return [];
   }
-  const free = Math.max(0, maxAgents - state.tasksOut.length);
-  const ended = endedItems(state.tickets, free);
-  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...ended];
+  const free = slots(state, maxAgents);
+  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets, free)];
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
   const rest = actionable(state, free).filter(({ line }) => waiting.every((gate) => gate.line !== line));
-  const dispatches = new Set(rest.filter(({ kind }) => sendsOut.has(kind)).slice(0, Math.max(0, free - ended.length)));
-  const allowed = rest.filter((item) => sendsOut.has(item.kind) ? dispatches.has(item) : item.kind === "judgement" || state.tasksOut.length === 0);
+  const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === "judgement" || state.tasksOut.length === 0);
   return [...fromOrca, ...allowed, ...waiting];
 }
 function actionable(state, free) {
@@ -10461,7 +10489,7 @@ function actionable(state, free) {
   }
   if (state.gates.gate2 === "rejected") {
     const rescope = `re-scope (${openGate1})`;
-    const choice = free === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
+    const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
     return [{ kind: "judgement", line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
   return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state, free);
@@ -10478,26 +10506,22 @@ function gate2Item({ gates: gates2 }) {
   }
   return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>" };
 }
-function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut }, free) {
+function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut }, { claim }) {
   const work = openWork(tickets);
   const sendOut = (kind, role, list) => (
     // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
-    list.filter(({ lost, taskOut }) => !lost && !taskOut).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
+    list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
   );
-  const items = [
-    // A ticket a worker still has was already sent back.
-    ...work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, free === 0)),
-    ...sendOut("fix", builder, work.fix),
-    ...sendOut("review", checkRoles2[0], work.review),
-    ...sendOut("build", builder, work.build)
-  ];
+  const sent = [...sendOut("fix", builder, work.fix), ...sendOut("review", checkRoles2[0], work.review), ...sendOut("build", builder, work.build)];
+  const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, claim(ticket.no)));
+  const items = [...decide, ...sent];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   return items.length > 0 || tasksOut.length > 0 || tickets.some(({ lost }) => lost) ? items : [{ kind: "judgement", line: stuck }];
 }
 function judgement({ no, checks, build, report }, busy) {
   const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
   const others = `re-scope (${openGate1}) or ask the PO`;
-  const choice = busy ? `${others}; ${noSlot}, send back later` : `send back (${dispatch(role, no)}), ${others}`;
+  const choice = busy ? `${others}; ${busy}, send back later` : `send back (${dispatch(role, no)}), ${others}`;
   const line = `decide on ticket ${no} (${role}: ${verdict}): ${choice}`;
   return { kind: "judgement", line, ticket: no, role, verdict };
 }
@@ -10568,6 +10592,7 @@ ${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role
 - It reports to the Orchestrator for you: do not send worker_done yourself.
 `;
 }
+var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
 function workText(work) {
   switch (work.kind) {
     case "ticket": {
@@ -10587,7 +10612,7 @@ ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
 
 - Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
 - Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
-- Range: \`${work.from}..${to}\` (\`git log ${work.from}..${to}\`, \`git diff ${work.from}...${to}\`).`;
+- Range: ${rangeText(work.from, to)}.`;
     }
   }
 }
@@ -10600,9 +10625,11 @@ var oneTaskPerTicket = {
   id: "one-task-per-ticket",
   severity: "deny",
   check: ({ state }, input) => {
-    const out = state.tasksOut.find(({ ticket }) => ticket === ticketNo(input.ticket));
+    const no = ticketNo(input.ticket);
+    const out = holderOf(state, no);
+    const where = out?.ticket === no ? "the ticket's worktree" : `${out?.workspace ?? ""}, where ticket ${no} works too,`;
     return out ? {
-      message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the ticket's worktree corrupt it`,
+      message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in ${where} corrupt it`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
     } : void 0;
   }
@@ -10610,10 +10637,10 @@ var oneTaskPerTicket = {
 var maxConcurrentAgents = {
   id: "max-concurrent-agents",
   severity: "deny",
-  check: ({ state, config }, input) => {
-    const others = state.tasksOut.filter(({ ticket }) => ticket !== ticketNo(input.ticket)).length;
-    return others >= config.maxAgents ? {
-      message: `workers out: ${String(others)}, the limit is ${String(config.maxAgents)} (flow.max_concurrent_agents)`,
+  check: ({ state, config }) => {
+    const out = state.tasksOut.length;
+    return out >= config.maxAgents ? {
+      message: `workers out: ${String(out)}, the limit is ${String(config.maxAgents)} (flow.max_concurrent_agents)`,
       fix: "end the turn and wait for a team submit"
     } : void 0;
   }
@@ -10677,11 +10704,12 @@ function workOf(snapshot, role, no) {
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== void 0) {
     const built = reports.findLast((report) => report.role === reviewed);
+    const earlier = dispatchesOf(snapshot.events, no);
+    const from = earlier.length > 0 ? earlier.map((event) => field(event, "start_commit")).find(Boolean) : snapshot.state.branch;
     return {
       kind: "review",
       of: reviewed,
-      // The ticket's own branch: from where its worktree started.
-      from: dispatchesOf(snapshot.events, no).map((event) => field(event, "start_commit")).find(Boolean) ?? snapshot.state.base,
+      ...from && { from },
       ...built?.path && { report: built.path },
       ...built?.commit && { commit: built.commit }
     };
@@ -10691,8 +10719,8 @@ function workOf(snapshot, role, no) {
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
   return reviews.length > 0 || poAnswer ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
-function worktreeOf({ state, events }, no) {
-  const path = workerWorktree(dispatchesOf(events, no));
+function worktreeOf({ state }, no) {
+  const path = state.workspaces[no];
   return path ? { path } : { newChild: `${state.feature}-${no}`, baseBranch: state.branch };
 }
 function pickNote(config, role, { alias, tier, fallback }) {
@@ -10726,6 +10754,8 @@ var dispatch2 = {
     const key = `task:${feature}:${no}:${role}:${String(round)}:${String(attempt)}`;
     const workerKey = `worker:${key}`;
     const { alias, agent, model, effort, tier, fallback } = picked;
+    const worktree = worktreeOf(snapshot, no);
+    const startKey = startCommitKey(workerKey);
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -10758,18 +10788,20 @@ var dispatch2 = {
             ...tier && { tier },
             ...fallback && { fallback },
             workspace: made.get(workspaceKey(workerKey)),
-            ...made.has(startCommitKey(workerKey)) && { start_commit: made.get(startCommitKey(workerKey)) }
+            ...made.has(startKey) && { start_commit: made.get(startKey) }
           }
         }
       ],
       {
         effects: [
+          // First, so that a failed lookup leaves nothing in Orca and no commit of the worker moves it.
+          ..."newChild" in worktree ? [{ kind: "git.readCommit", key: startKey, branch: worktree.baseBranch }] : [],
           { kind: "orca.createTask", key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
           {
             kind: "orca.startWorker",
             key: workerKey,
             taskKey: key,
-            launch: { worktree: worktreeOf(snapshot, no), agent, ...model && { model }, ...effort && { effort } }
+            launch: { worktree, agent, ...model && { model }, ...effort && { effort } }
           }
         ],
         notes: [pickNote(config, role, picked)]
@@ -11097,6 +11129,15 @@ async function applyOne(deps2, context, runId, effect, made) {
       made.set(effect.key, await deps2.orca.createRun(effect.objective));
       return;
     }
+    case "git.readCommit": {
+      const commit = await deps2.git.commit(context.mainCheckout, `refs/heads/${effect.branch}`);
+      if (!commit) {
+        throw new Error(`no commit for branch "${effect.branch}"; nothing was started
+  fix: restore the feature branch, then rerun`);
+      }
+      made.set(effect.key, commit);
+      return;
+    }
     case "git.ensureBranch": {
       await deps2.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
@@ -11113,10 +11154,6 @@ async function applyOne(deps2, context, runId, effect, made) {
       const { dispatchId, workspace } = await deps2.orca.startWorker(runId, taskId, effect.launch);
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
-      const head = "newChild" in effect.launch.worktree ? await deps2.git.commit(workspace, "HEAD") : void 0;
-      if (head) {
-        made.set(startCommitKey(effect.key), head);
-      }
       return;
     }
     case "git.moveBranch": {
@@ -11478,7 +11515,10 @@ var dispatchCommand = buildCommand({
     },
     positional: { kind: "tuple", parameters: [{ brief: "A role of .team/config.yaml, e.g. builder", parse: String, placeholder: "role" }] }
   },
-  docs: { brief: "Start a worker on a ticket's next step, in the feature's worker worktree" }
+  docs: {
+    brief: "Start a worker on a ticket's next step, in the ticket's own worktree",
+    fullDescription: "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
+  }
 });
 var submitCommand = buildCommand({
   func(flags) {

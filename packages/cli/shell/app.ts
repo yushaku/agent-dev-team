@@ -150,7 +150,13 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'A role of .team/config.yaml, e.g. builder', parse: String, placeholder: 'role' }] },
   },
-  docs: { brief: "Start a worker on a ticket's next step, in the feature's worker worktree" },
+  docs: {
+    brief: "Start a worker on a ticket's next step, in the ticket's own worktree",
+    fullDescription:
+      "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. " +
+      'Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). ' +
+      'Each is overridden on its own with --override <id> --because <why>.',
+  },
 });
 
 const submitCommand = buildCommand<SubmitFlags, [], AppContext>({

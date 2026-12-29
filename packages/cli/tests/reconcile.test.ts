@@ -127,10 +127,10 @@ void test('an ended ticket is offered for dispatch only once an agent slot is fr
     run.seen.tasks = [task('failed')];
     await run.record({
       type: 'task.dispatched',
-      data: { ticket: '02', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_2', dispatch_id: 'ctx_2', catalog: 'c', workspace: '/w/f' },
+      data: { ticket: '02', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_2', dispatch_id: 'ctx_2', catalog: 'c', workspace: '/w/f-02' },
     });
     run.seen.tasks = [task('failed'), { id: 'task_2', status: 'dispatched', title: '02' }];
-    assert.equal(await listed(run), `01 builder: worker ended without team submit (failed); read: ${read}, no agent slot is free, start it again later\n`);
+    assert.equal(await listed(run), `01 builder: worker ended without team submit (failed); read: ${read}, no agent slot is left, start it again later\n`);
     await run.record({ type: 'report.submitted', idemKey: 'report:task_2', data: { orca_task_id: 'task_2', verdict: 'partial', report_path: 'r.md' } });
     assert.match(await listed(run), /, then: team dispatch builder --ticket 01\n/);
   }));

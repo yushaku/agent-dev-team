@@ -5,18 +5,7 @@ import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, startCommitKey, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
-import {
-  allPass,
-  asksChanges,
-  builder,
-  changesRequested,
-  dispatchedType,
-  passed,
-  type Report,
-  type RunState,
-  ticketNo,
-  workerWorktree,
-} from '../domain/state.ts';
+import { allPass, asksChanges, builder, changesRequested, dispatchedType, holderOf, passed, type Report, type RunState, ticketNo } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
@@ -27,15 +16,17 @@ const taskIdField = 'orca_task_id';
 
 const ticketOf = (state: RunState, input: DispatchInput) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
 
-/** A ticket has one worktree. */
+/** A worktree takes one worker. */
 const oneTaskPerTicket: Policy<DispatchInput> = {
   id: 'one-task-per-ticket',
   severity: 'deny',
   check: ({ state }, input) => {
-    const out = state.tasksOut.find(({ ticket }) => ticket === ticketNo(input.ticket));
+    const no = ticketNo(input.ticket);
+    const out = holderOf(state, no);
+    const where = out?.ticket === no ? "the ticket's worktree" : `${out?.workspace ?? ''}, where ticket ${no} works too,`;
     return out
       ? {
-          message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the ticket's worktree corrupt it`,
+          message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in ${where} corrupt it`,
           fix: 'end the turn and wait for its team submit; if that worker is gone, stop it in Orca first',
         }
       : undefined;
@@ -45,12 +36,11 @@ const oneTaskPerTicket: Policy<DispatchInput> = {
 const maxConcurrentAgents: Policy<DispatchInput> = {
   id: 'max-concurrent-agents',
   severity: 'deny',
-  check: ({ state, config }, input) => {
-    // A second Task of this ticket takes the first one's slot; `one-task-per-ticket` is about that.
-    const others = state.tasksOut.filter(({ ticket }) => ticket !== ticketNo(input.ticket)).length;
-    return others >= config.maxAgents
+  check: ({ state, config }) => {
+    const out = state.tasksOut.length;
+    return out >= config.maxAgents
       ? {
-          message: `workers out: ${String(others)}, the limit is ${String(config.maxAgents)} (flow.max_concurrent_agents)`,
+          message: `workers out: ${String(out)}, the limit is ${String(config.maxAgents)} (flow.max_concurrent_agents)`,
           fix: 'end the turn and wait for a team submit',
         }
       : undefined;
@@ -132,14 +122,14 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== undefined) {
     const built = reports.findLast((report) => report.role === reviewed);
+    const earlier = dispatchesOf(snapshot.events, no);
+    // The ticket's own branch: from where its worktree started. One not started yet starts at the feature branch;
+    // a ticket an older CLI dispatched has no recorded start, and no other commit stands in for it.
+    const from = earlier.length > 0 ? earlier.map((event) => field(event, 'start_commit')).find(Boolean) : snapshot.state.branch;
     return {
       kind: 'review',
       of: reviewed,
-      // The ticket's own branch: from where its worktree started.
-      from:
-        dispatchesOf(snapshot.events, no)
-          .map((event) => field(event, 'start_commit'))
-          .find(Boolean) ?? snapshot.state.base,
+      ...(from && { from }),
       ...(built?.path && { report: built.path }),
       ...(built?.commit && { commit: built.commit }),
     };
@@ -154,8 +144,8 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
 }
 
 /** The worktree of the ticket's earlier Tasks, else a new one off the feature branch. */
-function worktreeOf({ state, events }: Snapshot, no: string): WorkerLaunch['worktree'] {
-  const path = workerWorktree(dispatchesOf(events, no));
+function worktreeOf({ state }: Snapshot, no: string): WorkerLaunch['worktree'] {
+  const path = state.workspaces[no];
   return path ? { path } : { newChild: `${state.feature}-${no}`, baseBranch: state.branch };
 }
 
@@ -192,6 +182,8 @@ export const dispatch: UseCase<DispatchInput> = {
     const key = `task:${feature}:${no}:${role}:${String(round)}:${String(attempt)}`;
     const workerKey = `worker:${key}`;
     const { alias, agent, model, effort, tier, fallback } = picked;
+    const worktree = worktreeOf(snapshot, no);
+    const startKey = startCommitKey(workerKey);
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -224,18 +216,20 @@ export const dispatch: UseCase<DispatchInput> = {
             ...(tier && { tier }),
             ...(fallback && { fallback }),
             workspace: made.get(workspaceKey(workerKey)),
-            ...(made.has(startCommitKey(workerKey)) && { start_commit: made.get(startCommitKey(workerKey)) }),
+            ...(made.has(startKey) && { start_commit: made.get(startKey) }),
           },
         },
       ],
       {
         effects: [
+          // First, so that a failed lookup leaves nothing in Orca and no commit of the worker moves it.
+          ...('newChild' in worktree ? [{ kind: 'git.readCommit' as const, key: startKey, branch: worktree.baseBranch }] : []),
           { kind: 'orca.createTask', key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
           {
             kind: 'orca.startWorker',
             key: workerKey,
             taskKey: key,
-            launch: { worktree: worktreeOf(snapshot, no), agent, ...(model && { model }), ...(effort && { effort }) },
+            launch: { worktree, agent, ...(model && { model }), ...(effort && { effort }) },
           },
         ],
         notes: [pickNote(config, role, picked)],

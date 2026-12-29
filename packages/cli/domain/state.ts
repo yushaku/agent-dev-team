@@ -47,6 +47,8 @@ type Facts = {
   readonly base: string;
   readonly closed: boolean;
   readonly gates: Readonly<Record<string, GateStatus>>;
+  /** By ticket number: where its latest dispatch ran. Events of an older CLI may give several tickets one path. */
+  readonly workspaces: Readonly<Record<string, string>>;
   /** In ticket order. */
   readonly tickets: readonly TicketState[];
   /** Oldest first, also of tickets a later plan dropped. */
@@ -54,7 +56,7 @@ type Facts = {
   readonly overrides: readonly string[];
 };
 
-type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string };
+type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string; readonly workspace: string };
 
 /** A worker Orca shows waiting for an answer. `ticket` and `role` are unknown for a Dispatch `team` did not record. */
 export type Waiting = { readonly dispatchId: string; readonly ticket?: string; readonly role?: string } & (
@@ -65,7 +67,7 @@ export type Waiting = { readonly dispatchId: string; readonly ticket?: string; r
 
 export type RunState = Facts & {
   readonly stage: Stage;
-  /** The Tasks workers of the feature still have, in ticket order, also of tickets a new plan dropped. */
+  /** Every Task a worker has not reported on, replaced ones and tickets a new plan dropped too; in ticket order, oldest first. */
   readonly tasksOut: readonly TaskOut[];
   /** Filled from Orca (domain/reconcile.ts); the events alone have none. */
   readonly waiting: readonly Waiting[];
@@ -81,6 +83,7 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   base: '',
   closed: false,
   gates: {},
+  workspaces: {},
   tickets: [],
   reports: [],
   overrides: [],
@@ -92,13 +95,25 @@ export function fold(feature: string, events: readonly TeamEvent[], checkRoles: 
   return { ...facts, tasksOut: tasksOutOf(events), waiting: [], stage: stageOf(facts) };
 }
 
-/** Each ticket's latest dispatch that has no report. */
+/** Every dispatch that has no report: a replaced worker runs until Orca says it ended. */
 function tasksOutOf(events: readonly TeamEvent[]): TaskOut[] {
   const reported = new Set(events.filter(({ type }) => type === 'report.submitted').map((event) => field(event, 'orca_task_id')));
-  const latest = new Map(events.filter(({ type }) => type === dispatchedType).map((event) => [ticketNo(field(event, 'ticket')), event]));
-  return inOrder(
-    [...latest].map(([no, event]) => ({ no, id: field(event, 'orca_task_id'), role: field(event, 'role') })).filter(({ id }) => id && !reported.has(id)),
-  ).map(({ no, id, role }) => ({ id, role, ticket: no }));
+  const out = events
+    .filter(({ type }) => type === dispatchedType)
+    .map((event) => ({
+      no: ticketNo(field(event, 'ticket')),
+      id: field(event, 'orca_task_id'),
+      role: field(event, 'role'),
+      workspace: field(event, 'workspace'),
+    }))
+    .filter(({ id }) => id && !reported.has(id));
+  return inOrder(out).map(({ no, ...task }) => ({ ...task, ticket: no }));
+}
+
+/** The Task out that keeps a worker off the ticket: its own, or one in the worktree the ticket works in. */
+export function holderOf({ tasksOut, workspaces }: Pick<RunState, 'tasksOut' | 'workspaces'>, no: string): TaskOut | undefined {
+  const path = workspaces[no];
+  return tasksOut.find(({ ticket, workspace }) => ticket === no || (Boolean(path) && workspace === path));
 }
 
 function apply(facts: Facts, event: TeamEvent): Facts {
@@ -116,7 +131,9 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: event.data.approved === true ? 'approved' : 'rejected' } };
     }
     case 'task.dispatched': {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const path = field(event, 'workspace');
+      const workspaces = path ? { ...facts.workspaces, [ticketNo(field(event, 'ticket'))]: path } : facts.workspaces;
+      return { ...facts, workspaces, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case 'report.submitted': {
       return withReport(facts, event);

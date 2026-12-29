@@ -25,8 +25,8 @@ export type Work =
   | { readonly kind: 'ticket' }
   /** `reports` are the reviews that asked for changes, `poAnswer` what the PO said on rejecting gate 2: either or both. */
   | { readonly kind: 'fix'; readonly reports: readonly string[]; readonly poAnswer?: string }
-  /** `from` is a commit or a branch; `report` and `commit` are of the work under review, absent when it was not reported. */
-  | { readonly kind: 'review'; readonly of: string; readonly from: string; readonly report?: string; readonly commit?: string };
+  /** `from` is a commit or a branch, absent when the ticket's start was not recorded; `report` and `commit` are of the work under review, absent when it was not reported. */
+  | { readonly kind: 'review'; readonly of: string; readonly from?: string; readonly report?: string; readonly commit?: string };
 
 /** What a worker may report: `review` for a role that reviews another's work, `work` for the rest. */
 const verdicts = {
@@ -74,6 +74,11 @@ ${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role}
 `;
 }
 
+const rangeText = (from: string | undefined, to: string): string =>
+  from
+    ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)`
+    : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
+
 function workText(work: Work): string {
   switch (work.kind) {
     case 'ticket': {
@@ -91,7 +96,7 @@ function workText(work: Work): string {
 
 - Report: ${work.report ? `\`${work.report}\`` : 'none was submitted'}.
 - Commit: ${work.commit ? `\`${work.commit}\`` : 'none was reported; review `HEAD`'}.
-- Range: \`${work.from}..${to}\` (\`git log ${work.from}..${to}\`, \`git diff ${work.from}...${to}\`).`;
+- Range: ${rangeText(work.from, to)}.`;
     }
   }
 }

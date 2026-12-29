@@ -80,7 +80,7 @@ Mỗi bước trong chu trình là một type:
 | `tickets.planned` | `team gate resolve gate1 --approve` | `tickets[]: {no, slug, path, blocked_by}`, lấy từ các flag `--ticket` | `tickets:<feature>:<seq của gate.opened được trả lời>` |
 | `gate.opened` | `team gate open` | `gate, material` | — |
 | `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
-| `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason`, `start_commit` (commit mà worktree mới của ticket bắt đầu) | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
+| `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason`, `start_commit` (commit của branch feature, đọc trước khi tạo worktree mới của ticket) | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `run.closed` | `team close` | `merged` (luôn `false`: PO merge vào base), `branch, commit` (đầu branch của feature sau khi close, id đầy đủ), `worktree_removed` | `close:<feature>` |
@@ -95,7 +95,7 @@ Mỗi bước trong chu trình là một type:
 | Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
 | Lần trước dùng catalog nào | `task.dispatched` trước đó |
 | Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất của ticket; chưa có thì tạo worktree mới từ branch của feature |
-| Review từ commit nào | `start_commit` của ticket, chưa có thì `base` |
+| Review từ commit nào | `start_commit` của ticket; ticket chưa dispatch thì branch của feature; CLI cũ đã dispatch mà không ghi thì spec nói rõ là không biết |
 | Còn worker đang chạy không | Orca |
 | Commit của worker đã tới branch của feature chưa | Git: `HEAD` của worktree worker so với branch trong `run.started` |
 
@@ -106,7 +106,7 @@ State hiện tại được tính khi đọc: `fold(events)` trong `domain/state
 - **Vị trí:** `$(git rev-parse --git-common-dir)/team/team.db`. Mọi worktree dùng chung một DB, git không track nó.
 - **Append-only:** trigger chặn `UPDATE` và `DELETE`.
 - **Đồng thời:** WAL, `busy_timeout = 10000`, chỉ bước ghi event nằm trong một `BEGIN IMMEDIATE` ngắn. Đọc, quyết định và chạy effect không giữ lock, nên `submit` không bao giờ chờ một `dispatch`. Bước đã được lệnh khác ghi trước (trùng `idem_key`) thì lệnh báo lại và exit 0.
-- **Đổi shape của một type:** tăng `v` và thêm upcaster vào `domain/upcast.ts`. Dòng cũ vẫn đọc được mãi.
+- **Đổi shape của một type:** thêm field bắt buộc hoặc đổi nghĩa thì tăng `v` và thêm upcaster vào `domain/upcast.ts`; thêm field tùy chọn thì giữ `v`, mọi nơi đọc phải xử lý khi thiếu. Dòng cũ vẫn đọc được mãi.
 - **Thêm bảng:** chỉ khi một lệnh thật cần truy vấn mà `fold` không đáp ứng. Bảng thêm vào là projection, rebuild được từ `event`.
 - **Sandbox của worker:** nếu không ghi được vào `.git` chung, worker báo qua Orca (`worker_done`), và lệnh của Orchestrator ghi event thay.
 
