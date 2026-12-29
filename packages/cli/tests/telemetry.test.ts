@@ -1,5 +1,6 @@
 // What `team` leaves in the telemetry store: one trace per command, logs, metric points, and nothing that changes a command.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,7 @@ import { test } from 'node:test';
 import { readLogs, readMetricPoints, readSpans } from 'telemetry';
 import { exec } from '../adapters/exec.ts';
 import { sqliteTelemetry } from '../adapters/telemetry-sqlite.ts';
+import type { ProjectConfig } from '../domain/config.ts';
 import { onFeature, type Team } from './on-feature.ts';
 import { commit, onRepo, type Repo } from './on-repo.ts';
 
@@ -25,6 +27,8 @@ const codex = 'codex';
 const ticket = '01';
 const oneTask = 'one-task-per-ticket';
 const down = 'orca is down';
+const runId = 'run_1';
+const dispatched = 'task.dispatched';
 const submitSpan = 'team submit';
 const dispatchSpan = 'team dispatch';
 const storeFile = 'telemetry.db';
@@ -55,7 +59,7 @@ void test('a dispatch and a submit are linked traces with the team facts, effect
     assert.deepEqual(dispatch.attributes, {
       'team.project': repo.dir,
       'team.feature': 'f',
-      'team.run_id': 'run_1',
+      'team.run_id': runId,
       'team.ticket': ticket,
       'team.role': builder,
       'team.round': 1,
@@ -68,13 +72,21 @@ void test('a dispatch and a submit are linked traces with the team facts, effect
     // Git names the main checkout by its real path from a linked worktree.
     const project = await realpath(repo.dir);
     assert.deepEqual(submit.attributes, { ...dispatch.attributes, 'team.project': project, 'team.verdict': 'implemented', 'team.session_id': 'session-c' });
+    // A consumer finds the projects from the resources.
+    assert.deepEqual(
+      [dispatch.resource, submit.resource],
+      [
+        { 'service.name': 'team-cli', 'team.project': repo.dir },
+        { 'service.name': 'team-cli', 'team.project': project },
+      ],
+    );
 
     const children = readSpans(db, { traceId: dispatch.traceId }).filter(({ parentSpanId }) => parentSpanId === dispatch.spanId);
     for (const name of ['orca createTask', 'orca startWorker', 'git commit', 'store append']) {
       const child = children.find((span) => span.name === name);
       assert.equal(child?.attributes['team.ticket'], ticket, name);
     }
-    const [recorded] = await repo.events('task.dispatched');
+    const [recorded] = await repo.events(dispatched);
     assert.equal(recorded.traceId, dispatch.traceId);
 
     assert.deepEqual(
@@ -121,7 +133,8 @@ void test('a refusal, a warning and an override are logs with their policy id an
     const overridden = await repo.team('dispatch', 'reviewer', '--ticket', ticket, '--override', oneTask, '--because', 'it is gone');
     assert.equal(overridden.code, 0, overridden.err);
     const warnings = readLogs(db).filter(({ severity }) => severity === 'warn');
-    assert.ok(warnings.some(({ body }) => body === 'override one-task-per-ticket: it is gone'));
+    const override = warnings.find(({ body }) => body === 'override one-task-per-ticket: it is gone');
+    assert.match(String(override?.attributes['team.fix']), /stop it in Orca/);
     assert.ok(warnings.some(({ attributes }) => String(attributes['team.policy_ids']) === 'review-without-build' && attributes['team.fix']));
     const last = roots(db, dispatchSpan).at(-1);
     assert.deepEqual(last?.attributes['team.policy_ids'], [oneTask, 'review-without-build']);
@@ -144,6 +157,12 @@ void test('a failing Orca call is an error on its span, on the command and in th
           ],
         );
         assert.ok(readLogs(db).some(({ severity, body }) => severity === 'error' && body === down));
+        assert.equal((await team('retro', 'list')).code, 0);
+        const ofRun = readSpans(db, { runId }).map(({ name }) => name);
+        assert.deepEqual(
+          ['team status', 'team retro list'].filter((name) => !ofRun.includes(name)),
+          [],
+        );
       },
       { orca: { tasks: () => Promise.reject(new Error(down)) }, telemetry: sqliteTelemetry(db, {}) },
     );
@@ -181,14 +200,121 @@ void test('a submit records the session of CLAUDE_CODE_SESSION_ID or CODEX_THREA
     const orca = join(home, 'orca');
     await writeFile(orca, '#!/bin/sh\necho \'{"ok":true,"result":{"tasks":[],"workers":[],"messages":[]}}\'\n');
     await chmod(orca, 0o755);
-    const flags = ['--ticket', ticket, '--role', builder, '--round', '1', '--attempt', '1', '--verdict', 'partial', '--report', 'r.md'];
-    const submitted = async (name: string, ...variables: string[]) => {
+    const flags = ['--role', builder, '--round', '1', '--attempt', '1', '--verdict', 'partial', '--report', 'r.md'];
+    const submitted = (name: string, no: string, ...variables: string[]) => {
       const env = ['-u', 'CLAUDE_CODE_SESSION_ID', '-u', 'CODEX_THREAD_ID', `TEAM_ORCA_BIN=${orca}`, `AGENT_TELEMETRY_HOME=${join(home, name)}`, ...variables];
-      await exec('env', [...env, process.execPath, main, 'submit', '--feature', 'f', ...flags], worktree);
+      // Refused when the Run has no Task for the ticket: the exit code is not what is asked here.
+      spawnSync('env', [...env, process.execPath, main, 'submit', '--feature', 'f', '--ticket', no, ...flags], { cwd: worktree });
       const [span] = roots(join(home, name, storeFile), submitSpan);
       return [span.attributes['team.agent'], span.attributes['team.session_id']];
     };
-    assert.deepEqual(await submitted('none'), [undefined, undefined]);
-    assert.deepEqual(await submitted('claude', 'CLAUDE_CODE_SESSION_ID=c1'), ['claude', 'c1']);
-    assert.deepEqual(await submitted(codex, 'CODEX_THREAD_ID=x1'), [codex, 'x1']);
+    assert.deepEqual(submitted('none', ticket), ['claude', undefined]);
+    assert.deepEqual(submitted('claude', ticket, 'CLAUDE_CODE_SESSION_ID=c1'), ['claude', 'c1']);
+    // Another agent's variable, inherited: not this worker's session.
+    assert.deepEqual(submitted('inherited', ticket, 'CODEX_THREAD_ID=x1'), ['claude', undefined]);
+    assert.deepEqual(submitted(codex, '09', 'CODEX_THREAD_ID=x1'), [codex, 'x1']);
+  }));
+
+void test('a command line the parser rejects is one failed command, with the same stderr and exit code', () =>
+  inTemp((home) => {
+    const run = (name: string, ...env: string[]) =>
+      spawnSync('env', [`AGENT_TELEMETRY_HOME=${join(home, name)}`, ...env, process.execPath, main, 'submit', '--ticket', '02'], {
+        cwd: home,
+        encoding: 'utf8',
+      });
+    const off = run('off', 'TEAM_TELEMETRY=off');
+    const on = run('on');
+    assert.match(on.stderr, /--role/);
+    assert.deepEqual([on.status, on.stderr], [252, off.stderr]);
+    const db = join(home, 'on', storeFile);
+    const spans = readSpans(db);
+    assert.deepEqual(
+      spans.map(({ name, status }) => [name, status.code]),
+      [[submitSpan, 'error']],
+    );
+    assert.equal(readLogs(db).length, 1);
+    assert.match(readLogs(db)[0].body, /--role/);
+    assert.equal(points(db, 'team.command.duration_ms').length, 1);
+    return Promise.resolve();
+  }));
+
+void test('a refused submit of a known Task is linked to its dispatch and names the session', () =>
+  traced(async (repo, db) => {
+    await repo.send(builder, ticket);
+    const worktree = repo.worktree(ticket);
+    await writeFile(join(worktree, 'r.md'), 'report');
+    const flags = ['--ticket', ticket, '--role', builder, '--round', '1', '--attempt', '1'];
+    const refusals = [
+      ['--verdict', 'partial', '--report', 'missing.md'],
+      ['--verdict', 'nonsense', '--report', 'r.md'],
+      ['--verdict', 'partial', '--report', 'r.md', '--commit', 'nowhere'],
+    ];
+    // One after another: a command's exit code is the process's.
+    const refused = await refusals.reduce<Promise<number[]>>(
+      async (done, rest) => [...(await done), (await repo.teamIn(worktree, 'submit', ...flags, ...rest)).code],
+      Promise.resolve([]),
+    );
+    assert.deepEqual(refused, [1, 1, 1]);
+    const [dispatch] = roots(db, dispatchSpan);
+    assert.deepEqual(
+      roots(db, submitSpan).map(({ links, attributes }) => [
+        links[0]?.traceId,
+        attributes['team.agent'],
+        attributes['team.session_id'],
+        attributes['team.run_id'],
+      ]),
+      refusals.map(() => [dispatch.traceId, 'claude', 'session-c', runId]),
+    );
+  }));
+
+/** A submit after `between`, on a Run whose catalog can change under it. */
+const submitAfter = (sessions: Record<string, string>, between: (repo: Repo, catalog: ProjectConfig['catalog']) => Promise<void>) => {
+  const catalog: ProjectConfig['catalog'] = { work: { agent: 'claude', model: 'sonnet' } };
+  let facts: unknown;
+  return inTemp((home) => {
+    const db = join(home, storeFile);
+    return onRepo(
+      [ticket],
+      async (repo) => {
+        await between(repo, catalog);
+        await repo.submit(builder, ticket, 'partial');
+        const [span] = roots(db, submitSpan);
+        facts = [span.attributes['team.agent'], span.attributes['team.model'], span.attributes['team.session_id']];
+      },
+      { catalog },
+      { telemetry: sqliteTelemetry(db, {}), sessions },
+    );
+  }).then(() => facts);
+};
+
+void test('a submit is attributed to what its Task was launched with, though the alias changed since', async () => {
+  const facts = await submitAfter({ claude: 'session-c', codex: 'session-x' }, async (repo, catalog) => {
+    await repo.send(builder, ticket);
+    Object.assign(catalog, { work: { agent: 'codex', model: 'gpt' } });
+  });
+  assert.deepEqual(facts, ['claude', 'sonnet', 'session-c']);
+});
+
+void test('a dispatch an older team recorded takes the agent from the session and guesses no model', async () => {
+  const facts = await submitAfter({ codex: 'session-x' }, async (repo) => {
+    await repo.send(builder, ticket);
+    const [sent] = await repo.events(dispatched);
+    const { agent: _agent, model: _model, ...data } = sent.data;
+    await repo.record({ type: dispatched, data: { ...data, orca_task_id: 'task_old', attempt: 2 } });
+  });
+  assert.deepEqual(facts, [codex, undefined, 'session-x']);
+});
+
+void test('a command ended by one failing call still records the calls that were running beside it', () =>
+  inTemp((home) => {
+    const db = join(home, storeFile);
+    const slow = new Promise<never[]>((done) => setTimeout(done, 20, []));
+    return onFeature(
+      async ({ team }) => {
+        const result = await team('status');
+        assert.deepEqual([result.code, result.err], [1, `team: ${down}\n`]);
+        assert.ok(readSpans(db).some(({ name }) => name === 'orca workers'));
+      },
+      { orca: { tasks: () => Promise.reject(new Error(down)), workers: () => slow }, telemetry: sqliteTelemetry(db, {}) },
+    );
   }));

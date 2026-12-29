@@ -24,7 +24,7 @@ A span is written once, when it has ended. The same `trace_id` and `span_id` aga
 
 ## Attribute names
 
-Resource: `service.name` (`team-cli`), `service.version`.
+Resource: `service.name` (`team-cli`) and, when the command found its project, `team.project`. `service.version` is absent: `team-cli` has no release version.
 
 On every span, log and metric point, each one that is known. Reads filter on the first four, so a span without them is invisible to the plugin's views.
 

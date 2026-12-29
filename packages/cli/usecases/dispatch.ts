@@ -227,6 +227,9 @@ export const dispatch: UseCase<DispatchInput> = {
             [taskIdField]: made.get(key),
             dispatch_id: made.get(workerKey),
             catalog: alias,
+            // What it was launched with: the alias may name something else by the time the worker reports.
+            agent,
+            ...(model && { model }),
             ...(tier && { tier }),
             ...(fallback && { fallback }),
             workspace: made.get(workspaceKey(workerKey)),

@@ -11,6 +11,8 @@ type Current = {
   readonly logs: LogRecord[];
   readonly metrics: MetricPoint[];
   readonly links: Span['links'];
+  /** Effects still running: one that rejected beside them may end the command first. */
+  readonly pending: Promise<unknown>[];
 };
 
 /** From the trace id, so that a link needs nothing but the trace id an event stored. */
@@ -53,12 +55,13 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
   function write(into: Current): void {
     const { facts, spans, logs, metrics } = into;
     const withFacts = <T extends { attributes: Attributes }>(one: T): T => ({ ...one, attributes: { ...facts, ...one.attributes } });
-    appendTelemetry(path, { resource, spans: spans.map(withFacts), logs: logs.map(withFacts), metrics: metrics.map(withFacts) });
+    const own = { ...resource, ...('team.project' in facts && { 'team.project': facts['team.project'] }) };
+    appendTelemetry(path, { resource: own, spans: spans.map(withFacts), logs: logs.map(withFacts), metrics: metrics.map(withFacts) });
   }
 
   return {
     async command(name, work) {
-      const into: Current = { traceId: randomBytes(16).toString('hex'), facts: {}, spans: [], logs: [], metrics: [], links: [] };
+      const into: Current = { traceId: randomBytes(16).toString('hex'), facts: {}, spans: [], logs: [], metrics: [], links: [], pending: [] };
       current = into;
       const startNs = nowNs();
       const end = (error: string | undefined): void => {
@@ -74,7 +77,7 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
         write(into);
       };
       try {
-        const code = await work();
+        const code = await work().finally(() => Promise.allSettled(into.pending));
         end(code === 0 ? undefined : (into.logs.findLast(({ severity }) => severity === 'error')?.body ?? `exit ${String(code)}`));
         return code;
       } catch (error) {
@@ -98,10 +101,12 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
       try {
         const result = work();
         if (result instanceof Promise) {
-          return result.then((value: unknown) => {
+          const ended = result.then((value: unknown) => {
             end();
             return value;
-          }, failed) as T;
+          }, failed);
+          into.pending.push(ended);
+          return ended as T;
         }
         end();
         return result;

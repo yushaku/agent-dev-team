@@ -6,7 +6,13 @@ import type { HookRunner, Tracker } from '../ports/integrations.ts';
 import type { Orca } from '../ports/orca.ts';
 import type { Sessions, Telemetry } from '../ports/telemetry.ts';
 
-type Output = { readonly out: (text: string) => void; readonly err: (text: string) => void };
+type Output = {
+  readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
+  /** What the argument parser colours its output by. */
+  readonly errColorDepth?: () => number;
+  readonly env?: Readonly<Partial<Record<string, string>>>;
+};
 
 export type Deps = {
   readonly cwd: string;

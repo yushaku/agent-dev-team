@@ -53,14 +53,18 @@ async function withSnapshot<T>(
   try {
     const context = { ...place, feature: resolveFeature(deps, store, place.branch, feature) };
     deps.telemetry.set({ 'team.feature': context.feature });
-    const loaded = await load(deps, context, store, readsChanges);
-    const { runId } = loaded.snapshot.state;
-    if (runId !== '-') {
-      deps.telemetry.set({ 'team.run_id': runId });
-    }
-    return await work(loaded);
+    // Before Orca is asked: a command that fails there is still found by its Run.
+    setRun(deps, store.read(context.feature));
+    return await work(await load(deps, context, store, readsChanges));
   } finally {
     store.close();
+  }
+}
+
+function setRun(deps: Deps, events: readonly TeamEvent[]): void {
+  const started = events.find(({ type }) => type === 'run.started');
+  if (started) {
+    deps.telemetry.set({ 'team.run_id': started.runId });
   }
 }
 
@@ -118,6 +122,7 @@ export async function readEvents(deps: Deps, { feature, all }: { feature?: strin
     const named = resolveFeature(deps, store, place.branch, feature);
     deps.telemetry.set({ 'team.feature': named });
     const events = store.read(named);
+    setRun(deps, events);
     return events.length > 0 ? events : refused(deps, `feature "${named}" has no Run`, startRun(named));
   } finally {
     store.close();
@@ -182,7 +187,7 @@ export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, inp
     ]);
     assertShape(toRecord);
     const appended = store.append(toRecord);
-    observe(deps, snapshot.config, { ...appended, events: snapshot.events });
+    observe(deps, { ...appended, warnings: verdict.warnings });
     // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
     await notify(deps, context, snapshot.config, appended.recorded);
     const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });

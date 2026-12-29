@@ -7762,6 +7762,7 @@ var featureFromEnv = () => env.TEAM_FEATURE;
 var orcaBin = () => env.TEAM_ORCA_BIN ?? "orca";
 var teamBin = () => env.TEAM_SELF ?? "team";
 var skillsDir = () => env.AGENT_SKILLS_DIR ?? join3(homedir2(), ".agents", "skills");
+var parserEnv = () => ({ STRICLI_NO_COLOR: env.STRICLI_NO_COLOR });
 var telemetryDb = () => env.TEAM_TELEMETRY === "off" ? void 0 : telemetryDbPath(env);
 var sessions = () => ({
   ...env.CLAUDE_CODE_SESSION_ID && { claude: env.CLAUDE_CODE_SESSION_ID },
@@ -8177,11 +8178,12 @@ function sqliteTelemetry(path, resource) {
   function write(into) {
     const { facts, spans, logs, metrics } = into;
     const withFacts = (one) => ({ ...one, attributes: { ...facts, ...one.attributes } });
-    appendTelemetry(path, { resource, spans: spans.map(withFacts), logs: logs.map(withFacts), metrics: metrics.map(withFacts) });
+    const own = { ...resource, ..."team.project" in facts && { "team.project": facts["team.project"] } };
+    appendTelemetry(path, { resource: own, spans: spans.map(withFacts), logs: logs.map(withFacts), metrics: metrics.map(withFacts) });
   }
   return {
     async command(name, work) {
-      const into = { traceId: randomBytes(16).toString("hex"), facts: {}, spans: [], logs: [], metrics: [], links: [] };
+      const into = { traceId: randomBytes(16).toString("hex"), facts: {}, spans: [], logs: [], metrics: [], links: [], pending: [] };
       current = into;
       const startNs = nowNs();
       const end = (error) => {
@@ -8197,7 +8199,7 @@ function sqliteTelemetry(path, resource) {
         write(into);
       };
       try {
-        const code = await work();
+        const code = await work().finally(() => Promise.allSettled(into.pending));
         end(code === 0 ? void 0 : into.logs.findLast(({ severity }) => severity === "error")?.body ?? `exit ${String(code)}`);
         return code;
       } catch (error) {
@@ -8221,10 +8223,12 @@ function sqliteTelemetry(path, resource) {
       try {
         const result = work();
         if (result instanceof Promise) {
-          return result.then((value) => {
+          const ended = result.then((value) => {
             end();
             return value;
           }, failed);
+          into.pending.push(ended);
+          return ended;
         }
         end();
         return result;
@@ -10553,6 +10557,12 @@ var noFacts = (feature, checkRoles2) => ({
   reports: [],
   overrides: []
 });
+function taskOf(events, step) {
+  const no = ticketNo(step.ticket);
+  return events.findLast(
+    ({ type, data }) => type === dispatchedType && data.ticket === no && data.role === step.role && data.round === step.round && data.attempt === step.attempt
+  );
+}
 function fold(feature, events, checkRoles2) {
   const facts = events.reduce(apply, noFacts(feature, checkRoles2));
   return { ...facts, tasksOut: tasksOutOf(events), waiting: [], stage: stageOf(facts) };
@@ -11333,6 +11343,9 @@ var dispatch2 = {
             [taskIdField]: made.get(key),
             dispatch_id: made.get(workerKey),
             catalog: alias,
+            // What it was launched with: the alias may name something else by the time the worker reports.
+            agent,
+            ...model && { model },
             ...tier && { tier },
             ...fallback && { fallback },
             workspace: made.get(workspaceKey(workerKey)),
@@ -11735,28 +11748,45 @@ function inputFacts(input) {
     ...typeof verdict === "string" && { "team.verdict": verdict }
   };
 }
-function taskFacts(dispatched2, config) {
+function taskFacts(dispatched2) {
   const { round, attempt } = dispatched2.data;
-  const catalog = field(dispatched2, "catalog");
-  const entry = Object.hasOwn(config.catalog, catalog) ? config.catalog[catalog] : void 0;
+  const agent = field(dispatched2, "agent");
+  const model = field(dispatched2, "model");
   return {
     "team.ticket": field(dispatched2, "ticket"),
     "team.role": field(dispatched2, "role"),
     ...typeof round === "number" && { "team.round": round },
     ...typeof attempt === "number" && { "team.attempt": attempt },
-    "team.catalog": catalog,
-    ...entry && { "team.agent": entry.agent },
-    ...entry?.model && { "team.model": entry.model },
+    "team.catalog": field(dispatched2, "catalog"),
+    ...agent && { "team.agent": agent },
+    ...model && { "team.model": model },
     "team.task_id": field(dispatched2, "orca_task_id"),
     "team.dispatch_id": field(dispatched2, "dispatch_id")
   };
 }
 var reportType = "report.submitted";
 function sessionFacts(sessions2, agent) {
-  const known = Object.entries(sessions2).find(([name]) => agent === void 0 || name === agent);
-  return known ? { "team.agent": known[0], "team.session_id": known[1] } : {};
+  const mine = Object.entries(sessions2).filter(([name]) => !agent || name === agent);
+  return mine.length === 1 ? { "team.agent": mine[0][0], "team.session_id": mine[0][1] } : {};
 }
-var dispatchOf = (events, taskId) => events.find((event) => event.type === dispatchedType && field(event, "orca_task_id") === taskId);
+function observeWorker(deps2, dispatched2) {
+  if (dispatched2) {
+    deps2.telemetry.set({ ...taskFacts(dispatched2), "team.run_id": dispatched2.runId });
+  }
+  deps2.telemetry.set(sessionFacts(deps2.sessions, dispatched2 ? field(dispatched2, "agent") : ""));
+  if (dispatched2?.traceId) {
+    deps2.telemetry.link(dispatched2.traceId);
+  }
+}
+async function rejected(deps2, name, diagnostics, code) {
+  await deps2.telemetry.command(name, () => {
+    if (name === "submit") {
+      observeWorker(deps2, void 0);
+    }
+    deps2.telemetry.log("error", oneLine(diagnostics));
+    return Promise.resolve(code);
+  });
+}
 function countDispatch(deps2, event) {
   const { role, round, attempt } = event.data;
   deps2.telemetry.count("team.dispatches");
@@ -11767,20 +11797,14 @@ function countDispatch(deps2, event) {
     deps2.telemetry.count("team.fix_rounds");
   }
 }
-function observe(deps2, config, { recorded, existing, events }) {
-  const all = [...events, ...recorded];
+function observe(deps2, { recorded, existing, warnings }) {
   const runId = [...recorded, ...existing].map((event) => event.runId).find((id) => id !== "-");
   if (runId !== void 0) {
     deps2.telemetry.set({ "team.run_id": runId });
   }
   for (const event of [...recorded, ...existing]) {
-    const dispatched2 = dispatchOf(all, field(event, "orca_task_id"));
-    if (dispatched2 && (event.type === dispatchedType || event.type === reportType)) {
-      const facts = taskFacts(dispatched2, config);
-      deps2.telemetry.set(event.type === reportType ? { ...facts, ...sessionFacts(deps2.sessions, facts["team.agent"]) } : facts);
-    }
-    if (dispatched2?.traceId && event.type === reportType) {
-      deps2.telemetry.link(dispatched2.traceId);
+    if (event.type === dispatchedType) {
+      deps2.telemetry.set(taskFacts(event));
     }
   }
   for (const event of recorded) {
@@ -11791,7 +11815,11 @@ function observe(deps2, config, { recorded, existing, events }) {
     } else if (event.type === "policy.overridden") {
       const policy = field(event, "policy");
       deps2.telemetry.count("team.overrides", { "team.policy_ids": [policy] });
-      deps2.telemetry.log("warn", `override ${policy}: ${field(event, "because")}`, { "team.policy_ids": [policy] });
+      const fix = warnings.find((warning) => warning.policy === policy)?.fix;
+      deps2.telemetry.log("warn", `override ${policy}: ${field(event, "because")}`, {
+        "team.policy_ids": [policy],
+        ...fix && { "team.fix": oneLine(fix) }
+      });
     }
   }
 }
@@ -12193,14 +12221,16 @@ async function withSnapshot(deps2, { feature, readsChanges = false }, work) {
   try {
     const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
     deps2.telemetry.set({ "team.feature": context.feature });
-    const loaded = await load(deps2, context, store, readsChanges);
-    const { runId } = loaded.snapshot.state;
-    if (runId !== "-") {
-      deps2.telemetry.set({ "team.run_id": runId });
-    }
-    return await work(loaded);
+    setRun(deps2, store.read(context.feature));
+    return await work(await load(deps2, context, store, readsChanges));
   } finally {
     store.close();
+  }
+}
+function setRun(deps2, events) {
+  const started = events.find(({ type }) => type === "run.started");
+  if (started) {
+    deps2.telemetry.set({ "team.run_id": started.runId });
   }
 }
 async function load(deps2, context, store, readsChanges) {
@@ -12249,6 +12279,7 @@ async function readEvents(deps2, { feature, all }) {
     const named = resolveFeature(deps2, store, place.branch, feature);
     deps2.telemetry.set({ "team.feature": named });
     const events = store.read(named);
+    setRun(deps2, events);
     return events.length > 0 ? events : refused(deps2, `feature "${named}" has no Run`, startRun(named));
   } finally {
     store.close();
@@ -12307,7 +12338,7 @@ async function runCommand2(deps2, useCase, input, options2) {
     ]);
     assertShape(toRecord);
     const appended = store.append(toRecord);
-    observe(deps2, snapshot.config, { ...appended, events: snapshot.events });
+    observe(deps2, { ...appended, warnings: verdict.warnings });
     await notify(deps2, context, snapshot.config, appended.recorded);
     const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
     return {
@@ -12389,7 +12420,7 @@ function printRecorded(deps2, { warnings, recorded, existing, made, decision }) 
 }
 
 // shell/submit.ts
-import { dirname as dirname4, resolve as resolve2 } from "node:path";
+import { resolve as resolve2 } from "node:path";
 
 // usecases/submit.ts
 var submit = {
@@ -12398,9 +12429,7 @@ var submit = {
   decide: ({ state, events, config }, { ticket, role, round, attempt, verdict, reportPath, commit }) => {
     const { feature, runId } = state;
     const no = ticketNo(ticket);
-    const task = events.findLast(
-      ({ type, data }) => type === "task.dispatched" && data.ticket === no && data.role === role && data.round === round && data.attempt === attempt
-    );
+    const task = taskOf(events, { ticket, role, round, attempt });
     if (!task) {
       return refuse(
         `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,
@@ -12458,27 +12487,38 @@ Report: ${reportPath}
 };
 
 // shell/submit.ts
-async function refusedEarly(deps2, flags, message, fix) {
-  const commonDir = await deps2.git.commonDir(deps2.cwd).catch(() => {
-  });
-  const feature = flags.feature ?? deps2.featureFromEnv;
-  deps2.telemetry.set({ ...inputFacts(flags), ...commonDir && { "team.project": dirname4(commonDir) }, ...feature && { "team.feature": feature } });
-  return refused(deps2, message, fix);
+async function findTask(deps2, { feature, ticket, role, round, attempt }) {
+  const asked = feature ?? deps2.featureFromEnv;
+  deps2.telemetry.set(asked ? { "team.feature": asked } : {});
+  try {
+    const place = await resolvePlace(deps2);
+    deps2.telemetry.set({ "team.project": place.mainCheckout });
+    if (!await deps2.isFile(place.storePath)) {
+      return;
+    }
+    const store = deps2.openStore(place.storePath);
+    try {
+      const named = resolveFeature(deps2, store, place.branch, feature);
+      deps2.telemetry.set({ "team.feature": named });
+      return taskOf(store.read(named), { ticket, role, round, attempt });
+    } finally {
+      store.close();
+    }
+  } catch {
+    return;
+  }
 }
 async function runSubmit(deps2, flags) {
   const { feature, ticket, role, round, attempt, verdict, report, commit: ref } = flags;
+  deps2.telemetry.set(inputFacts(flags));
+  observeWorker(deps2, await findTask(deps2, flags));
   const reportPath = resolve2(deps2.cwd, report);
   if (!await deps2.isFile(reportPath)) {
-    return refusedEarly(
-      deps2,
-      flags,
-      `no report file at ${reportPath}`,
-      "write the report first, or correct --report; a relative path starts at the current directory"
-    );
+    return refused(deps2, `no report file at ${reportPath}`, "write the report first, or correct --report; a relative path starts at the current directory");
   }
   const commit = ref === void 0 ? void 0 : await deps2.git.commit(deps2.cwd, ref);
   if (ref !== void 0 && !commit) {
-    return refusedEarly(deps2, flags, `--commit "${ref}" is not a commit in this repository`, "pass the sha git rev-parse HEAD prints, or leave --commit out");
+    return refused(deps2, `--commit "${ref}" is not a commit in this repository`, "pass the sha git rev-parse HEAD prints, or leave --commit out");
   }
   return runCommand2(deps2, submit, { ticket, role, round, attempt, verdict, reportPath, commit }, { feature });
 }
@@ -12506,7 +12546,7 @@ function options(flags) {
   return { feature: flags.feature, overrides };
 }
 async function reported(context, name, work) {
-  process.exitCode = await context.deps.telemetry.command(name, async () => {
+  context.process.exitCode = await context.deps.telemetry.command(name, async () => {
     try {
       return await work() ?? 0;
     } catch (error) {
@@ -12793,7 +12833,28 @@ var app = buildApplication(
   { name: "team" }
 );
 async function runApp(deps2, argv) {
-  await run2(app, argv, { process, deps: instrumented(deps2) });
+  let name = "unknown";
+  let diagnostics = "";
+  const stderr = {
+    write: (text4) => {
+      diagnostics += text4;
+      deps2.io.err(text4);
+    },
+    ...deps2.io.errColorDepth && { getColorDepth: deps2.io.errColorDepth }
+  };
+  const caller = { stdout: process.stdout, stderr, ...deps2.io.env && { env: deps2.io.env } };
+  const inner = instrumented(deps2);
+  await run2(app, argv, {
+    process: caller,
+    forCommand: ({ prefix }) => {
+      name = prefix.slice(1).join(" ");
+      return { process: caller, deps: inner };
+    }
+  });
+  process.exitCode = caller.exitCode ?? 0;
+  if (diagnostics) {
+    await rejected(inner, name, diagnostics, Number(process.exitCode));
+  }
 }
 
 // main.ts
@@ -12814,7 +12875,12 @@ var deps = {
   openStore: openSqliteStore,
   isFile,
   isDirectory,
-  io: { out: (text4) => process.stdout.write(text4), err: (text4) => process.stderr.write(text4) }
+  io: {
+    out: (text4) => process.stdout.write(text4),
+    err: (text4) => process.stderr.write(text4),
+    env: parserEnv(),
+    ...process.stderr.isTTY && { errColorDepth: () => process.stderr.getColorDepth() }
+  }
 };
 try {
   await runApp(deps, process.argv.slice(2));

@@ -1,5 +1,5 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
-import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run } from '@stricli/core';
+import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run, type StricliProcess } from '@stricli/core';
 import { close } from '../usecases/close.ts';
 import { itemLines } from '../domain/next.ts';
 import { dispatch } from '../usecases/dispatch.ts';
@@ -16,11 +16,11 @@ import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
 import { instrumented } from './instrument.ts';
-import { complain, refused } from './observe.ts';
+import { complain, refused, rejected } from './observe.ts';
 import { readEvents, readInbox, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
 import { runSubmit, type SubmitFlags } from './submit.ts';
 
-type AppContext = CommandContext & { readonly deps: Deps };
+type AppContext = CommandContext & { readonly process: StricliProcess; readonly deps: Deps };
 
 type QueryFlags = { readonly feature?: string; readonly json?: boolean };
 type CommandFlags = { readonly feature?: string; readonly override?: readonly string[]; readonly because?: string };
@@ -56,7 +56,7 @@ function options(flags: CommandFlags) {
  * One command, one trace, `team <name>`. A failing Orca, git or store call ends the command with one line, not a stack trace.
  */
 async function reported(context: AppContext, name: string, work: () => Promise<number | undefined>): Promise<void> {
-  process.exitCode = await context.deps.telemetry.command(name, async () => {
+  context.process.exitCode = await context.deps.telemetry.command(name, async () => {
     try {
       return (await work()) ?? 0;
     } catch (error) {
@@ -386,5 +386,27 @@ const app = buildApplication(
 );
 
 export async function runApp(deps: Deps, argv: readonly string[]): Promise<void> {
-  await run(app, argv, { process, deps: instrumented(deps) });
+  // Stricli writes to stderr only what its parser rejects; commands write through `deps.io`.
+  let name = 'unknown';
+  let diagnostics = '';
+  const stderr = {
+    write: (text: string) => {
+      diagnostics += text;
+      deps.io.err(text);
+    },
+    ...(deps.io.errColorDepth && { getColorDepth: deps.io.errColorDepth }),
+  };
+  const caller: StricliProcess = { stdout: process.stdout, stderr, ...(deps.io.env && { env: deps.io.env }) };
+  const inner = instrumented(deps);
+  await run(app, argv, {
+    process: caller,
+    forCommand: ({ prefix }) => {
+      name = prefix.slice(1).join(' ');
+      return { process: caller, deps: inner };
+    },
+  });
+  process.exitCode = caller.exitCode ?? 0;
+  if (diagnostics) {
+    await rejected(inner, name, diagnostics, Number(process.exitCode));
+  }
 }

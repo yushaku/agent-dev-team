@@ -1,6 +1,6 @@
 // What a command tells telemetry: its facts, what it says on stderr, and what it recorded.
-import type { ProjectConfig } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
+import type { Warning } from '../domain/plan.ts';
 import { dispatchedType, ticketNo } from '../domain/state.ts';
 import type { Facts, Sessions, Severity } from '../ports/telemetry.ts';
 import type { Deps } from './deps.ts';
@@ -45,19 +45,19 @@ export function inputFacts(input: unknown): Facts {
   };
 }
 
-/** The facts of the Task a `task.dispatched` or `report.submitted` event is about. */
-function taskFacts(dispatched: TeamEvent, config: ProjectConfig): Facts {
+/** The facts of the Task a `task.dispatched` event records: what it was launched with, whatever the catalog says now. */
+function taskFacts(dispatched: TeamEvent): Facts {
   const { round, attempt } = dispatched.data;
-  const catalog = field(dispatched, 'catalog');
-  const entry = Object.hasOwn(config.catalog, catalog) ? config.catalog[catalog] : undefined;
+  const agent = field(dispatched, 'agent');
+  const model = field(dispatched, 'model');
   return {
     'team.ticket': field(dispatched, 'ticket'),
     'team.role': field(dispatched, 'role'),
     ...(typeof round === 'number' && { 'team.round': round }),
     ...(typeof attempt === 'number' && { 'team.attempt': attempt }),
-    'team.catalog': catalog,
-    ...(entry && { 'team.agent': entry.agent }),
-    ...(entry?.model && { 'team.model': entry.model }),
+    'team.catalog': field(dispatched, 'catalog'),
+    ...(agent && { 'team.agent': agent }),
+    ...(model && { 'team.model': model }),
     'team.task_id': field(dispatched, 'orca_task_id'),
     'team.dispatch_id': field(dispatched, 'dispatch_id'),
   };
@@ -67,22 +67,41 @@ const reportType = 'report.submitted';
 
 /**
  * The worker's session, of its Task's agent. A process may have inherited another agent's variable, so a known agent
- * takes only its own; without one (the alias left the config) the session present names the agent.
+ * takes only its own; without one (no Task, or one an older `team` dispatched) only a single session names the agent.
  */
-function sessionFacts(sessions: Sessions, agent: Facts['team.agent'] | undefined): Facts {
-  const known = Object.entries(sessions).find(([name]) => agent === undefined || name === agent);
-  return known ? { 'team.agent': known[0], 'team.session_id': known[1] } : {};
+function sessionFacts(sessions: Sessions, agent: string): Facts {
+  const mine = Object.entries(sessions).filter(([name]) => !agent || name === agent);
+  return mine.length === 1 ? { 'team.agent': mine[0][0], 'team.session_id': mine[0][1] } : {};
+}
+
+/** What a worker's own command knows of itself: its Task when found, its session, and the link to its dispatch. */
+export function observeWorker(deps: Deps, dispatched: TeamEvent | undefined): void {
+  if (dispatched) {
+    deps.telemetry.set({ ...taskFacts(dispatched), 'team.run_id': dispatched.runId });
+  }
+  deps.telemetry.set(sessionFacts(deps.sessions, dispatched ? field(dispatched, 'agent') : ''));
+  if (dispatched?.traceId) {
+    deps.telemetry.link(dispatched.traceId);
+  }
+}
+
+/** A command line the parser rejected never reached a handler: it is still one failed command. */
+export async function rejected(deps: Deps, name: string, diagnostics: string, code: number): Promise<void> {
+  await deps.telemetry.command(name, () => {
+    if (name === 'submit') {
+      observeWorker(deps, undefined);
+    }
+    deps.telemetry.log('error', oneLine(diagnostics));
+    return Promise.resolve(code);
+  });
 }
 
 type Appended = {
   readonly recorded: readonly TeamEvent[];
   readonly existing: readonly TeamEvent[];
-  /** The feature's events from before the append. */
-  readonly events: readonly TeamEvent[];
+  /** The policies that warned, the overridden ones too. */
+  readonly warnings: readonly Warning[];
 };
-
-const dispatchOf = (events: readonly TeamEvent[], taskId: string): TeamEvent | undefined =>
-  events.find((event) => event.type === dispatchedType && field(event, 'orca_task_id') === taskId);
 
 function countDispatch(deps: Deps, event: TeamEvent): void {
   const { role, round, attempt } = event.data;
@@ -97,22 +116,15 @@ function countDispatch(deps: Deps, event: TeamEvent): void {
 }
 
 /** Facts, links and counters from what a command appended. An event found recorded is not counted again. */
-export function observe(deps: Deps, config: ProjectConfig, { recorded, existing, events }: Appended): void {
-  const all = [...events, ...recorded];
+export function observe(deps: Deps, { recorded, existing, warnings }: Appended): void {
   // `init` has a Run only once it recorded one.
   const runId = [...recorded, ...existing].map((event) => event.runId).find((id) => id !== '-');
   if (runId !== undefined) {
     deps.telemetry.set({ 'team.run_id': runId });
   }
   for (const event of [...recorded, ...existing]) {
-    const dispatched = dispatchOf(all, field(event, 'orca_task_id'));
-    if (dispatched && (event.type === dispatchedType || event.type === reportType)) {
-      const facts = taskFacts(dispatched, config);
-      // Only `team submit` runs in the worker's session.
-      deps.telemetry.set(event.type === reportType ? { ...facts, ...sessionFacts(deps.sessions, facts['team.agent']) } : facts);
-    }
-    if (dispatched?.traceId && event.type === reportType) {
-      deps.telemetry.link(dispatched.traceId);
+    if (event.type === dispatchedType) {
+      deps.telemetry.set(taskFacts(event));
     }
   }
   for (const event of recorded) {
@@ -123,7 +135,11 @@ export function observe(deps: Deps, config: ProjectConfig, { recorded, existing,
     } else if (event.type === 'policy.overridden') {
       const policy = field(event, 'policy');
       deps.telemetry.count('team.overrides', { 'team.policy_ids': [policy] });
-      deps.telemetry.log('warn', `override ${policy}: ${field(event, 'because')}`, { 'team.policy_ids': [policy] });
+      const fix = warnings.find((warning) => warning.policy === policy)?.fix;
+      deps.telemetry.log('warn', `override ${policy}: ${field(event, 'because')}`, {
+        'team.policy_ids': [policy],
+        ...(fix && { 'team.fix': oneLine(fix) }),
+      });
     }
   }
 }
