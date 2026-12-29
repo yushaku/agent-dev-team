@@ -11,6 +11,8 @@ export type TicketState = {
   readonly round: number;
   /** The Task a worker has and has not reported on. */
   readonly taskOut?: { readonly id: string; readonly role: string };
+  /** The Task whose worker Orca reports ended with no report; it is not out. `status` is Orca's word for how. */
+  readonly lost?: { readonly id: string; readonly role: string; readonly status: string; readonly dispatchId: string };
   /** The latest report; it stays while a later Task is out. */
   readonly report?: { readonly role: string; readonly verdict: string };
   /** The latest builder verdict; other roles' reports leave it. */
@@ -53,10 +55,19 @@ type Facts = {
 
 type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string };
 
+/** A worker Orca shows waiting for an answer. `ticket` and `role` are unknown for a Dispatch `team` did not record. */
+export type Waiting = { readonly dispatchId: string; readonly ticket?: string; readonly role?: string } & (
+  | { readonly on: 'question'; readonly messageId: string }
+  | { readonly on: 'approval'; readonly prompt?: { readonly id: string; readonly title: string } }
+  | { readonly on: 'input' }
+);
+
 export type RunState = Facts & {
   readonly stage: Stage;
   /** The Task a worker of the feature still has: it occupies the one worker worktree. */
   readonly taskOut?: TaskOut;
+  /** Filled from Orca (domain/reconcile.ts); the events alone have none. */
+  readonly waiting: readonly Waiting[];
 };
 
 export const dispatchedType = 'task.dispatched';
@@ -78,7 +89,7 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
 export function fold(feature: string, events: readonly TeamEvent[], checkRoles: readonly string[]): RunState {
   const facts = events.reduce(apply, noFacts(feature, checkRoles));
   const taskOut = taskOutOf(facts.tickets, events);
-  return { ...facts, ...(taskOut && { taskOut }), stage: stageOf(facts) };
+  return { ...facts, ...(taskOut && { taskOut }), waiting: [], stage: stageOf(facts) };
 }
 
 /** The latest dispatch counts too when a new plan dropped its ticket. */
@@ -196,7 +207,7 @@ export const passed = ({ checks }: TicketState): boolean => allPass(checks);
 
 export const asksChanges = ({ checks }: Pick<TicketState, 'checks'>): boolean => Object.values(checks).includes(changesRequested);
 
-function stageOf({ closed, gates, tickets, checkRoles }: Facts): Stage {
+export function stageOf({ closed, gates, tickets, checkRoles }: Facts): Stage {
   if (closed) {
     return 'closed';
   }

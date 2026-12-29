@@ -102,3 +102,44 @@ void test('a failing call shows what Orca printed, also when it left the spec un
     },
     { exit: 1, reads: false },
   ));
+
+void test("workers: the Run's Dispatches with what needs someone", () =>
+  withOrca(
+    {
+      ok: true,
+      result: {
+        workers: [
+          { taskId: 'task_1', dispatchId: 'ctx_1', state: 'ready', attention: ['approval'] },
+          { taskId: 'task_2', dispatchId: 'ctx_2', state: 'failed' },
+        ],
+      },
+    },
+    async ({ orca, args }) => {
+      assert.deepEqual(await orca.workers('run_1'), [
+        { taskId: 'task_1', dispatchId: 'ctx_1', state: 'ready', attention: ['approval'] },
+        { taskId: 'task_2', dispatchId: 'ctx_2', state: 'failed', attention: [] },
+      ]);
+      assert.deepEqual(await args(), ['orchestration', 'worker-list', '--run', 'run_1', '--limit', '100', ...local]);
+    },
+  ));
+
+void test('questions: only the pending ones', () => {
+  const question = (id: string, questionStatus: string) => ({ id, type: 'question', questionStatus, payload: { dispatchId: 'ctx_1' } });
+  return withOrca({ ok: true, result: { messages: [question('msg_1', 'pending'), question('msg_2', 'closed')] } }, async ({ orca, args }) => {
+    assert.deepEqual(await orca.questions('run_1'), [{ id: 'msg_1', dispatchId: 'ctx_1' }]);
+    assert.deepEqual(await args(), ['orchestration', 'inbox', '--run', 'run_1', '--pending-questions', ...local]);
+  });
+});
+
+void test('prompts: the escalations that carry an approval', () => {
+  const approval = { approvalId: 'p1', summary: { title: 'Allow Bash?' } };
+  const messages = [
+    { type: 'escalation', payload: JSON.stringify({ dispatchId: 'ctx_1', approval }) },
+    { type: 'escalation', payload: JSON.stringify({ dispatchId: 'ctx_2' }) },
+    { type: 'status', payload: null },
+  ];
+  return withOrca({ ok: true, result: { messages } }, async ({ orca, args }) => {
+    assert.deepEqual(await orca.prompts('run_1'), [{ id: 'p1', dispatchId: 'ctx_1', title: 'Allow Bash?' }]);
+    assert.deepEqual(await args(), ['orchestration', 'inbox', '--run', 'run_1', '--full', '--limit', '200', ...local]);
+  });
+});

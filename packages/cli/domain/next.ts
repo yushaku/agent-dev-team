@@ -1,5 +1,5 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
-import { builder, openWork, passed, type RunState, type TicketState } from './state.ts';
+import { builder, openWork, passed, type RunState, type TicketState, type Waiting } from './state.ts';
 
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
 export const resolveGate = (gate: string): string =>
@@ -12,7 +12,7 @@ const dispatch = (role: string, ticket: string): string => `team dispatch ${role
 
 /** `line` is a literal command, or a sentence for the Orchestrator to judge; the other fields are the same facts as data. */
 export type Item = {
-  readonly kind: 'init' | 'judgement' | 'fix' | 'review' | 'build' | 'gate' | 'close';
+  readonly kind: 'init' | 'waiting' | 'ended' | 'judgement' | 'fix' | 'review' | 'build' | 'gate' | 'close';
   readonly line: string;
   readonly ticket?: string;
   readonly role?: string;
@@ -24,7 +24,40 @@ const nothingToDo = 'nothing to do; end the turn';
 /** One line each, as every command prints them. */
 export const itemLines = (items: readonly Item[]): string => (items.length > 0 ? items.map(({ line }) => `${line}\n`).join('') : `${nothingToDo}\n`);
 
-/** Judgement first, then fixes, reviews, new builds, gates and close; tickets in their order. */
+const orcaCommand = 'orca orchestration';
+const readWorker = (dispatchId: string): string => `${orcaCommand} worker-read --dispatch ${dispatchId}`;
+
+function answer(waiting: Waiting, runId: string): string {
+  const { dispatchId } = waiting;
+  if (waiting.on === 'question') {
+    const read = `${orcaCommand} inbox --run ${runId} --pending-questions --full`;
+    return `asks a question; read: ${read}, then: ${orcaCommand} reply --id ${waiting.messageId} --run ${runId} --body "<answer>"`;
+  }
+  const read = readWorker(dispatchId);
+  if (waiting.on === 'approval' && waiting.prompt) {
+    const deny = `${orcaCommand} deny --dispatch ${dispatchId} --prompt ${waiting.prompt.id} --reason "<what to do instead>"`;
+    return `waits for permission ("${waiting.prompt.title}"); read: ${read}, then: ${deny}, or ask the PO to allow it in the worker's chat`;
+  }
+  return `waits on ${waiting.on === 'input' ? 'a prompt' : 'permission'}; read: ${read}, then ask the PO to answer it in the worker's chat`;
+}
+
+function waitingItem(waiting: Waiting, runId: string): Item {
+  const { dispatchId, ticket, role } = waiting;
+  const who = ticket && role ? `${ticket} ${role} (${dispatchId})` : `worker ${dispatchId}`;
+  return { kind: 'waiting', line: `${who} ${answer(waiting, runId)}`, ...(ticket && { ticket }), ...(role && { role }) };
+}
+
+const endedItems = (tickets: readonly TicketState[]): Item[] =>
+  tickets.flatMap(({ no, lost }) => {
+    if (!lost) {
+      return [];
+    }
+    const { role, status, dispatchId } = lost;
+    const line = `${no} ${role}: worker ended without team submit (${status}); read: ${readWorker(dispatchId)}, then: ${dispatch(role, no)}`;
+    return [{ kind: 'ended', line, ticket: no, role }];
+  });
+
+/** Waiting workers and ended ones first, then judgement, then fixes, reviews, new builds, gates and close; tickets in their order. */
 export function nextSteps(state: RunState): readonly Item[] {
   if (state.runId === '-') {
     return [{ kind: 'init', line: startRun(state.feature) }];
@@ -32,11 +65,12 @@ export function nextSteps(state: RunState): readonly Item[] {
   if (state.closed) {
     return [];
   }
+  const fromOrca = [...state.waiting.map((waiting) => waitingItem(waiting, state.runId)), ...endedItems(state.tickets)];
   // An open gate is never hidden: answering the PO needs no worktree.
   const waiting = ['gate1', 'gate2'].filter((gate) => state.gates[gate] === 'open').map((gate): Item => ({ kind: 'gate', line: askPo(gate) }));
   const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   // The feature has one worker worktree: while a Task is out, only decisions can be taken.
-  return [...(state.taskOut ? rest.filter(({ kind }) => kind === 'judgement') : rest), ...waiting];
+  return [...fromOrca, ...(state.taskOut ? rest.filter(({ kind }) => kind === 'judgement') : rest), ...waiting];
 }
 
 function actionable(state: RunState): readonly Item[] {
@@ -68,17 +102,18 @@ function gate2Item({ gates }: RunState): Item {
 function ticketItems({ tickets, checkRoles, taskOut }: RunState): readonly Item[] {
   const work = openWork(tickets);
   const sendOut = (kind: 'fix' | 'review' | 'build', role: string, list: readonly TicketState[]): Item[] =>
-    list.map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
+    // A lost ticket's own item carries its dispatch.
+    list.filter(({ lost }) => !lost).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
   const items = [
     // A ticket a worker still has was already sent back.
-    ...work.decide.filter((ticket) => !ticket.taskOut).map((ticket) => judgement(ticket, taskOut !== undefined)),
+    ...work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, taskOut !== undefined)),
     ...sendOut('fix', builder, work.fix),
     ...sendOut('review', checkRoles[0], work.review),
     ...sendOut('build', builder, work.build),
   ];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   // A Task that is out may unblock the rest.
-  return items.length > 0 || taskOut ? items : [{ kind: 'judgement', line: stuck }];
+  return items.length > 0 || taskOut || tickets.some(({ lost }) => lost) ? items : [{ kind: 'judgement', line: stuck }];
 }
 
 function judgement({ no, checks, build, report }: TicketState, busy: boolean): Item {

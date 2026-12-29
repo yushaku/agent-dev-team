@@ -12,6 +12,29 @@ export type OrcaTask = {
   readonly title: string;
 };
 
+/** A Dispatch's worker as `worker-list` reports it now. */
+export type OrcaWorker = {
+  readonly taskId: string;
+  readonly dispatchId: string;
+  readonly state: string;
+  /** What Orca says needs someone, e.g. `approval`, `input`. */
+  readonly attention: readonly string[];
+};
+
+/** A worker's question nobody has answered. */
+export type OrcaQuestion = { readonly id: string; readonly dispatchId: string };
+
+/** A permission prompt as Orca mailed it; `id` is what `deny --prompt` takes. */
+export type OrcaPrompt = { readonly id: string; readonly dispatchId: string; readonly title: string };
+
+/** What Orca says of the Run now. Workers and prompts newest first. */
+export type OrcaView = {
+  readonly tasks: readonly OrcaTask[];
+  readonly workers: readonly OrcaWorker[];
+  readonly questions: readonly OrcaQuestion[];
+  readonly prompts: readonly OrcaPrompt[];
+};
+
 /** The feature branch and the worker worktree, as Git has them now. */
 export type Delivery = {
   readonly branch: string;

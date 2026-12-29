@@ -64,6 +64,9 @@ export async function onFeature(
       orca: {
         createRun: () => Promise.resolve('run_1'),
         tasks: () => Promise.resolve([]),
+        workers: () => Promise.resolve([]),
+        questions: () => Promise.resolve([]),
+        prompts: () => Promise.resolve([]),
         createTask: notUsed,
         startWorker: notUsed,
         workerDone: notUsed,

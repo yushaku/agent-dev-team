@@ -1,6 +1,6 @@
 // Orca through its CLI, as docs/orca-contract.md records it: --json always, --environment local except for a worker's own mail, the Run passed explicitly.
 import type { WorkerDone, WorkerLaunch } from '../domain/plan.ts';
-import type { OrcaTask } from '../domain/snapshot.ts';
+import type { OrcaPrompt, OrcaQuestion, OrcaTask, OrcaWorker } from '../domain/snapshot.ts';
 import type { Orca } from '../ports/orca.ts';
 import { exec } from './exec.ts';
 
@@ -17,6 +17,44 @@ function toTask(row: unknown): OrcaTask | undefined {
     ? { id, status: status as OrcaTask['status'], title: typeof title === 'string' ? title : '' }
     : undefined;
 }
+
+type Row = Record<string, unknown>;
+
+const isRow = (value: unknown): value is Row => typeof value === 'object' && value !== null;
+
+const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.filter((row) => isRow(row)) : []);
+
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one) => typeof one === 'string') : []);
+
+function toWorker({ taskId, dispatchId, state, attention }: Row): OrcaWorker | undefined {
+  return typeof taskId === 'string' && typeof dispatchId === 'string' && typeof state === 'string'
+    ? { taskId, dispatchId, state, attention: texts(attention) }
+    : undefined;
+}
+
+function toQuestion({ id, questionStatus, payload }: Row): OrcaQuestion | undefined {
+  return typeof id === 'string' && questionStatus === 'pending' && isRow(payload) && typeof payload.dispatchId === 'string'
+    ? { id, dispatchId: payload.dispatchId }
+    : undefined;
+}
+
+/** With `--full` the payload is a JSON string; only a permission escalation has `approval` in it. */
+function toPrompt({ type, payload }: Row): OrcaPrompt | undefined {
+  if (type !== 'escalation' || typeof payload !== 'string') {
+    return undefined;
+  }
+  const { dispatchId, approval } = JSON.parse(payload) as Row;
+  if (typeof dispatchId !== 'string' || !isRow(approval) || typeof approval.approvalId !== 'string') {
+    return undefined;
+  }
+  const { summary } = approval;
+  return { id: approval.approvalId, dispatchId, title: isRow(summary) && typeof summary.title === 'string' ? summary.title : '' };
+}
+
+const found = <T>(value: unknown, read: (row: Row) => T | undefined): T[] =>
+  rows(value)
+    .map((row) => read(row))
+    .filter((one) => one !== undefined);
 
 /** A field the reply must have. */
 function text(command: string, result: Record<string, unknown>, name: string): string {
@@ -76,6 +114,15 @@ export function orcaCli(bin: string): Orca {
     async tasks(runId) {
       const { tasks } = await call('task-list', ['--run', runId]);
       return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== undefined) : [];
+    },
+    async workers(runId) {
+      return found((await call('worker-list', ['--run', runId, '--limit', '100'])).workers, toWorker);
+    },
+    async questions(runId) {
+      return found((await call('inbox', ['--run', runId, '--pending-questions'])).messages, toQuestion);
+    },
+    async prompts(runId) {
+      return found((await call('inbox', ['--run', runId, '--full', '--limit', '200'])).messages, toPrompt);
     },
     async createTask(runId, title, spec) {
       return text('task-create', await call('task-create', ['--run', runId, '--task-title', title, '--spec-file', '-'], spec), 'taskId');

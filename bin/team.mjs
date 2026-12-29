@@ -652,19 +652,19 @@ var require_Alias = __commonJS({
           if (ctx)
             ctx.aliasResolveCache = nodes;
         }
-        let found = void 0;
+        let found2 = void 0;
         for (const node of nodes) {
           if (node === this)
             break;
           if (node.anchor === this.source)
-            found = node;
+            found2 = node;
         }
-        if (found && ctx) {
+        if (found2 && ctx) {
           const { anchors: anchors2, doc: doc2, maxAliasCount } = ctx;
-          let data = anchors2.get(found);
+          let data = anchors2.get(found2);
           if (!data) {
-            toJS.toJS(found, null, ctx);
-            data = anchors2.get(found);
+            toJS.toJS(found2, null, ctx);
+            data = anchors2.get(found2);
           }
           if (data?.res === void 0) {
             const msg = "This should not happen: Alias anchor was not resolved?";
@@ -673,14 +673,14 @@ var require_Alias = __commonJS({
           if (maxAliasCount >= 0) {
             data.count += 1;
             if (data.aliasCount === 0)
-              data.aliasCount = getAliasCount(doc2, found, anchors2);
+              data.aliasCount = getAliasCount(doc2, found2, anchors2);
             if (data.count * data.aliasCount > maxAliasCount) {
               const msg = "Excessive alias count indicates a resource exhaustion attack";
               throw new ReferenceError(msg);
             }
           }
         }
-        return found;
+        return found2;
       }
       toJSON(_arg, ctx) {
         if (!ctx)
@@ -3786,7 +3786,7 @@ var require_resolve_props = __commonJS({
       let tag = null;
       let newlineAfterProp = null;
       let comma = null;
-      let found = null;
+      let found2 = null;
       let start = null;
       for (const token of tokens) {
         if (reqSpace) {
@@ -3823,7 +3823,7 @@ var require_resolve_props = __commonJS({
             if (atNewline) {
               if (comment)
                 comment += token.source;
-              else if (!found || indicator !== "seq-item-ind")
+              else if (!found2 || indicator !== "seq-item-ind")
                 spaceBefore = true;
             } else
               commentSep += token.source;
@@ -3857,9 +3857,9 @@ var require_resolve_props = __commonJS({
           case indicator:
             if (anchor || tag)
               onError(token, "BAD_PROP_ORDER", `Anchors and tags must be after the ${token.source} indicator`);
-            if (found)
+            if (found2)
               onError(token, "UNEXPECTED_TOKEN", `Unexpected ${token.source} in ${flow ?? "collection"}`);
-            found = token;
+            found2 = token;
             atNewline = indicator === "seq-item-ind" || indicator === "explicit-key-ind";
             hasSpace = false;
             break;
@@ -3888,7 +3888,7 @@ var require_resolve_props = __commonJS({
         onError(tab, "TAB_AS_INDENT", "Tabs are not allowed as indentation");
       return {
         comma,
-        found,
+        found: found2,
         spaceBefore,
         comment,
         hasNewline,
@@ -7522,11 +7522,11 @@ function texts(value, key) {
   return value;
 }
 function oneOf(value, key, allowed) {
-  const found = allowed.find((item) => item === value);
-  if (found === void 0) {
+  const found2 = allowed.find((item) => item === value);
+  if (found2 === void 0) {
     throw new Error(`${key}: expected one of ${allowed.join(", ")}`);
   }
-  return found;
+  return found2;
 }
 
 // adapters/env.ts
@@ -7579,8 +7579,8 @@ var gitCli = {
     }
   },
   async ensureBranch(cwd, branch, base) {
-    const found = await exec("git", ["branch", "--list", branch], cwd);
-    if (!found) {
+    const found2 = await exec("git", ["branch", "--list", branch], cwd);
+    if (!found2) {
       await exec("git", ["branch", branch, base], cwd);
     }
   },
@@ -7642,6 +7642,27 @@ function toTask(row) {
   const { id, status: status2, title } = row;
   return typeof id === "string" && typeof status2 === "string" && statuses.has(status2) ? { id, status: status2, title: typeof title === "string" ? title : "" } : void 0;
 }
+var isRow = (value) => typeof value === "object" && value !== null;
+var rows = (value) => Array.isArray(value) ? value.filter((row) => isRow(row)) : [];
+var texts2 = (value) => Array.isArray(value) ? value.filter((one) => typeof one === "string") : [];
+function toWorker({ taskId, dispatchId, state, attention }) {
+  return typeof taskId === "string" && typeof dispatchId === "string" && typeof state === "string" ? { taskId, dispatchId, state, attention: texts2(attention) } : void 0;
+}
+function toQuestion({ id, questionStatus, payload }) {
+  return typeof id === "string" && questionStatus === "pending" && isRow(payload) && typeof payload.dispatchId === "string" ? { id, dispatchId: payload.dispatchId } : void 0;
+}
+function toPrompt({ type, payload }) {
+  if (type !== "escalation" || typeof payload !== "string") {
+    return void 0;
+  }
+  const { dispatchId, approval } = JSON.parse(payload);
+  if (typeof dispatchId !== "string" || !isRow(approval) || typeof approval.approvalId !== "string") {
+    return void 0;
+  }
+  const { summary } = approval;
+  return { id: approval.approvalId, dispatchId, title: isRow(summary) && typeof summary.title === "string" ? summary.title : "" };
+}
+var found = (value, read) => rows(value).map((row) => read(row)).filter((one) => one !== void 0);
 function text2(command, result, name) {
   const value = result[name];
   if (typeof value !== "string" || value === "") {
@@ -7687,6 +7708,15 @@ function orcaCli(bin) {
     async tasks(runId) {
       const { tasks } = await call("task-list", ["--run", runId]);
       return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== void 0) : [];
+    },
+    async workers(runId) {
+      return found((await call("worker-list", ["--run", runId, "--limit", "100"])).workers, toWorker);
+    },
+    async questions(runId) {
+      return found((await call("inbox", ["--run", runId, "--pending-questions"])).messages, toQuestion);
+    },
+    async prompts(runId) {
+      return found((await call("inbox", ["--run", runId, "--full", "--limit", "200"])).messages, toPrompt);
     },
     async createTask(runId, title, spec) {
       return text2("task-create", await call("task-create", ["--run", runId, "--task-title", title, "--spec-file", "-"], spec), "taskId");
@@ -7772,11 +7802,11 @@ function openSqliteStore(path) {
       event.traceId ?? null,
       (/* @__PURE__ */ new Date()).toISOString()
     );
-    const found = row ?? (event.idemKey === void 0 ? void 0 : byKey.get(event.idemKey));
-    if (!found) {
+    const found2 = row ?? (event.idemKey === void 0 ? void 0 : byKey.get(event.idemKey));
+    if (!found2) {
       throw new Error("event store: insert returned no row");
     }
-    return { event: upcast(toEvent(found)), existing: !row };
+    return { event: upcast(toEvent(found2)), existing: !row };
   };
   return {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
@@ -7790,8 +7820,8 @@ function openSqliteStore(path) {
       try {
         const added = events.map((event) => add(event));
         db.exec("COMMIT");
-        const rows = (existing) => added.filter((one) => one.existing === existing).map(({ event }) => event);
-        return { recorded: rows(false), existing: rows(true) };
+        const rows2 = (existing) => added.filter((one) => one.existing === existing).map(({ event }) => event);
+        return { recorded: rows2(false), existing: rows2(true) };
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
@@ -9669,7 +9699,7 @@ function formatDocumentationForFlagParameters(flags, aliases, args) {
     return true;
   });
   const atLeastOneOptional = visibleFlags.some(([, flag2]) => isOptionalAtRuntime(flag2));
-  const rows = visibleFlags.map(([name, flag2]) => {
+  const rows2 = visibleFlags.map(([name, flag2]) => {
     const aliasStrings = Object.entries(aliases).filter((entry) => entry[1] === name).map(([alias]) => `-${alias}`);
     let flagName = "--" + formatForDisplay(name, args.config.caseStyle);
     if (flag2.kind === "boolean" && flag2.default !== false && flag2.withNegated !== false) {
@@ -9722,20 +9752,20 @@ function formatDocumentationForFlagParameters(flags, aliases, args) {
       continue;
     }
     const row = formatRowForAdditionalFlag(flag2, args.config.caseStyle);
-    rows.push({
+    rows2.push({
       ...row,
       flagName: atLeastOneOptional ? ` ${row.flagName}` : row.flagName
     });
   }
   if (args.includeArgumentEscapeSequenceFlag) {
-    rows.push({
+    rows2.push({
       aliases: "",
       flagName: atLeastOneOptional ? " --" : "--",
       brief: args.text.briefs.argumentEscapeSequence
     });
   }
   return formatRowsWithColumns(
-    rows.map((row) => {
+    rows2.map((row) => {
       if (!args.ansiColor) {
         return [row.aliases, row.flagName, row.brief, row.suffix ?? ""];
       }
@@ -9958,7 +9988,7 @@ function* generateRouteMapHelpLines(routes, docs, args) {
   const visibleRoutes = Object.entries(routes).filter(
     ([name]) => !hideRoute || !hideRoute[name] || args.includeHidden
   );
-  const rows = visibleRoutes.map(([internalRouteName, route]) => {
+  const rows2 = visibleRoutes.map(([internalRouteName, route]) => {
     const externalRouteName = formatForDisplay(internalRouteName, args.config.caseStyle);
     return {
       routeName: externalRouteName,
@@ -9967,7 +9997,7 @@ function* generateRouteMapHelpLines(routes, docs, args) {
     };
   });
   const formattedRows = formatRowsWithColumns(
-    rows.map((row) => {
+    rows2.map((row) => {
       if (!args.ansiColor) {
         return [row.routeName, row.brief];
       }
@@ -10220,7 +10250,7 @@ var noFacts = (feature, checkRoles2) => ({
 function fold(feature, events, checkRoles2) {
   const facts = events.reduce(apply, noFacts(feature, checkRoles2));
   const taskOut = taskOutOf(facts.tickets, events);
-  return { ...facts, ...taskOut && { taskOut }, stage: stageOf(facts) };
+  return { ...facts, ...taskOut && { taskOut }, waiting: [], stage: stageOf(facts) };
 }
 function taskOutOf(tickets, events) {
   const ticket = tickets.find(({ taskOut }) => taskOut);
@@ -10358,6 +10388,34 @@ var nothingToDo = "nothing to do; end the turn";
 var itemLines = (items) => items.length > 0 ? items.map(({ line }) => `${line}
 `).join("") : `${nothingToDo}
 `;
+var orcaCommand = "orca orchestration";
+var readWorker = (dispatchId) => `${orcaCommand} worker-read --dispatch ${dispatchId}`;
+function answer(waiting, runId) {
+  const { dispatchId } = waiting;
+  if (waiting.on === "question") {
+    const read2 = `${orcaCommand} inbox --run ${runId} --pending-questions --full`;
+    return `asks a question; read: ${read2}, then: ${orcaCommand} reply --id ${waiting.messageId} --run ${runId} --body "<answer>"`;
+  }
+  const read = readWorker(dispatchId);
+  if (waiting.on === "approval" && waiting.prompt) {
+    const deny = `${orcaCommand} deny --dispatch ${dispatchId} --prompt ${waiting.prompt.id} --reason "<what to do instead>"`;
+    return `waits for permission ("${waiting.prompt.title}"); read: ${read}, then: ${deny}, or ask the PO to allow it in the worker's chat`;
+  }
+  return `waits on ${waiting.on === "input" ? "a prompt" : "permission"}; read: ${read}, then ask the PO to answer it in the worker's chat`;
+}
+function waitingItem(waiting, runId) {
+  const { dispatchId, ticket, role } = waiting;
+  const who = ticket && role ? `${ticket} ${role} (${dispatchId})` : `worker ${dispatchId}`;
+  return { kind: "waiting", line: `${who} ${answer(waiting, runId)}`, ...ticket && { ticket }, ...role && { role } };
+}
+var endedItems = (tickets) => tickets.flatMap(({ no, lost }) => {
+  if (!lost) {
+    return [];
+  }
+  const { role, status: status2, dispatchId } = lost;
+  const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, then: ${dispatch(role, no)}`;
+  return [{ kind: "ended", line, ticket: no, role }];
+});
 function nextSteps(state) {
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
@@ -10365,9 +10423,10 @@ function nextSteps(state) {
   if (state.closed) {
     return [];
   }
+  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets)];
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
   const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));
-  return [...state.taskOut ? rest.filter(({ kind }) => kind === "judgement") : rest, ...waiting];
+  return [...fromOrca, ...state.taskOut ? rest.filter(({ kind }) => kind === "judgement") : rest, ...waiting];
 }
 function actionable(state) {
   if (state.gates.gate1 !== "approved") {
@@ -10394,16 +10453,19 @@ function gate2Item({ gates: gates2 }) {
 }
 function ticketItems({ tickets, checkRoles: checkRoles2, taskOut }) {
   const work = openWork(tickets);
-  const sendOut = (kind, role, list) => list.map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
+  const sendOut = (kind, role, list) => (
+    // A lost ticket's own item carries its dispatch.
+    list.filter(({ lost }) => !lost).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
+  );
   const items = [
     // A ticket a worker still has was already sent back.
-    ...work.decide.filter((ticket) => !ticket.taskOut).map((ticket) => judgement(ticket, taskOut !== void 0)),
+    ...work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, taskOut !== void 0)),
     ...sendOut("fix", builder, work.fix),
     ...sendOut("review", checkRoles2[0], work.review),
     ...sendOut("build", builder, work.build)
   ];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  return items.length > 0 || taskOut ? items : [{ kind: "judgement", line: stuck }];
+  return items.length > 0 || taskOut || tickets.some(({ lost }) => lost) ? items : [{ kind: "judgement", line: stuck }];
 }
 function judgement({ no, checks, build, report }, busy) {
   const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
@@ -10485,12 +10547,12 @@ function workText(work) {
       return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
     }
     case "fix": {
-      const answer = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
+      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
 
 ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
       const reports = work.reports.map((path) => `\`${path}\``).join(", ");
       const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      return [answer, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
+      return [answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
     }
     case "review": {
       const to = work.commit ?? "HEAD";
@@ -10772,7 +10834,7 @@ var gateResolve = {
   name: "gate resolve",
   policies: [dropsTicketInFlight],
   decide: ({ state, events }, input) => {
-    const { gate, approve, answer } = input;
+    const { gate, approve, answer: answer2 } = input;
     const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
     if (state.gates[gate] !== "open" || !opened) {
       return refuse(`${gate} is not open`, "open it first: team gate open <gate1 or gate2> --material <path>");
@@ -10783,7 +10845,7 @@ var gateResolve = {
       return refuse(problem.message, problem.fix);
     }
     const base = { v: 1, feature: state.feature, runId: state.runId };
-    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer, approved: approve } };
+    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer: answer2, approved: approve } };
     const planned2 = {
       ...base,
       type: "tickets.planned",
@@ -10855,11 +10917,11 @@ function evaluate(policies, snapshot, input, overrides) {
   const overridden = [];
   for (const policy of policies) {
     const severity = snapshot.config.policies[policy.id] ?? policy.severity;
-    const found = severity === "off" ? void 0 : policy.check(snapshot, input);
-    if (!found) {
+    const found2 = severity === "off" ? void 0 : policy.check(snapshot, input);
+    if (!found2) {
       continue;
     }
-    const warning = { policy: policy.id, ...found };
+    const warning = { policy: policy.id, ...found2 };
     if (severity === "deny" && !overrides.has(policy.id)) {
       return { warnings, denied: warning, overridden };
     }
@@ -10869,6 +10931,57 @@ function evaluate(policies, snapshot, input, overrides) {
     warnings.push(warning);
   }
   return { warnings, overridden };
+}
+
+// domain/reconcile.ts
+var endedTasks = /* @__PURE__ */ new Set(["completed", "failed", "blocked"]);
+var endedWorkers = /* @__PURE__ */ new Set(["succeeded", "failed", "stopped", "abandoned"]);
+function endOf(taskId, { tasks, workers }) {
+  const task = tasks.find(({ id }) => id === taskId);
+  const own = workers.filter((worker2) => worker2.taskId === taskId);
+  const worker = own.at(0);
+  if (task && endedTasks.has(task.status)) {
+    return { status: task.status, worker };
+  }
+  return worker && own.every(({ state }) => endedWorkers.has(state)) ? { status: worker.state, worker } : void 0;
+}
+function reconcileTicket(ticket, events, view) {
+  const { taskOut, ...rest } = ticket;
+  const end = taskOut && endOf(taskOut.id, view);
+  if (!end) {
+    return ticket;
+  }
+  const dispatched2 = events.findLast((event) => event.type === dispatchedType && field(event, "orca_task_id") === taskOut.id);
+  const dispatchId = end.worker?.dispatchId ?? (dispatched2 ? field(dispatched2, "dispatch_id") : "");
+  return { ...rest, lost: { ...taskOut, status: end.status, dispatchId } };
+}
+function workerOf(events, dispatchId) {
+  const event = events.findLast((known) => known.type === dispatchedType && field(known, "dispatch_id") === dispatchId);
+  return event ? { ticket: ticketNo(field(event, "ticket")), role: field(event, "role") } : {};
+}
+function waitingOf(events, { workers, questions, prompts }) {
+  const asked = questions.map(({ id, dispatchId }) => ({ on: "question", messageId: id, dispatchId, ...workerOf(events, dispatchId) }));
+  const prompted = workers.flatMap(({ dispatchId, state, attention }) => {
+    if (endedWorkers.has(state)) {
+      return [];
+    }
+    const who = { dispatchId, ...workerOf(events, dispatchId) };
+    const prompt = prompts.find((known) => known.dispatchId === dispatchId);
+    return [
+      ...attention.includes("approval") ? [{ on: "approval", ...who, ...prompt && { prompt: { id: prompt.id, title: prompt.title } } }] : [],
+      ...attention.includes("input") ? [{ on: "input", ...who }] : []
+    ];
+  });
+  return [...asked, ...prompted];
+}
+function reconcile(state, events, view) {
+  const tickets = state.tickets.map((ticket) => reconcileTicket(ticket, events, view));
+  const { taskOut, ...rest } = state;
+  const out = tickets.find((ticket) => ticket.taskOut);
+  const dropped = taskOut && !endOf(taskOut.id, view) ? taskOut : void 0;
+  const stillOut = out?.taskOut ? { ...out.taskOut, ticket: out.no } : dropped;
+  const next2 = { ...rest, tickets, ...stillOut && { taskOut: stillOut }, waiting: waitingOf(events, view) };
+  return { ...next2, stage: stageOf(next2) };
 }
 
 // domain/event-data.ts
@@ -10916,9 +11029,9 @@ function resolveFeature(deps2, store, branch, flag2) {
   const runs = store.runs();
   const open = runs.filter(({ closed }) => !closed);
   const here = runs.filter((run3) => run3.branch === branch);
-  const found = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
-  if (found) {
-    return found.feature;
+  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
+  if (found2) {
+    return found2.feature;
   }
   throw new Error(
     open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
@@ -10936,14 +11049,14 @@ async function deliveryOf(git, { mainCheckout: cwd, worktree }, events) {
   }
   const branch = field(started, "branch");
   const path = workerWorktree(events);
-  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf(git, path, worktree) : void 0]);
+  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf2(git, path, worktree) : void 0]);
   if (!worker?.head || !feature) {
     return { branch, ...feature, ...worker && { worker: { ...worker, delivered: false, fastForward: false } } };
   }
   const [delivered, fastForward] = await Promise.all([git.isAncestor(cwd, worker.head, feature.head), git.isAncestor(cwd, feature.head, worker.head)]);
   return { branch, ...feature, worker: { ...worker, delivered, fastForward } };
 }
-async function workerOf(git, path, worktree) {
+async function workerOf2(git, path, worktree) {
   const head = await git.commit(path, "HEAD");
   const lines = head ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
@@ -11018,21 +11131,33 @@ async function notify(deps2, context, config, events) {
 }
 
 // shell/pipeline.ts
+async function viewOf(orca, runId) {
+  if (runId === "-") {
+    return { tasks: [], workers: [], questions: [], prompts: [] };
+  }
+  const [tasks, workers, questions] = await Promise.all([orca.tasks(runId), orca.workers(runId), orca.questions(runId)]);
+  const prompts = workers.some(({ attention }) => attention.includes("approval")) ? await orca.prompts(runId) : [];
+  return { tasks, workers, questions, prompts };
+}
 async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
   const place = await resolvePlace(deps2);
   const store = deps2.openStore(place.storePath);
   try {
     const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
-    const events = store.read(context.feature);
     const config = await deps2.config.load(context.mainCheckout);
-    const state = fold(context.feature, events, checkRoles(config));
-    const [tasks, delivery] = await Promise.all([
-      state.runId === "-" ? [] : deps2.orca.tasks(state.runId),
-      readsDelivery ? deliveryOf(deps2.git, context, events) : void 0
-    ]);
+    const roles = checkRoles(config);
+    const orcaView = await viewOf(deps2.orca, fold(context.feature, store.read(context.feature), roles).runId);
+    const events = store.read(context.feature);
+    const state = reconcile(fold(context.feature, events, roles), events, orcaView);
+    const delivery = readsDelivery ? await deliveryOf(deps2.git, context, events) : void 0;
     const { worktree, mainCheckout, branch } = context;
     const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
-    return await work({ context, snapshot: { state, events, tasks, delivery, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 }, store });
+    return await work({
+      context,
+      snapshot: { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 },
+      orcaView,
+      store
+    });
   } finally {
     store.close();
   }
@@ -11043,32 +11168,37 @@ function runQuery(deps2, name, query, options2) {
 function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
   return deps2.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(deps2, { feature: options2.feature, readsDelivery: useCase.readsDelivery }, async ({ context, snapshot, store }) => {
-      if (!useCase.startsRun && snapshot.state.runId === "-") {
-        return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
+    const outcome = await withSnapshot(
+      deps2,
+      { feature: options2.feature, readsDelivery: useCase.readsDelivery },
+      async ({ context, snapshot, orcaView, store }) => {
+        if (!useCase.startsRun && snapshot.state.runId === "-") {
+          return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
+        }
+        const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
+        if (verdict.denied) {
+          return refused(deps2, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
+        }
+        const decision = useCase.decide(snapshot, input);
+        if (decision.kind === "refusal") {
+          return refused(deps2, decision.message, decision.fix);
+        }
+        const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
+        const traceId = deps2.telemetry.traceId();
+        const toRecord = [
+          ...decision.record(made),
+          ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
+        ].map((event) => traceId ? { ...event, traceId } : event);
+        const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
+        if (malformed.length > 0) {
+          throw new Error(`event shape: ${malformed.join(", ")}`);
+        }
+        const appended = store.append(toRecord);
+        const events = store.read(context.feature);
+        const after = reconcile(fold(context.feature, events, snapshot.state.checkRoles), events, orcaView);
+        return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
       }
-      const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
-      if (verdict.denied) {
-        return refused(deps2, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
-      }
-      const decision = useCase.decide(snapshot, input);
-      if (decision.kind === "refusal") {
-        return refused(deps2, decision.message, decision.fix);
-      }
-      const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
-      const traceId = deps2.telemetry.traceId();
-      const toRecord = [
-        ...decision.record(made),
-        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
-      ].map((event) => traceId ? { ...event, traceId } : event);
-      const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
-      if (malformed.length > 0) {
-        throw new Error(`event shape: ${malformed.join(", ")}`);
-      }
-      const appended = store.append(toRecord);
-      const after = fold(context.feature, store.read(context.feature), snapshot.state.checkRoles);
-      return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
-    });
+    );
     if (typeof outcome === "number") {
       return outcome;
     }
@@ -11288,8 +11418,8 @@ var gateOpenCommand = buildCommand({
 });
 var gateResolveCommand = buildCommand({
   func(flags, gate) {
-    const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
-    return reported(this, () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+    const { approve = false, reject = false, answer: answer2, ticket: tickets = [] } = flags;
+    return reported(this, () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer: answer2, tickets }, options(flags)));
   },
   parameters: {
     flags: {

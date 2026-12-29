@@ -6,11 +6,13 @@ import type { NewEvent } from '../domain/events.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
 import type { Decision, Made, Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
+import { reconcile } from '../domain/reconcile.ts';
 import { shapeErrors } from '../domain/event-data.ts';
-import type { Snapshot } from '../domain/snapshot.ts';
+import type { OrcaView, Snapshot } from '../domain/snapshot.ts';
 import { fold } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import type { Appended, EventStore } from '../ports/event-store.ts';
+import type { Orca } from '../ports/orca.ts';
 import { type Context, resolveFeature, resolvePlace } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
@@ -22,7 +24,17 @@ export type RunOptions = {
   readonly overrides?: ReadonlyMap<string, string>;
 };
 
-type Loaded = { context: Context; snapshot: Snapshot; store: EventStore };
+type Loaded = { context: Context; snapshot: Snapshot; orcaView: OrcaView; store: EventStore };
+
+async function viewOf(orca: Orca, runId: string): Promise<OrcaView> {
+  if (runId === '-') {
+    return { tasks: [], workers: [], questions: [], prompts: [] };
+  }
+  const [tasks, workers, questions] = await Promise.all([orca.tasks(runId), orca.workers(runId), orca.questions(runId)]);
+  // The mail is read only when a worker waits for permission.
+  const prompts = workers.some(({ attention }) => attention.includes('approval')) ? await orca.prompts(runId) : [];
+  return { tasks, workers, questions, prompts };
+}
 
 async function withSnapshot<T>(
   deps: Deps,
@@ -33,16 +45,21 @@ async function withSnapshot<T>(
   const store = deps.openStore(place.storePath);
   try {
     const context = { ...place, feature: resolveFeature(deps, store, place.branch, feature) };
-    const events = store.read(context.feature);
     const config = await deps.config.load(context.mainCheckout);
-    const state = fold(context.feature, events, checkRoles(config));
-    const [tasks, delivery] = await Promise.all([
-      state.runId === '-' ? [] : deps.orca.tasks(state.runId),
-      readsDelivery ? deliveryOf(deps.git, context, events) : undefined,
-    ]);
+    const roles = checkRoles(config);
+    const orcaView = await viewOf(deps.orca, fold(context.feature, store.read(context.feature), roles).runId);
+    // Read after Orca answered: `team submit` records before its Task ends there, so no reported Task looks lost.
+    const events = store.read(context.feature);
+    const state = reconcile(fold(context.feature, events, roles), events, orcaView);
+    const delivery = readsDelivery ? await deliveryOf(deps.git, context, events) : undefined;
     const { worktree, mainCheckout, branch } = context;
     const { teamBin, skillsDir } = deps;
-    return await work({ context, snapshot: { state, events, tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir }, store });
+    return await work({
+      context,
+      snapshot: { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir },
+      orcaView,
+      store,
+    });
   } finally {
     store.close();
   }
@@ -56,33 +73,38 @@ export function runQuery<View>(deps: Deps, name: string, query: (snapshot: Snaps
 export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
   return deps.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(deps, { feature: options.feature, readsDelivery: useCase.readsDelivery }, async ({ context, snapshot, store }) => {
-      if (!useCase.startsRun && snapshot.state.runId === '-') {
-        return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
-      }
-      const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
-      if (verdict.denied) {
-        return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
-      }
-      const decision = useCase.decide(snapshot, input);
-      if (decision.kind === 'refusal') {
-        return refused(deps, decision.message, decision.fix);
-      }
-      const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
-      const traceId = deps.telemetry.traceId();
-      const toRecord = [
-        ...decision.record(made),
-        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
-      ].map((event) => (traceId ? { ...event, traceId } : event));
-      // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
-      const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
-      if (malformed.length > 0) {
-        throw new Error(`event shape: ${malformed.join(', ')}`);
-      }
-      const appended = store.append(toRecord);
-      const after = fold(context.feature, store.read(context.feature), snapshot.state.checkRoles);
-      return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
-    });
+    const outcome = await withSnapshot(
+      deps,
+      { feature: options.feature, readsDelivery: useCase.readsDelivery },
+      async ({ context, snapshot, orcaView, store }) => {
+        if (!useCase.startsRun && snapshot.state.runId === '-') {
+          return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
+        }
+        const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
+        if (verdict.denied) {
+          return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
+        }
+        const decision = useCase.decide(snapshot, input);
+        if (decision.kind === 'refusal') {
+          return refused(deps, decision.message, decision.fix);
+        }
+        const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
+        const traceId = deps.telemetry.traceId();
+        const toRecord = [
+          ...decision.record(made),
+          ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
+        ].map((event) => (traceId ? { ...event, traceId } : event));
+        // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
+        const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
+        if (malformed.length > 0) {
+          throw new Error(`event shape: ${malformed.join(', ')}`);
+        }
+        const appended = store.append(toRecord);
+        const events = store.read(context.feature);
+        const after = reconcile(fold(context.feature, events, snapshot.state.checkRoles), events, orcaView);
+        return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
+      },
+    );
     if (typeof outcome === 'number') {
       return outcome;
     }
