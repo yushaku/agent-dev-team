@@ -32,9 +32,11 @@ export function nextSteps(state: RunState): readonly Item[] {
   if (state.closed) {
     return [];
   }
-  const items = actionable(state);
+  // An open gate is never hidden: answering the PO needs no worktree.
+  const waiting = ['gate1', 'gate2'].filter((gate) => state.gates[gate] === 'open').map((gate): Item => ({ kind: 'gate', line: askPo(gate) }));
+  const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   // The feature has one worker worktree: while a Task is out, only decisions can be taken.
-  return state.taskOut ? items.filter(({ kind }) => kind === 'judgement') : items;
+  return [...(state.taskOut ? rest.filter(({ kind }) => kind === 'judgement') : rest), ...waiting];
 }
 
 function actionable(state: RunState): readonly Item[] {

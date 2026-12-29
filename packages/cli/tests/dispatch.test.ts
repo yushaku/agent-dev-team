@@ -18,6 +18,11 @@ const config: Partial<ProjectConfig> = {
 };
 const changes = 'changes requested';
 const newTicket = 't/03-docs.md';
+const firstTicket = './t/01-api.md';
+const secondTicket = '/abs/02-ui.md';
+const material = 'm.md';
+const gate1 = 'gate1';
+const endTurn = 'nothing to do; end the turn\n';
 const newWorktree = { newChild: 'f', baseBranch: 'feat/f' };
 
 type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch };
@@ -29,13 +34,18 @@ type Run = Team & {
   readonly report: (verdict: string, commit?: string) => Promise<unknown>;
 };
 
+const openGate = (team: Team['team'], gate: string): Promise<Result> => team('gate', 'open', gate, '--material', material);
+
+const resolvePlan = (team: Team['team'], ...tickets: string[]): Promise<Result> =>
+  team('gate', 'resolve', gate1, '--approve', '--answer', 'ok', ...tickets.flatMap((ticket) => ['--ticket', ticket]));
+
 async function approvePlan(team: Team['team'], ...tickets: string[]): Promise<void> {
-  await team('gate', 'open', 'gate1', '--material', 'm.md');
-  await team('gate', 'resolve', 'gate1', '--approve', '--answer', 'ok', ...tickets.flatMap((ticket) => ['--ticket', ticket]));
+  await openGate(team, gate1);
+  await resolvePlan(team, ...tickets);
 }
 
 async function rejectGate2(team: Team['team'], answer: string): Promise<void> {
-  await team('gate', 'open', 'gate2', '--material', 'm.md');
+  await openGate(team, 'gate2');
   await team('gate', 'resolve', 'gate2', '--reject', '--answer', answer);
 }
 
@@ -51,7 +61,7 @@ const onPlan = (body: (run: Run) => Promise<void>, options: Partial<ProjectConfi
   };
   return onFeature(
     async (team) => {
-      await approvePlan(team.team, './t/01-api.md', '/abs/02-ui.md:01');
+      await approvePlan(team.team, firstTicket, `${secondTicket}:01`);
       const report: Run['report'] = (verdict, commit) => {
         const task = String(sent.length);
         const data = { orca_task_id: `task_${task}`, verdict, report_path: `r${task}.md`, ...(commit && { commit }) };
@@ -250,20 +260,38 @@ void test('one-task-per-worktree still sees the worker of a ticket the new plan 
   onPlan(async (run) => {
     await run.dispatch('builder', '01');
     await approvePlan(run.team, newTicket);
-    assert.equal((await run.team('next')).out, 'nothing to do; end the turn\n');
+    assert.equal((await run.team('next')).out, endTurn);
     assert.match((await run.dispatch('builder', '03')).err, /still has task_1 \(ticket 01, builder\)/);
     await run.report('partial');
     assert.equal((await run.team('next')).out, 'team dispatch builder --ticket 03\n');
     assert.equal((await run.dispatch('builder', '03')).code, 0);
   }));
 
+void test('a re-scope opened while a worker is out stays listed until the PO answers', () =>
+  onPlan(async (run) => {
+    await approvePlan(run.team, firstTicket, secondTicket);
+    await sendAndReport(run, 'builder', '01', 'blocked');
+    await run.dispatch('builder', '02');
+    const next = async () => (await run.team('next')).out;
+    assert.match(await next(), /^decide on ticket 01 .*team gate open gate1 --material <spec>.*\n$/);
+    const opened = await openGate(run.team, gate1);
+    const waiting = /^wait for the PO, then: team gate resolve gate1 .*\n$/;
+    assert.match(await next(), waiting);
+    assert.ok(opened.out.endsWith(await next()));
+    const resolved = await resolvePlan(run.team, secondTicket, newTicket);
+    assert.equal(resolved.code, 0);
+    assert.equal(await next(), endTurn);
+    await run.report('implemented', 'c1');
+    assert.equal(await next(), 'team dispatch reviewer --ticket 02\nteam dispatch builder --ticket 03\n');
+  }));
+
 void test('the wake loop: with two ready tickets, one dispatch empties the list until its report', () =>
   onPlan(async (run) => {
-    await approvePlan(run.team, './t/01-api.md', '/abs/02-ui.md');
+    await approvePlan(run.team, firstTicket, secondTicket);
     const next = async () => (await run.team('next')).out;
     assert.equal(await next(), 'team dispatch builder --ticket 01\nteam dispatch builder --ticket 02\n');
     assert.match((await run.dispatch('builder', '01')).out, /\nnothing to do; end the turn\n$/);
-    assert.equal(await next(), 'nothing to do; end the turn\n');
+    assert.equal(await next(), endTurn);
     await run.report('implemented', 'c1');
     assert.equal(await next(), 'team dispatch reviewer --ticket 01\nteam dispatch builder --ticket 02\n');
   }));
@@ -379,7 +407,7 @@ const whileStarting = (during: (team: Team) => Promise<unknown>, body: (team: Te
 };
 
 void test('another store connection writes while the worker starts', () => {
-  const event = { type: 'gate.opened', data: { gate: 'gate1', material: 'n.md' } } as const;
+  const event = { type: 'gate.opened', data: { gate: gate1, material: 'n.md' } } as const;
   return whileStarting(
     ({ record }) => record(event),
     async ({ record }, { code }) => {

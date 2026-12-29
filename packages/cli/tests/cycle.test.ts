@@ -134,11 +134,11 @@ void test('a retry replaces the Task: only its report counts', () => {
   expectStep([...retried, report('implemented', 'builder', '01', 1, 2)], 'reviewing', review('01'));
 });
 
-void test('a Task that is out comes before an open gate', () => {
+void test('a gate opened while a Task is out still waits for the PO', () => {
   const reopened = [...approved, sent('builder', '01'), opened('gate1')];
-  expectStep(reopened, 'building', endTurn);
+  expectStep(reopened, 'building', askGate1);
   expectStep([...reopened, report('implemented', 'builder', '01')], 'gate1', askGate1);
-  expectStep([...approved, ...built('01'), sent('reviewer', '01'), opened('gate1')], 'reviewing', endTurn);
+  expectStep([...approved, ...built('01'), sent('reviewer', '01'), opened('gate1')], 'reviewing', askGate1);
 });
 
 void test('with parallel tickets: wait while any Task is out, then decide, fix, review, build', () => {
@@ -251,4 +251,9 @@ void test('while a Task is out, a rejected gate2 can still be decided', () => {
     'building',
     "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); the worktree is busy, dispatch fixes later",
   );
+});
+
+void test('an open gate is listed whatever else is going on', () => {
+  expectStep([...approved, sent('builder', '01'), opened('gate2')], 'building', askGate2);
+  expectStep([...approved, opened('gate2')], 'building', `${build('01')}\n${askGate2}`);
 });

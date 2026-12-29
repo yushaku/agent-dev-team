@@ -42,7 +42,7 @@ stateDiagram-v2
 | `closed` | `run.closed` | `nothing to do; end the turn` |
 
 - Check role là mọi role có `reviews` trong config. Chỉ tính verdict mới nhất của mỗi check role kể từ report gần nhất của builder (report mới của builder làm mọi verdict cũ hết hiệu lực). Report của role không phải builder hay check (vd `support-engineer`) không che build. Theo thứ tự: có `changes requested` → `fixing`; có verdict khác `pass` → `judgement`; ít nhất một check và tất cả `pass` → ticket đạt.
-- Còn Task nào đang chạy (kể cả Task của ticket đã bị plan mới bỏ) thì chỉ còn các mục `judgement`, không kèm lệnh dispatch; dispatch, gate và close chờ report. Hết Task và gate1 đã duyệt thì liệt kê việc của mọi ticket theo thứ tự `judgement`, `fixing`, `reviewing`, rồi build ticket mới; stage là loại đứng đầu.
+- Còn Task nào đang chạy (kể cả Task của ticket đã bị plan mới bỏ) thì chỉ còn các mục `judgement` (không kèm lệnh dispatch) và dòng chờ PO của gate đang mở; dispatch, mở gate và close chờ report. Gate đang mở không bao giờ bị ẩn. Hết Task và gate1 đã duyệt thì liệt kê việc của mọi ticket theo thứ tự `judgement`, `fixing`, `reviewing`, rồi build ticket mới; stage là loại đứng đầu.
 - `round` của ticket bắt đầu từ 1 và tăng một lần cho mỗi vòng sửa, dù bao nhiêu check báo `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
 - Sau khi PO trả lại gate2, spec của builder kèm câu trả lời của PO, cho tới khi có `tickets.planned` mới hoặc gate2 được duyệt.
 - Report của một Task đã bị dispatch sau thay thế thì không đổi stage.

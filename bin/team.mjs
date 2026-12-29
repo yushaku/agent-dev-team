@@ -10365,8 +10365,9 @@ function nextSteps(state) {
   if (state.closed) {
     return [];
   }
-  const items = actionable(state);
-  return state.taskOut ? items.filter(({ kind }) => kind === "judgement") : items;
+  const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
+  const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));
+  return [...state.taskOut ? rest.filter(({ kind }) => kind === "judgement") : rest, ...waiting];
 }
 function actionable(state) {
   if (state.gates.gate1 !== "approved") {
