@@ -11,10 +11,12 @@ import { branch, commit, git, onRepo, type Repo } from './on-repo.ts';
 const removeFlag = '--remove-worktree';
 const gate = 'gate';
 const gate2 = 'gate2';
+const material = ['--material', 'm.md'] as const;
+const approved = ['--approve', '--answer', 'ok'] as const;
 
 const approveGate2 = async ({ team }: Team): Promise<void> => {
-  await team(gate, 'open', gate2, '--material', 'm.md');
-  await team(gate, 'resolve', gate2, '--approve', '--answer', 'ok');
+  await team(gate, 'open', gate2, ...material);
+  await team(gate, 'resolve', gate2, ...approved);
 };
 const closedType = 'run.closed';
 const reported = 'report.submitted';
@@ -41,7 +43,7 @@ void test('denied before gate2 is approved; an abandoned Run closes with a reaso
     const denied = await run.team('close');
     assert.equal(denied.code, 1);
     assert.match(denied.err, /has not approved gate2 \(it is not opened\)\n {2}fix: .*--override close-before-gate2 --because/);
-    await run.team(gate, 'open', gate2, '--material', 'm.md');
+    await run.team(gate, 'open', gate2, ...material);
     assert.match((await run.team('close')).err, /it is open/);
     assert.deepEqual(await closedEvents(run), []);
     assert.equal((await run.team('close', overrideFlag, 'close-before-gate2', '--because', 'abandoned')).code, 0);
@@ -77,8 +79,8 @@ void test('refused without a Run or without the feature branch', () =>
 
 void test('a pass that named no commit cannot be verified: refused unless overridden', () =>
   onFeature(async (run) => {
-    await run.team(gate, 'open', 'gate1', '--material', 'm.md');
-    await run.team(gate, 'resolve', 'gate1', '--approve', '--answer', 'ok', '--ticket', 't/01-x.md');
+    await run.team(gate, 'open', 'gate1', ...material);
+    await run.team(gate, 'resolve', 'gate1', ...approved, '--ticket', 't/01-x.md');
     // As an older CLI recorded it: no report has a commit.
     const task = (role: string) => ({ ticket: '01', role, round: 1, attempt: 1, orca_task_id: role, dispatch_id: role, catalog: 'c', workspace: '/w' });
     const report = (role: string, verdict: string) => ({ ticket: '01', role, round: 1, orca_task_id: role, verdict, report_path: '/r.md' });
