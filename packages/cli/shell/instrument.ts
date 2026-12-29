@@ -19,7 +19,7 @@ export function instrumented(deps: Deps): Deps {
     hooks: (cwd) => spanned(telemetry, 'hook', deps.hooks(cwd)),
     openStore(path) {
       const store = deps.openStore(path);
-      return { ...store, append: (events) => telemetry.effect('store append', () => store.append(events)) };
+      return { ...store, append: (events, openFeature) => telemetry.effect('store append', () => store.append(events, openFeature)) };
     },
   };
 }

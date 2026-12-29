@@ -15,6 +15,8 @@
 
 `eslint.config.mjs` enforces the table, and keeps `domain` and `usecases` free of `node:*` and `process`. A use case never imports another use case.
 
+`packages/orca-plugin-2` imports `domain/` and two readers of `adapters/` (`config-file`, `readSqliteEvents`) through the package's `exports`: after changing what it imports, `pnpm --dir packages/orca-plugin-2 bundle`.
+
 ## Rules the design rests on
 
 - **One owner per fact.** Orca owns Runs, Tasks and Dispatches: read them through `ports/orca.ts` on every call, store no copy. `team` owns gates, PO answers, ticket↔Task, verdicts and overrides as events.
@@ -24,7 +26,7 @@
 - **One store outside the project:** the team repo's (`$AGENT_TEAM_HOME`), for the inbox (`shell/inbox-store.ts`). Its events belong to no Run; new ones run the team repo's hooks.
 - **No session state.** `shell/context.ts` works out worktree and feature on every call, the feature from the recorded Runs and never from the branch name; the Run comes from the feature's `run.started` event. Every Orca call passes `--run` and never `run-use`. What Orca does and returns: `docs/orca-contract.md`; rerun its spike before changing `adapters/orca-cli.ts`.
 - **The feature branch moves without a checkout.** A recording command merges due tickets after its own append (`shell/integrate.ts`); the failure of a merge never undoes the command, and `team next` lists what is left.
-- **No Run, no write.** `runCommand` refuses a feature without `run.started` before the policies; only a use case with `startsRun` (`init`) goes on.
+- **No open Run, no write.** Before the policies, `runCommand` refuses a feature without `run.started` (only a use case with `startsRun`, `init`, goes on) and a closed one (only `takesClosedRun`, `retro add`). The append transaction checks `run.closed` again: a Run closed while effects ran records nothing and names what they made in Orca.
 - **Policy, not refusal.** Order and choice rules are `Policy` with `warn`; `deny` only where going on corrupts the Run or a worktree (also one started without its blockers' work), or passes the agent limit the project set, and `--override <id> --because` records `policy.overridden`. A project sets severities in `.team/config.yaml` (`policies:`).
 - **Repeats are stopped by events.** Orca creates a new Run or Task on every call, so `decide` must see from the events that a step is done; Git effects reuse what exists. An effect's `key` names what it made for later effects and for the event.
 - **`after` effects may repeat, hooks may not.** A plan's `after` effects (a worker's `worker_done`) run once the events are committed, and again on a rerun that finds them recorded; a failing one exits 1 and asks for that rerun. Hooks run before them, once per recorded event.

@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 2,
+  "id": "team-telemetry",
+  "name": "Team telemetry",
+  "version": "0.1.0",
+  "description": "Runs of the team CLI, read from the telemetry store: Ticket timelines, worker time, fix rounds, attempts, tokens and cost.",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "dist/worker.js",
+  "contributes": {
+    "panels": [{ "id": "runs", "title": "Team telemetry", "icon": "activity", "entry": "src/panel.tsx", "ui": "components" }],
+    "events": [{ "on": "agent.status.changed" }]
+  },
+  "capabilities": [{ "kind": "agent:read" }]
+}

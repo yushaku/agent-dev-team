@@ -16,6 +16,7 @@ const scopes = new Set(['team', 'project']);
 
 export const retroAdd: UseCase<RetroAddInput> = {
   name: 'retro add',
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, mainCheckout, teamHome }, { scope, key, problem, evidence, proposal }) => {
     if (!scopes.has(scope)) {

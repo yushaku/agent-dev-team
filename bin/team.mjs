@@ -7558,7 +7558,7 @@ var telemetryDbPath = (env2) => join2(env2["AGENT_TELEMETRY_HOME"] || join2(env2
 var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
 var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
 var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
-var claude = (tokens) => ({ ...tokens, ...ANTHROPIC });
+var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
 var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
 var fable52 = claude(price(8, 40, 0.2, 10));
 var fable5 = claude(price(10, 50, 1, 12.5));
@@ -7694,6 +7694,9 @@ function openDatabase(path) {
     throw error;
   }
 }
+
+// ../telemetry/src/usage.ts
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // ../telemetry/src/write.ts
 var stable = (attributes) => JSON.stringify(Object.fromEntries(Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b))));
@@ -8024,9 +8027,9 @@ function orcaCli(bin) {
 }
 
 // adapters/sqlite-store.ts
-import { mkdirSync as mkdirSync2 } from "node:fs";
+import { existsSync, mkdirSync as mkdirSync2 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 
 // domain/upcast.ts
 var upcasters = {};
@@ -8062,7 +8065,7 @@ CREATE TRIGGER IF NOT EXISTS event_no_delete BEFORE DELETE ON event BEGIN SELECT
 `;
 function openSqliteStore(path) {
   mkdirSync2(dirname2(path), { recursive: true });
-  const db = new DatabaseSync2(path);
+  const db = new DatabaseSync3(path);
   db.exec(schema);
   const select = db.prepare("SELECT * FROM event WHERE feature = ? ORDER BY seq");
   const selectRuns = db.prepare("SELECT * FROM event WHERE type IN ('run.started', 'run.closed') ORDER BY seq");
@@ -8070,6 +8073,7 @@ function openSqliteStore(path) {
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`
   );
+  const closedRun = db.prepare("SELECT 1 FROM event WHERE feature = ? AND type = 'run.closed'");
   const byKey = db.prepare("SELECT * FROM event WHERE idem_key = ?");
   const add = (event) => {
     const row = insert.get(
@@ -8096,9 +8100,13 @@ function openSqliteStore(path) {
       const closed = new Set(events.filter(({ type }) => type === "run.closed").map(({ feature }) => feature));
       return events.filter(({ type }) => type === "run.started").map((event) => ({ feature: event.feature, runId: event.runId, branch: field(event, "branch"), closed: closed.has(event.feature) }));
     },
-    append(events) {
+    append(events, openFeature) {
       db.exec("BEGIN IMMEDIATE");
       try {
+        if (openFeature !== void 0 && closedRun.get(openFeature)) {
+          db.exec("ROLLBACK");
+          return { recorded: [], existing: [], closed: true };
+        }
         const added = events.map((event) => add(event));
         db.exec("COMMIT");
         const rows2 = (existing) => added.filter((one) => one.existing === existing).map(({ event }) => event);
@@ -10778,8 +10786,7 @@ function integration(state, delivery, no) {
 var closeBeforeGate2 = {
   id: "close-before-gate2",
   severity: "deny",
-  // Once the Run is closed there is nothing for a policy to protect.
-  check: ({ state }) => !state.closed && state.gates.gate2 !== "approved" ? {
+  check: ({ state }) => state.gates.gate2 !== "approved" ? {
     message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
     fix: "team next lists what comes before it"
   } : void 0
@@ -10787,9 +10794,9 @@ var closeBeforeGate2 = {
 var workerRunning = {
   id: "worker-running",
   severity: "deny",
-  check: ({ state, tasks }) => {
+  check: ({ tasks }) => {
     const running = tasks.filter(({ status: status3 }) => status3 === "dispatched");
-    return !state.closed && running.length > 0 ? {
+    return running.length > 0 ? {
       message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
     } : void 0;
@@ -10806,7 +10813,7 @@ var ticketNotIntegrated = {
   id: "ticket-not-integrated",
   severity: "deny",
   check: ({ state, delivery }) => {
-    if (state.closed || !delivery) {
+    if (!delivery) {
       return;
     }
     const unverified = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, why: delivery.head && unverifiable(state, delivery, no) })).find(({ why }) => why);
@@ -10859,15 +10866,6 @@ var close = {
       throw new Error("team close: the snapshot has no delivery");
     }
     const { branch, head, worktrees } = delivery;
-    if (state.closed) {
-      const kept = removeWorktree ? worktrees.filter(({ head: head2, error }) => head2 || error) : [];
-      const unreadable = kept.filter(({ error }) => error).map(({ path }) => path);
-      const repair = unreadable.length > 0 ? `inspect or repair ${unreadable.join(", ")}, then ` : "";
-      return kept.length > 0 ? refuse(
-        `feature "${feature}" is already closed and kept its worktrees`,
-        repair + kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(" && ")
-      ) : plan([]);
-    }
     if (!head) {
       return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
     }
@@ -11624,6 +11622,7 @@ var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.
 var scopes = /* @__PURE__ */ new Set(["team", "project"]);
 var retroAdd = {
   name: "retro add",
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, mainCheckout, teamHome: teamHome2 }, { scope, key, problem, evidence, proposal }) => {
     if (!scopes.has(scope)) {
@@ -11717,7 +11716,7 @@ function instrumented(deps2) {
     hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
     openStore(path) {
       const store = deps2.openStore(path);
-      return { ...store, append: (events) => telemetry.effect("store append", () => store.append(events)) };
+      return { ...store, append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)) };
     }
   };
 }
@@ -12324,6 +12323,9 @@ async function runCommand2(deps2, useCase, input, options2) {
     if (!useCase.startsRun && snapshot.state.runId === "-") {
       return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
     }
+    if (snapshot.state.closed && !useCase.takesClosedRun) {
+      return refused(deps2, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun("<new-feature>"));
+    }
     const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
     if (verdict.denied) {
       const { message, fix, policy } = verdict.denied;
@@ -12339,7 +12341,10 @@ async function runCommand2(deps2, useCase, input, options2) {
       ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
     ]);
     assertShape(toRecord);
-    const appended = store.append(toRecord);
+    const appended = store.append(toRecord, useCase.takesClosedRun ? void 0 : context.feature);
+    if (appended.closed) {
+      return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
+    }
     observe(deps2, { ...appended, warnings: verdict.warnings });
     await notify(deps2, context, snapshot.config, appended.recorded);
     const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
@@ -12392,6 +12397,16 @@ var overrideEvent = (context, runId, command, policy, because) => ({
   actor: "orchestrator",
   data: { policy, because, command }
 });
+function closedMeanwhile(deps2, feature, effects, made) {
+  const idsOf = (kind) => effects.flatMap((effect) => effect.kind === kind && "key" in effect ? [made.get(effect.key) ?? ""] : []);
+  const workers = idsOf("orca.startWorker");
+  const names2 = [...idsOf("orca.createTask").map((id) => `Task ${id}`), ...workers.map((id) => `worker ${id}`)];
+  return refused(
+    deps2,
+    `feature "${feature}" was closed while this command ran: nothing is recorded${names2.length > 0 ? `, but it made ${names2.join(", ")}` : ""}`,
+    workers.length > 0 ? workers.map((id) => `orca orchestration worker-stop --dispatch ${id}`).join(" && ") : startRun("<new-feature>")
+  );
+}
 function printRecorded(deps2, { warnings, recorded, existing, made, decision }) {
   deps2.telemetry.set({
     ...warnings.length > 0 && { "team.policy_ids": warnings.map(({ policy }) => policy), "team.warning": warnings.map(({ message }) => message) }
@@ -12793,7 +12808,7 @@ var closeCommand = buildCommand({
   },
   docs: {
     brief: "Close the Run once every passed ticket is in the feature branch; never merges into the base branch",
-    fullDescription: "Close the Run; never merges into the base branch. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
+    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
   }
 });
 var initCommand = buildCommand({

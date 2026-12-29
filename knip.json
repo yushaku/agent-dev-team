@@ -17,6 +17,13 @@
         "*.config.mjs"
       ]
     },
+    "packages/orca-plugin-2": {
+      "entry": ["src/panel.tsx", "src/panel.check.ts", "src/**/*.test.{ts,tsx}"],
+      "project": ["src/**", "*.config.mjs"],
+      "ignoreBinaries": ["orca"],
+      "ignoreUnresolved": ["orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing"],
+      "ignoreDependencies": ["orca"]
+    },
     "packages/orca-plugin": {
       "entry": [
         "src/worker.ts",

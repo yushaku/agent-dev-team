@@ -35,8 +35,30 @@ void test('nothing dispatched: the branch stays, the Run closes once', () =>
     const [event] = await closedEvents(run);
     assert.deepEqual([event.actor, event.idemKey, event.runId], ['orchestrator', 'close:f', 'run_1']);
     assert.deepEqual(event.data, { merged: false, branch, commit: 'full-feature', worktree_removed: false });
-    assert.deepEqual(await run.team('close'), { code: 0, out: 'no change: already recorded\nnothing to do; end the turn\n', err: '' });
-    assert.equal((await closedEvents(run)).length, 1);
+  }));
+
+const closedRefusal = 'team: feature "f" is closed: its Run takes no more writes\n  fix: team init <new-feature> --objective "<text>"\n';
+
+void test('a closed Run refuses every write and records nothing', () =>
+  onFeature(async (run) => {
+    await approveGate2(run);
+    assert.equal((await run.team('close')).code, 0);
+    const before = await run.record();
+    const writes = [
+      [gate, 'open', 'gate1', ...material],
+      [gate, 'resolve', gate2, ...approved],
+      ['dispatch', 'builder', '--ticket', '01'],
+      ['integrate', '--ticket', '01'],
+      ['close'],
+      ['close', ...overridden],
+      ['init', 'f', '--objective', 'o'],
+    ];
+    // One at a time: the commands share `process.exitCode`.
+    await writes.reduce(async (done, argv) => {
+      await done;
+      assert.deepEqual(await run.team(...argv), { code: 1, out: '', err: closedRefusal }, argv.join(' '));
+    }, Promise.resolve());
+    assert.deepEqual(await run.record(), before);
   }));
 
 void test('denied before gate2 is approved; an abandoned Run closes with a reason', () =>
@@ -119,7 +141,7 @@ void test('a passed ticket whose worktree Git cannot read holds close, and is ke
     assert.deepEqual(removed, []);
   }));
 
-void test('a worktree whose HEAD cannot be read holds close; overridden, it is kept and named again on retry', () =>
+void test('a worktree whose HEAD cannot be read holds close; overridden, it is kept and named', () =>
   onRepo(['01'], async (repo) => {
     const { pass, approveGate2, team, worktree, removed } = repo;
     await pass('01', 'one.txt');
@@ -135,9 +157,6 @@ void test('a worktree whose HEAD cannot be read holds close; overridden, it is k
     const done = await team('close', removeFlag, ...overridden);
     assert.equal(done.code, 0, done.err);
     assert.ok(done.out.includes(`kept ${path}: Git cannot read it`), done.out);
-    const again = await team('close', removeFlag);
-    assert.equal(again.code, 1);
-    assert.ok(again.err.includes(`fix: inspect or repair ${path}, then orca worktree rm --worktree 'path:${path}'`), again.err);
     assert.deepEqual(removed, []);
   }));
 
@@ -203,8 +222,6 @@ void test('--remove-worktree: refused over uncommitted work or from inside a tic
     assert.match(dirty.err, /f-02 has uncommitted changes: M two\.txt, \?\? new\.txt\n {2}fix: commit or discard them there/);
     assert.deepEqual([removed, await closed(repo)], [[], []]);
     assert.equal((await team('close')).code, 0);
-    const again = await team('close', removeFlag);
-    assert.match(again.err, /already closed and kept its worktrees\n {2}fix: orca worktree rm --worktree 'path:.*f-01' && orca worktree rm/);
   }));
 
 void test('a worktree gone after its merge leaves nothing to check or remove', () =>

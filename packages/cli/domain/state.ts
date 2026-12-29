@@ -108,6 +108,57 @@ export function fold(feature: string, events: readonly TeamEvent[], checkRoles: 
   return { ...facts, tasksOut: tasksOutOf(events), waiting: [], stage: stageOf(facts) };
 }
 
+export type GateWait = {
+  readonly gate: string;
+  readonly opened: TeamEvent;
+  /** The event that answered or voided the gate, or closed the Run; none while the PO is still awaited. */
+  readonly ended?: TeamEvent;
+};
+
+/** The events up to the Run's close. Older builds of `team` recorded writes after it; no history counts them. */
+export function untilClosed(events: readonly TeamEvent[]): readonly TeamEvent[] {
+  const closed = events.findIndex(({ type }) => type === 'run.closed');
+  return closed === -1 ? events : events.slice(0, closed + 1);
+}
+
+/** Every time a gate waited on the PO, oldest first. A gate waits exactly as long as the fold has it open. */
+export function gateWaits(events: readonly TeamEvent[]): GateWait[] {
+  const open = new Map<string, TeamEvent>();
+  const ended: GateWait[] = [];
+  let facts = noFacts('', []);
+  for (const event of untilClosed(events)) {
+    facts = apply(facts, event);
+    for (const [gate, opened] of open) {
+      if (facts.closed || facts.gates[gate] !== 'open') {
+        ended.push({ gate, opened, ended: event });
+        open.delete(gate);
+      }
+    }
+    const gate = field(event, 'gate');
+    if (event.type === 'gate.opened' && !open.has(gate)) {
+      open.set(gate, event);
+    }
+  }
+  const waiting = [...open].map(([gate, opened]) => ({ gate, opened }));
+  return [...ended, ...waiting].sort((a, b) => a.opened.seq - b.opened.seq);
+}
+
+/** The current plan, and every ticket a later plan dropped after work went out on it, each as the fold last had it. */
+export function ticketHistory(events: readonly TeamEvent[], checkRoles: readonly string[]): TicketState[] {
+  const last = new Map<string, TicketState>();
+  let facts = noFacts('', checkRoles);
+  const counted = untilClosed(events);
+  for (const event of counted) {
+    facts = apply(facts, event);
+    for (const ticket of facts.tickets) {
+      last.set(ticket.no, ticket);
+    }
+  }
+  const planned = new Set(facts.tickets.map(({ no }) => no));
+  const worked = new Set(counted.filter(({ type }) => type === dispatchedType).map((event) => ticketNo(field(event, 'ticket'))));
+  return inOrder([...last.values()].filter(({ no }) => planned.has(no) || worked.has(no)));
+}
+
 /** Every dispatch that has no report: a replaced worker runs until Orca says it ended. */
 function tasksOutOf(events: readonly TeamEvent[]): TaskOut[] {
   const reported = new Set(events.filter(({ type }) => type === 'report.submitted').map((event) => field(event, 'orca_task_id')));

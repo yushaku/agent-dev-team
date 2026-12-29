@@ -2,7 +2,7 @@
   "name": "agent-team",
   "private": true,
   "type": "module",
-  "description": "The agent team: packages/cli (the `team` CLI), packages/orca-plugin (the Orca dashboard) and packages/telemetry (the store they share).",
+  "description": "The agent team: packages/cli (the `team` CLI), packages/orca-plugin (the Orca dashboard), packages/orca-plugin-2 (the Run telemetry plugin) and packages/telemetry (the store they share).",
   "scripts": {
     "check": "pnpm -r run check",
     "test": "pnpm -r run test"

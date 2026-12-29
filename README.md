@@ -53,6 +53,7 @@ Downloaded skills are never edited in place. Add one by running `npx skills add 
   - `packages/cli/`: source of the `team` CLI; `bin/team` runs its committed bundle `bin/team.mjs`. Start at `packages/cli/README.md`.
 - `skills/`: this team's skills. `skills/orchestrator/SKILL.md` is the Orchestrator's flow; `skills/init-team/references/` holds the config schema and presets; `skills/qc/kit/` pins the `/qc` area skills.
   - `packages/orca-plugin/`: the Orca plugin `local.team-dashboard` (history ledger, dashboard panel, Run reports). See `packages/orca-plugin/README.md`.
+  - `packages/orca-plugin-2/`: the Orca plugin `local.team-telemetry` (Runs from the telemetry store), which will replace it. See `packages/orca-plugin-2/README.md`.
 - `bin/setup` (skills, `team` on PATH, git hooks).
 - `templates/`: files copied into projects.
 
