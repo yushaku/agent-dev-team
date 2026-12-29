@@ -124,7 +124,7 @@ Write \`.team/f/reports/01-builder-r1.md\` in this worktree: what you did, the e
 Run this from this worktree, once:
 
 \`\`\`sh
-/bin/team submit --feature f --ticket 01 --role builder --verdict <verdict> --report .team/f/reports/01-builder-r1.md [--commit <sha>]
+/bin/team submit --feature f --ticket 01 --role builder --round 1 --attempt 1 --verdict <verdict> --report .team/f/reports/01-builder-r1.md [--commit <sha>]
 \`\`\`
 
 - \`<verdict>\` is one of: implemented, partial, blocked, failed.
@@ -144,7 +144,7 @@ void test('reviewer: the same worktree, what to review, and the fallback in even
     assert.deepEqual(run.sent[1].launch?.worktree, { path: '/w/f' });
     const spec = specOf(run);
     assert.match(spec, /- Report: `r1\.md`\.\n- Commit: `c1`\.\n- Range: `main\.\.c1` \(`git log main\.\.c1`, `git diff main\.\.\.c1`\)/);
-    assert.match(spec, /--role reviewer --verdict <verdict> --report \.team\/f\/reports\/01-reviewer-r1\.md \[--commit c1\]/);
+    assert.match(spec, /--role reviewer --round 1 --attempt 1 --verdict <verdict> --report \.team\/f\/reports\/01-reviewer-r1\.md \[--commit c1\]/);
     assert.match(spec, /one of: pass, 'changes requested', inconclusive\./);
   }));
 

@@ -38,17 +38,29 @@ function toQuestion({ id, questionStatus, payload }: Row): OrcaQuestion | undefi
     : undefined;
 }
 
-/** With `--full` the payload is a JSON string; only a permission escalation has `approval` in it. */
-function toPrompt({ type, payload }: Row): OrcaPrompt | undefined {
-  if (type !== 'escalation' || typeof payload !== 'string') {
+/**
+ * A mail about a permission prompt: its escalation while `open`, a later mail once answered or expired.
+ * With `--full` the payload is a JSON string.
+ */
+function toApproval({ type, body, payload }: Row): (OrcaPrompt & { readonly open: boolean; readonly asks: boolean }) | undefined {
+  if (typeof payload !== 'string') {
     return undefined;
   }
   const { dispatchId, approval } = JSON.parse(payload) as Row;
   if (typeof dispatchId !== 'string' || !isRow(approval) || typeof approval.approvalId !== 'string') {
     return undefined;
   }
-  const { summary } = approval;
-  return { id: approval.approvalId, dispatchId, title: isRow(summary) && typeof summary.title === 'string' ? summary.title : '' };
+  const { approvalId: id, state, summary } = approval;
+  const title = isRow(summary) && typeof summary.title === 'string' ? summary.title : '';
+  // Orca writes the command into the mail only while the user lets coordinators approve this prompt.
+  const approvable = typeof body === 'string' && body.includes(`orchestration approve --dispatch ${dispatchId} --prompt ${id} `);
+  return { id, dispatchId, title, approvable, open: state === 'open', asks: type === 'escalation' };
+}
+
+function openPrompts(messages: unknown): OrcaPrompt[] {
+  const approvals = found(messages, toApproval);
+  const closed = new Set(approvals.filter(({ open }) => !open).map(({ id }) => id));
+  return approvals.filter(({ id, asks }) => asks && !closed.has(id)).map(({ id, dispatchId, title, approvable }) => ({ id, dispatchId, title, approvable }));
 }
 
 const found = <T>(value: unknown, read: (row: Row) => T | undefined): T[] =>
@@ -107,6 +119,15 @@ export function orcaCli(bin: string): Orca {
   /** The Orchestrator's calls: this machine's Orca. */
   const call = (command: string, args: readonly string[], input?: string) => request(command, [...args, '--environment', 'local'], input);
 
+  /** `worker-list` gives 100 rows a page. */
+  async function workerPages(runId: string, cursor?: string): Promise<OrcaWorker[]> {
+    const { workers, nextCursor } = await call('worker-list', ['--run', runId, '--limit', '100', ...flag('--cursor', cursor)]);
+    const page = found(workers, toWorker);
+    return typeof nextCursor === 'string' ? [...page, ...(await workerPages(runId, nextCursor))] : page;
+  }
+  /** The coordinator's own mail: `--run` would add mail to the workers. */
+  const mail = async (runId: string, args: readonly string[]) => (await call('inbox', ['--terminal', `run:${runId}`, ...args])).messages;
+
   return {
     async createRun(objective) {
       return text('run-create', await call('run-create', ['--objective', objective]), 'runId');
@@ -115,14 +136,12 @@ export function orcaCli(bin: string): Orca {
       const { tasks } = await call('task-list', ['--run', runId]);
       return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== undefined) : [];
     },
-    async workers(runId) {
-      return found((await call('worker-list', ['--run', runId, '--limit', '100'])).workers, toWorker);
-    },
+    workers: (runId) => workerPages(runId),
     async questions(runId) {
-      return found((await call('inbox', ['--run', runId, '--pending-questions'])).messages, toQuestion);
+      return found(await mail(runId, ['--pending-questions']), toQuestion);
     },
     async prompts(runId) {
-      return found((await call('inbox', ['--run', runId, '--full', '--limit', '200'])).messages, toPrompt);
+      return openPrompts(await mail(runId, ['--full', '--limit', '200']));
     },
     async createTask(runId, title, spec) {
       return text('task-create', await call('task-create', ['--run', runId, '--task-title', title, '--spec-file', '-'], spec), 'taskId');

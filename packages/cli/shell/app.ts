@@ -162,6 +162,8 @@ const submitCommand = buildCommand<SubmitFlags, [], AppContext>({
       ...featureFlag,
       ticket: { kind: 'parsed', parse: String, brief: 'Ticket number of your Task, e.g. 01', placeholder: 'NN' },
       role: { kind: 'parsed', parse: String, brief: 'Your role in the Task' },
+      round: { kind: 'parsed', parse: Number, brief: 'The round of your Task', placeholder: 'n' },
+      attempt: { kind: 'parsed', parse: Number, brief: 'The attempt of your Task, as its submit command gives it', placeholder: 'n' },
       verdict: { kind: 'parsed', parse: String, brief: 'One of the verdicts your Task lists' },
       report: { kind: 'parsed', parse: String, brief: 'Your report file', placeholder: 'path' },
       commit: { kind: 'parsed', parse: String, brief: 'Your last commit, or the one you reviewed', placeholder: 'sha', optional: true },

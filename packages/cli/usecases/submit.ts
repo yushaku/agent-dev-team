@@ -9,6 +9,9 @@ import { isVerdict, verdictList } from '../domain/worker-spec.ts';
 export type SubmitInput = {
   readonly ticket: string;
   readonly role: string;
+  /** With `attempt`: which Task of the ticket and role this worker was given. */
+  readonly round: number;
+  readonly attempt: number;
   readonly verdict: string;
   /** Absolute; the file exists. */
   readonly reportPath: string;
@@ -19,15 +22,17 @@ export type SubmitInput = {
 export const submit: UseCase<SubmitInput> = {
   name: 'submit',
   policies: [],
-  decide: ({ state, events, config }, { ticket, role, verdict, reportPath, commit }) => {
+  decide: ({ state, events, config }, { ticket, role, round, attempt, verdict, reportPath, commit }) => {
     const { feature, runId } = state;
     const no = ticketNo(ticket);
-    // Only the latest: an earlier Task without a report was replaced, and answering it would hide this one's.
-    const task = events.findLast((event) => event.type === 'task.dispatched' && field(event, 'ticket') === no && field(event, 'role') === role);
+    // The worker's own Task, also once a later one replaced it: its report must not settle that one.
+    const task = events.findLast(
+      ({ type, data }) => type === 'task.dispatched' && data.ticket === no && data.role === role && data.round === round && data.attempt === attempt,
+    );
     if (!task) {
       return refuse(
-        `feature "${feature}" has no Task for ticket ${no} and role "${role}"`,
-        `check --feature, --ticket and --role against your Task; team log --feature ${feature} lists the Tasks`,
+        `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,
+        `check --feature, --ticket, --role, --round and --attempt against your Task; team log --feature ${feature} lists the Tasks`,
       );
     }
     const kind = reviewedRole(config, role) === undefined ? 'work' : 'review';
@@ -44,7 +49,6 @@ export const submit: UseCase<SubmitInput> = {
         `a Task takes one report; team log --feature ${feature} shows it`,
       );
     }
-    const { round } = task.data;
     return plan(
       [
         {

@@ -11,6 +11,8 @@ export type SpecInput = {
   /** The role's skill: a directory of `skillsDir`. */
   readonly skill: string;
   readonly round: number;
+  /** 1, one more each time the same step is dispatched again. */
+  readonly attempt: number;
   /** Absolute. */
   readonly ticketFile: string;
   readonly skillsDir: string;
@@ -39,7 +41,7 @@ export const isVerdict = (kind: keyof typeof verdicts, verdict: string): boolean
 const reportFile = ({ feature, ticket, role, round }: SpecInput): string => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
 
 export function workerSpec(input: SpecInput): string {
-  const { feature, ticket, role, skill, round, ticketFile, skillsDir, teamBin, work } = input;
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir, teamBin, work } = input;
   const report = reportFile(input);
   const review = work.kind === 'review';
   const commit = review ? (work.commit ?? '<reviewed sha>') : '<sha>';
@@ -62,7 +64,7 @@ Write \`${report}\` in this worktree: what you did, the evidence, what is left. 
 Run this from this worktree, once:
 
 \`\`\`sh
-${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role} --verdict <verdict> --report ${report} [--commit ${commit}]
+${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} [--commit ${commit}]
 \`\`\`
 
 - \`<verdict>\` is one of: ${verdictList(review ? 'review' : 'work')}.

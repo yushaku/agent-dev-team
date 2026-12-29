@@ -212,6 +212,7 @@ export const dispatch: UseCase<DispatchInput> = {
       role,
       skill: config.roles[role].skill,
       round,
+      attempt,
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir,
       teamBin,

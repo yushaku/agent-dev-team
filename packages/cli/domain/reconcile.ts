@@ -29,7 +29,7 @@ function reconcileTicket(ticket: TicketState, events: readonly TeamEvent[], view
   }
   const dispatched = events.findLast((event) => event.type === dispatchedType && field(event, 'orca_task_id') === taskOut.id);
   const dispatchId = end.worker?.dispatchId ?? (dispatched ? field(dispatched, 'dispatch_id') : '');
-  return { ...rest, lost: { ...taskOut, status: end.status, dispatchId } };
+  return { ...rest, lost: { role: taskOut.role, status: end.status, dispatchId } };
 }
 
 /** The ticket and role of a Dispatch `team` recorded. */
@@ -45,12 +45,12 @@ function waitingOf(events: readonly TeamEvent[], { workers, questions, prompts }
       return [];
     }
     const who = { dispatchId, ...workerOf(events, dispatchId) };
-    // Newest first: the latest prompt is the open one.
-    const prompt = prompts.find((known) => known.dispatchId === dispatchId);
-    return [
-      ...(attention.includes('approval') ? [{ on: 'approval' as const, ...who, ...(prompt && { prompt: { id: prompt.id, title: prompt.title } }) }] : []),
-      ...(attention.includes('input') ? [{ on: 'input' as const, ...who }] : []),
-    ];
+    // One item per open prompt; without its mail, one that names none.
+    const open = prompts
+      .filter((known) => known.dispatchId === dispatchId)
+      .map(({ id, title, approvable }): Waiting => ({ on: 'approval', ...who, prompt: { id, title, approvable } }));
+    const approvals: Waiting[] = open.length > 0 ? open : [{ on: 'approval', ...who }];
+    return [...(attention.includes('approval') ? approvals : []), ...(attention.includes('input') ? [{ on: 'input' as const, ...who }] : [])];
   });
   return [...asked, ...prompted];
 }

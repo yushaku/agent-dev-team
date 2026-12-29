@@ -30,13 +30,16 @@ const readWorker = (dispatchId: string): string => `${orcaCommand} worker-read -
 function answer(waiting: Waiting, runId: string): string {
   const { dispatchId } = waiting;
   if (waiting.on === 'question') {
-    const read = `${orcaCommand} inbox --run ${runId} --pending-questions --full`;
+    const read = `${orcaCommand} inbox --terminal run:${runId} --pending-questions --full`;
     return `asks a question; read: ${read}, then: ${orcaCommand} reply --id ${waiting.messageId} --run ${runId} --body "<answer>"`;
   }
   const read = readWorker(dispatchId);
   if (waiting.on === 'approval' && waiting.prompt) {
-    const deny = `${orcaCommand} deny --dispatch ${dispatchId} --prompt ${waiting.prompt.id} --reason "<what to do instead>"`;
-    return `waits for permission ("${waiting.prompt.title}"); read: ${read}, then: ${deny}, or ask the PO to allow it in the worker's chat`;
+    const { id, title, approvable } = waiting.prompt;
+    const decide = (command: string, reason: string): string => `${orcaCommand} ${command} --dispatch ${dispatchId} --prompt ${id} --reason "<${reason}>"`;
+    const allow = approvable ? `${decide('approve', 'why it is safe')}, or ` : '';
+    const otherwise = approvable ? '' : `, or ask the PO to allow it in the worker's chat`;
+    return `waits for permission ("${title}"); read: ${read}, then: ${allow}${decide('deny', 'what to do instead')}${otherwise}`;
   }
   return `waits on ${waiting.on === 'input' ? 'a prompt' : 'permission'}; read: ${read}, then ask the PO to answer it in the worker's chat`;
 }
@@ -47,13 +50,14 @@ function waitingItem(waiting: Waiting, runId: string): Item {
   return { kind: 'waiting', line: `${who} ${answer(waiting, runId)}`, ...(ticket && { ticket }), ...(role && { role }) };
 }
 
-const endedItems = (tickets: readonly TicketState[]): Item[] =>
+const endedItems = (tickets: readonly TicketState[], busy: boolean): Item[] =>
   tickets.flatMap(({ no, lost }) => {
     if (!lost) {
       return [];
     }
     const { role, status, dispatchId } = lost;
-    const line = `${no} ${role}: worker ended without team submit (${status}); read: ${readWorker(dispatchId)}, then: ${dispatch(role, no)}`;
+    const retry = busy ? 'the worktree is busy, start it again later' : `then: ${dispatch(role, no)}`;
+    const line = `${no} ${role}: worker ended without team submit (${status}); read: ${readWorker(dispatchId)}, ${retry}`;
     return [{ kind: 'ended', line, ticket: no, role }];
   });
 
@@ -65,7 +69,7 @@ export function nextSteps(state: RunState): readonly Item[] {
   if (state.closed) {
     return [];
   }
-  const fromOrca = [...state.waiting.map((waiting) => waitingItem(waiting, state.runId)), ...endedItems(state.tickets)];
+  const fromOrca = [...state.waiting.map((waiting) => waitingItem(waiting, state.runId)), ...endedItems(state.tickets, state.taskOut !== undefined)];
   // An open gate is never hidden: answering the PO needs no worktree.
   const waiting = ['gate1', 'gate2'].filter((gate) => state.gates[gate] === 'open').map((gate): Item => ({ kind: 'gate', line: askPo(gate) }));
   const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));

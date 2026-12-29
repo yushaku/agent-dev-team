@@ -77,7 +77,7 @@ const writes: readonly (readonly string[])[] = [
   openGate1,
   ['gate', 'resolve', 'gate1', '--reject', '--answer', 'no'],
   ['dispatch', 'builder', '--ticket', '01'],
-  ['submit', '--ticket', '01', '--role', 'builder', '--verdict', 'implemented', '--report', 'r.md'],
+  ['submit', '--ticket', '01', '--role', 'builder', '--round', '1', '--attempt', '1', '--verdict', 'implemented', '--report', 'r.md'],
   ['close'],
 ];
 for (const argv of writes) {

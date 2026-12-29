@@ -11,6 +11,7 @@ const read = 'orca orchestration worker-read --dispatch ctx_1';
 const ended = (status: string): string => `01 builder: worker ended without team submit (${status}); read: ${read}, then: team dispatch builder --ticket 01\n`;
 const task = (status: OrcaTask['status']): OrcaTask => ({ id: 'task_1', status, title: '01 builder r1: api' });
 const worker = (state: string, ...attention: string[]): OrcaWorker => ({ taskId: 'task_1', dispatchId: 'ctx_1', state, attention });
+const prompt = (id: string, approvable = false): OrcaPrompt => ({ id, dispatchId: 'ctx_1', title: 'Allow Bash?', approvable });
 const listed = async ({ team }: Team): Promise<string> => (await team('next')).out;
 
 /** Ticket 01 with a builder out; `seen` is what Orca answers from then on. */
@@ -88,14 +89,14 @@ void test('a pending question names the dispatch and the reply command', () =>
     run.seen.questions = [{ id: 'msg_1', dispatchId: 'ctx_1' }];
     assert.equal(
       await listed(run),
-      '01 builder (ctx_1) asks a question; read: orca orchestration inbox --run run_1 --pending-questions --full, then: orca orchestration reply --id msg_1 --run run_1 --body "<answer>"\n',
+      '01 builder (ctx_1) asks a question; read: orca orchestration inbox --terminal run:run_1 --pending-questions --full, then: orca orchestration reply --id msg_1 --run run_1 --body "<answer>"\n',
     );
   }));
 
 void test('a permission prompt gives the deny command; without its mail, or for another prompt, the PO answers', () =>
   onBuild(async (run) => {
     run.seen.workers = [worker('ready', 'approval')];
-    run.seen.prompts = [{ id: 'p1', dispatchId: 'ctx_1', title: 'Allow Bash?' }];
+    run.seen.prompts = [prompt('p1')];
     assert.equal(
       await listed(run),
       `01 builder (ctx_1) waits for permission ("Allow Bash?"); read: ${read}, then: orca orchestration deny --dispatch ctx_1 --prompt p1 --reason "<what to do instead>", or ask the PO to allow it in the worker's chat\n`,
@@ -104,4 +105,29 @@ void test('a permission prompt gives the deny command; without its mail, or for 
     assert.equal(await listed(run), `01 builder (ctx_1) waits on permission; read: ${read}, then ask the PO to answer it in the worker's chat\n`);
     run.seen.workers = [worker('ready', 'input')];
     assert.equal(await listed(run), `01 builder (ctx_1) waits on a prompt; read: ${read}, then ask the PO to answer it in the worker's chat\n`);
+  }));
+
+void test('every open prompt is listed, and approve is offered only when Orca offers it', () =>
+  onBuild(async (run) => {
+    run.seen.workers = [worker('ready', 'approval')];
+    run.seen.prompts = [prompt('p2', true), prompt('p1')];
+    const [newer, older] = (await listed(run)).split('\n');
+    const approve = 'orca orchestration approve --dispatch ctx_1 --prompt p2 --reason "<why it is safe>"';
+    const deny = 'orca orchestration deny --dispatch ctx_1 --prompt p2 --reason "<what to do instead>"';
+    assert.equal(newer, `01 builder (ctx_1) waits for permission ("Allow Bash?"); read: ${read}, then: ${approve}, or ${deny}`);
+    assert.match(older, /deny --dispatch ctx_1 --prompt p1 /);
+    assert.doesNotMatch(older, /approve/);
+  }));
+
+void test('an ended ticket is offered for dispatch only once the worktree is free', () =>
+  onBuild(async (run) => {
+    run.seen.tasks = [task('failed')];
+    await run.record({
+      type: 'task.dispatched',
+      data: { ticket: '02', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_2', dispatch_id: 'ctx_2', catalog: 'c', workspace: '/w/f' },
+    });
+    run.seen.tasks = [task('failed'), { id: 'task_2', status: 'dispatched', title: '02' }];
+    assert.equal(await listed(run), `01 builder: worker ended without team submit (failed); read: ${read}, the worktree is busy, start it again later\n`);
+    await run.record({ type: 'report.submitted', idemKey: 'report:task_2', data: { orca_task_id: 'task_2', verdict: 'partial', report_path: 'r.md' } });
+    assert.match(await listed(run), /, then: team dispatch builder --ticket 01\n/);
   }));

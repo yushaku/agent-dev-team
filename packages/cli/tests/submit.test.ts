@@ -7,6 +7,7 @@ import type { ProjectConfig } from '../domain/config.ts';
 import type { WorkerDone } from '../domain/plan.ts';
 import { onFeature, type Result, type Team } from './on-feature.ts';
 
+const firstTask = 'task-builder-1';
 const roles: ProjectConfig['roles'] = {
   builder: { tier: 'work', skill: 'team-builder' },
   reviewer: { tier: 'top', skill: 'team-reviewer', reviews: 'builder' },
@@ -48,7 +49,8 @@ const onRun = (work: (run: Run) => Promise<void>, config: Partial<ProjectConfig>
           const data = { ticket: '01', role, round: 1, attempt, orca_task_id: `task-${id}`, dispatch_id: `ctx-${id}`, catalog: 'c', workspace: '/w' };
           return team.record({ type: 'task.dispatched', data });
         },
-        submit: (role, verdict, ...flags) => team.team('submit', '--ticket', '1', '--role', role, '--verdict', verdict, '--report', 'r.md', ...flags),
+        submit: (role, verdict, ...flags) =>
+          team.team('submit', '--ticket', '1', '--role', role, '--round', '1', '--attempt', '1', '--verdict', verdict, '--report', 'r.md', ...flags),
       });
     },
     { config: { roles, ...config }, orca: { workerDone } },
@@ -72,14 +74,14 @@ void test('records the report, then wakes the Orchestrator', () =>
       ticket: '01',
       role: 'builder',
       round: 1,
-      orca_task_id: 'task-builder-1',
+      orca_task_id: firstTask,
       verdict: 'implemented',
       report_path: reportPath,
       commit: 'full-c1',
     });
     assert.deepEqual(run.sent, [
       {
-        taskId: 'task-builder-1',
+        taskId: firstTask,
         dispatchId: 'ctx-builder-1',
         outcome: 'succeeded',
         reportPath,
@@ -112,9 +114,10 @@ const refusals: readonly (readonly [string, string[], RegExp])[] = [
   [
     'no Task for the role',
     ['--role', 'reviewer', '--verdict', 'pass'],
-    /no Task for ticket 01 and role "reviewer"\n {2}fix: check --feature, --ticket and --role/,
+    /no Task for ticket 01 and role "reviewer" in round 1, attempt 1\n {2}fix: check --feature, --ticket, --role/,
   ],
   ['no Task for the ticket', ['--ticket', '02'], /no Task for ticket 02/],
+  ['an attempt never dispatched', ['--attempt', '2'], /in round 1, attempt 2\n/],
   ['a feature without a Run', ['--feature', 'other'], /feature "other" has no Run\n {2}fix: team init other --objective/],
   [
     "another role's verdict",
@@ -130,7 +133,7 @@ for (const [name, flags, message] of refusals) {
     onRun(async (run) => {
       await mkdir(join(run.dir, 'sub'));
       await run.dispatched('builder');
-      const given = { '--ticket': '01', '--role': 'builder', '--verdict': 'implemented', '--report': 'r.md' };
+      const given = { '--ticket': '01', '--role': 'builder', '--round': '1', '--attempt': '1', '--verdict': 'implemented', '--report': 'r.md' };
       const changed = Object.fromEntries(flags.flatMap((flag, index) => (index % 2 === 0 ? [[flag, flags[index + 1]]] : [])));
       const { code, err } = await run.team('submit', ...Object.entries({ ...given, ...changed }).flat());
       assert.equal(code, 1);
@@ -182,18 +185,21 @@ void test('a Task takes one report: another one is refused, not sent', () =>
     assert.equal((await reports(run)).length, 1);
   }));
 
-void test('it answers the latest Task, never an earlier one that was replaced', () =>
+void test('a late report of a replaced attempt settles its own Task, never the replacement', () =>
   onRun(async (run) => {
     await run.dispatched('builder', 1);
     await run.dispatched('builder', 2);
-    await run.submit('builder', 'implemented');
-    await run.submit('builder', 'implemented');
+    assert.equal((await run.submit('builder', 'implemented')).code, 0);
     assert.deepEqual(
       (await reports(run)).map(({ data }) => data.orca_task_id),
-      ['task-builder-2'],
+      [firstTask],
     );
     assert.deepEqual(
       run.sent.map(({ dispatchId }) => dispatchId),
-      ['ctx-builder-2', 'ctx-builder-2'],
+      ['ctx-builder-1'],
     );
+    assert.match((await run.team('next')).out, /^(?![^]*dispatch reviewer)/);
+    const second = ['--ticket', '01', '--role', 'builder', '--round', '1', '--attempt', '2', '--verdict', 'partial', '--report', 'r.md'];
+    assert.equal((await run.team('submit', ...second)).code, 0);
+    assert.equal(run.sent[1].dispatchId, 'ctx-builder-2');
   }));

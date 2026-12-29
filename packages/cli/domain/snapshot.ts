@@ -24,10 +24,10 @@ export type OrcaWorker = {
 /** A worker's question nobody has answered. */
 export type OrcaQuestion = { readonly id: string; readonly dispatchId: string };
 
-/** A permission prompt as Orca mailed it; `id` is what `deny --prompt` takes. */
-export type OrcaPrompt = { readonly id: string; readonly dispatchId: string; readonly title: string };
+/** A permission prompt still open; `id` is what `deny --prompt` takes. `approvable`: Orca offers the coordinator `approve`. */
+export type OrcaPrompt = { readonly id: string; readonly dispatchId: string; readonly title: string; readonly approvable: boolean };
 
-/** What Orca says of the Run now. Workers and prompts newest first. */
+/** What Orca says of the Run now. Workers newest first. */
 export type OrcaView = {
   readonly tasks: readonly OrcaTask[];
   readonly workers: readonly OrcaWorker[];

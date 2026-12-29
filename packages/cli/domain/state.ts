@@ -1,5 +1,6 @@
 // What `team` itself knows about a Run, folded from its events. Orca's Tasks are not copied here.
 import { field, type TeamEvent } from './events.ts';
+import type { OrcaPrompt } from './snapshot.ts';
 
 type GateStatus = 'open' | 'approved' | 'rejected';
 
@@ -12,7 +13,7 @@ export type TicketState = {
   /** The Task a worker has and has not reported on. */
   readonly taskOut?: { readonly id: string; readonly role: string };
   /** The Task whose worker Orca reports ended with no report; it is not out. `status` is Orca's word for how. */
-  readonly lost?: { readonly id: string; readonly role: string; readonly status: string; readonly dispatchId: string };
+  readonly lost?: { readonly role: string; readonly status: string; readonly dispatchId: string };
   /** The latest report; it stays while a later Task is out. */
   readonly report?: { readonly role: string; readonly verdict: string };
   /** The latest builder verdict; other roles' reports leave it. */
@@ -58,7 +59,7 @@ type TaskOut = { readonly id: string; readonly role: string; readonly ticket: st
 /** A worker Orca shows waiting for an answer. `ticket` and `role` are unknown for a Dispatch `team` did not record. */
 export type Waiting = { readonly dispatchId: string; readonly ticket?: string; readonly role?: string } & (
   | { readonly on: 'question'; readonly messageId: string }
-  | { readonly on: 'approval'; readonly prompt?: { readonly id: string; readonly title: string } }
+  | { readonly on: 'approval'; readonly prompt?: Pick<OrcaPrompt, 'id' | 'title' | 'approvable'> }
   | { readonly on: 'input' }
 );
 

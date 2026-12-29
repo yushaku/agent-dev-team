@@ -7651,16 +7651,23 @@ function toWorker({ taskId, dispatchId, state, attention }) {
 function toQuestion({ id, questionStatus, payload }) {
   return typeof id === "string" && questionStatus === "pending" && isRow(payload) && typeof payload.dispatchId === "string" ? { id, dispatchId: payload.dispatchId } : void 0;
 }
-function toPrompt({ type, payload }) {
-  if (type !== "escalation" || typeof payload !== "string") {
+function toApproval({ type, body, payload }) {
+  if (typeof payload !== "string") {
     return void 0;
   }
   const { dispatchId, approval } = JSON.parse(payload);
   if (typeof dispatchId !== "string" || !isRow(approval) || typeof approval.approvalId !== "string") {
     return void 0;
   }
-  const { summary } = approval;
-  return { id: approval.approvalId, dispatchId, title: isRow(summary) && typeof summary.title === "string" ? summary.title : "" };
+  const { approvalId: id, state, summary } = approval;
+  const title = isRow(summary) && typeof summary.title === "string" ? summary.title : "";
+  const approvable = typeof body === "string" && body.includes(`orchestration approve --dispatch ${dispatchId} --prompt ${id} `);
+  return { id, dispatchId, title, approvable, open: state === "open", asks: type === "escalation" };
+}
+function openPrompts(messages) {
+  const approvals = found(messages, toApproval);
+  const closed = new Set(approvals.filter(({ open }) => !open).map(({ id }) => id));
+  return approvals.filter(({ id, asks }) => asks && !closed.has(id)).map(({ id, dispatchId, title, approvable }) => ({ id, dispatchId, title, approvable }));
 }
 var found = (value, read) => rows(value).map((row) => read(row)).filter((one) => one !== void 0);
 function text2(command, result, name) {
@@ -7701,6 +7708,12 @@ function orcaCli(bin) {
     return reply.result;
   }
   const call = (command, args, input) => request(command, [...args, "--environment", "local"], input);
+  async function workerPages(runId, cursor) {
+    const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag("--cursor", cursor)]);
+    const page = found(workers, toWorker);
+    return typeof nextCursor === "string" ? [...page, ...await workerPages(runId, nextCursor)] : page;
+  }
+  const mail = async (runId, args) => (await call("inbox", ["--terminal", `run:${runId}`, ...args])).messages;
   return {
     async createRun(objective) {
       return text2("run-create", await call("run-create", ["--objective", objective]), "runId");
@@ -7709,14 +7722,12 @@ function orcaCli(bin) {
       const { tasks } = await call("task-list", ["--run", runId]);
       return Array.isArray(tasks) ? tasks.map((row) => toTask(row)).filter((task) => task !== void 0) : [];
     },
-    async workers(runId) {
-      return found((await call("worker-list", ["--run", runId, "--limit", "100"])).workers, toWorker);
-    },
+    workers: (runId) => workerPages(runId),
     async questions(runId) {
-      return found((await call("inbox", ["--run", runId, "--pending-questions"])).messages, toQuestion);
+      return found(await mail(runId, ["--pending-questions"]), toQuestion);
     },
     async prompts(runId) {
-      return found((await call("inbox", ["--run", runId, "--full", "--limit", "200"])).messages, toPrompt);
+      return openPrompts(await mail(runId, ["--full", "--limit", "200"]));
     },
     async createTask(runId, title, spec) {
       return text2("task-create", await call("task-create", ["--run", runId, "--task-title", title, "--spec-file", "-"], spec), "taskId");
@@ -10393,13 +10404,16 @@ var readWorker = (dispatchId) => `${orcaCommand} worker-read --dispatch ${dispat
 function answer(waiting, runId) {
   const { dispatchId } = waiting;
   if (waiting.on === "question") {
-    const read2 = `${orcaCommand} inbox --run ${runId} --pending-questions --full`;
+    const read2 = `${orcaCommand} inbox --terminal run:${runId} --pending-questions --full`;
     return `asks a question; read: ${read2}, then: ${orcaCommand} reply --id ${waiting.messageId} --run ${runId} --body "<answer>"`;
   }
   const read = readWorker(dispatchId);
   if (waiting.on === "approval" && waiting.prompt) {
-    const deny = `${orcaCommand} deny --dispatch ${dispatchId} --prompt ${waiting.prompt.id} --reason "<what to do instead>"`;
-    return `waits for permission ("${waiting.prompt.title}"); read: ${read}, then: ${deny}, or ask the PO to allow it in the worker's chat`;
+    const { id, title, approvable } = waiting.prompt;
+    const decide = (command, reason) => `${orcaCommand} ${command} --dispatch ${dispatchId} --prompt ${id} --reason "<${reason}>"`;
+    const allow = approvable ? `${decide("approve", "why it is safe")}, or ` : "";
+    const otherwise = approvable ? "" : `, or ask the PO to allow it in the worker's chat`;
+    return `waits for permission ("${title}"); read: ${read}, then: ${allow}${decide("deny", "what to do instead")}${otherwise}`;
   }
   return `waits on ${waiting.on === "input" ? "a prompt" : "permission"}; read: ${read}, then ask the PO to answer it in the worker's chat`;
 }
@@ -10408,12 +10422,13 @@ function waitingItem(waiting, runId) {
   const who = ticket && role ? `${ticket} ${role} (${dispatchId})` : `worker ${dispatchId}`;
   return { kind: "waiting", line: `${who} ${answer(waiting, runId)}`, ...ticket && { ticket }, ...role && { role } };
 }
-var endedItems = (tickets) => tickets.flatMap(({ no, lost }) => {
+var endedItems = (tickets, busy) => tickets.flatMap(({ no, lost }) => {
   if (!lost) {
     return [];
   }
   const { role, status: status2, dispatchId } = lost;
-  const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, then: ${dispatch(role, no)}`;
+  const retry = busy ? "the worktree is busy, start it again later" : `then: ${dispatch(role, no)}`;
+  const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, ${retry}`;
   return [{ kind: "ended", line, ticket: no, role }];
 });
 function nextSteps(state) {
@@ -10423,7 +10438,7 @@ function nextSteps(state) {
   if (state.closed) {
     return [];
   }
-  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets)];
+  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets, state.taskOut !== void 0)];
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
   const rest = actionable(state).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   return [...fromOrca, ...state.taskOut ? rest.filter(({ kind }) => kind === "judgement") : rest, ...waiting];
@@ -10510,7 +10525,7 @@ var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
 var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
 var reportFile = ({ feature, ticket, role, round }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}.md`;
 function workerSpec(input) {
-  const { feature, ticket, role, skill, round, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
   const report = reportFile(input);
   const review = work.kind === "review";
   const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
@@ -10533,7 +10548,7 @@ Write \`${report}\` in this worktree: what you did, the evidence, what is left. 
 Run this from this worktree, once:
 
 \`\`\`sh
-${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --verdict <verdict> --report ${report} [--commit ${commit}]
+${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} [--commit ${commit}]
 \`\`\`
 
 - \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
@@ -10711,6 +10726,7 @@ var dispatch2 = {
       role,
       skill: config.roles[role].skill,
       round,
+      attempt,
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir: skillsDir2,
       teamBin: teamBin2,
@@ -10953,7 +10969,7 @@ function reconcileTicket(ticket, events, view) {
   }
   const dispatched2 = events.findLast((event) => event.type === dispatchedType && field(event, "orca_task_id") === taskOut.id);
   const dispatchId = end.worker?.dispatchId ?? (dispatched2 ? field(dispatched2, "dispatch_id") : "");
-  return { ...rest, lost: { ...taskOut, status: end.status, dispatchId } };
+  return { ...rest, lost: { role: taskOut.role, status: end.status, dispatchId } };
 }
 function workerOf(events, dispatchId) {
   const event = events.findLast((known) => known.type === dispatchedType && field(known, "dispatch_id") === dispatchId);
@@ -10966,11 +10982,9 @@ function waitingOf(events, { workers, questions, prompts }) {
       return [];
     }
     const who = { dispatchId, ...workerOf(events, dispatchId) };
-    const prompt = prompts.find((known) => known.dispatchId === dispatchId);
-    return [
-      ...attention.includes("approval") ? [{ on: "approval", ...who, ...prompt && { prompt: { id: prompt.id, title: prompt.title } } }] : [],
-      ...attention.includes("input") ? [{ on: "input", ...who }] : []
-    ];
+    const open = prompts.filter((known) => known.dispatchId === dispatchId).map(({ id, title, approvable }) => ({ on: "approval", ...who, prompt: { id, title, approvable } }));
+    const approvals = open.length > 0 ? open : [{ on: "approval", ...who }];
+    return [...attention.includes("approval") ? approvals : [], ...attention.includes("input") ? [{ on: "input", ...who }] : []];
   });
   return [...asked, ...prompted];
 }
@@ -11266,14 +11280,16 @@ import { resolve as resolve2 } from "node:path";
 var submit = {
   name: "submit",
   policies: [],
-  decide: ({ state, events, config }, { ticket, role, verdict, reportPath, commit }) => {
+  decide: ({ state, events, config }, { ticket, role, round, attempt, verdict, reportPath, commit }) => {
     const { feature, runId } = state;
     const no = ticketNo(ticket);
-    const task = events.findLast((event) => event.type === "task.dispatched" && field(event, "ticket") === no && field(event, "role") === role);
+    const task = events.findLast(
+      ({ type, data }) => type === "task.dispatched" && data.ticket === no && data.role === role && data.round === round && data.attempt === attempt
+    );
     if (!task) {
       return refuse(
-        `feature "${feature}" has no Task for ticket ${no} and role "${role}"`,
-        `check --feature, --ticket and --role against your Task; team log --feature ${feature} lists the Tasks`
+        `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,
+        `check --feature, --ticket, --role, --round and --attempt against your Task; team log --feature ${feature} lists the Tasks`
       );
     }
     const kind = reviewedRole(config, role) === void 0 ? "work" : "review";
@@ -11289,7 +11305,6 @@ var submit = {
         `a Task takes one report; team log --feature ${feature} shows it`
       );
     }
-    const { round } = task.data;
     return plan(
       [
         {
@@ -11325,7 +11340,7 @@ Report: ${reportPath}
 };
 
 // shell/submit.ts
-async function runSubmit(deps2, { feature, ticket, role, verdict, report, commit: ref }) {
+async function runSubmit(deps2, { feature, ticket, role, round, attempt, verdict, report, commit: ref }) {
   const reportPath = resolve2(deps2.cwd, report);
   if (!await deps2.isFile(reportPath)) {
     return refused(deps2, `no report file at ${reportPath}`, "write the report first, or correct --report; a relative path starts at the current directory");
@@ -11334,7 +11349,7 @@ async function runSubmit(deps2, { feature, ticket, role, verdict, report, commit
   if (ref !== void 0 && !commit) {
     return refused(deps2, `--commit "${ref}" is not a commit in this repository`, "pass the sha git rev-parse HEAD prints, or leave --commit out");
   }
-  return runCommand2(deps2, submit, { ticket, role, verdict, reportPath, commit }, { feature });
+  return runCommand2(deps2, submit, { ticket, role, round, attempt, verdict, reportPath, commit }, { feature });
 }
 
 // shell/app.ts
@@ -11465,6 +11480,8 @@ var submitCommand = buildCommand({
       ...featureFlag,
       ticket: { kind: "parsed", parse: String, brief: "Ticket number of your Task, e.g. 01", placeholder: "NN" },
       role: { kind: "parsed", parse: String, brief: "Your role in the Task" },
+      round: { kind: "parsed", parse: Number, brief: "The round of your Task", placeholder: "n" },
+      attempt: { kind: "parsed", parse: Number, brief: "The attempt of your Task, as its submit command gives it", placeholder: "n" },
       verdict: { kind: "parsed", parse: String, brief: "One of the verdicts your Task lists" },
       report: { kind: "parsed", parse: String, brief: "Your report file", placeholder: "path" },
       commit: { kind: "parsed", parse: String, brief: "Your last commit, or the one you reviewed", placeholder: "sha", optional: true }

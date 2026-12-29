@@ -7,16 +7,20 @@ import { test } from 'node:test';
 import { orcaCli } from '../adapters/orca-cli.ts';
 import type { Orca } from '../ports/orca.ts';
 
+/** `page` answers the calls whose argv holds `when` instead of `reply`. */
+type Options = { readonly exit?: number; readonly reads?: boolean; readonly page?: { readonly when: string; readonly reply: unknown } };
+
 type Fake = { readonly orca: Orca; readonly args: () => Promise<string[]>; readonly stdin: () => Promise<string> };
 
-async function withOrca(reply: unknown, work: (fake: Fake) => Promise<void>, { exit = 0, reads = true } = {}): Promise<void> {
+async function withOrca(reply: unknown, work: (fake: Fake) => Promise<void>, { exit = 0, reads = true, page }: Options = {}): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'team-orca-'));
   try {
     const bin = join(dir, 'orca');
     await writeFile(join(dir, 'reply'), JSON.stringify(reply));
+    await writeFile(join(dir, 'page'), JSON.stringify(page?.reply ?? reply));
     await writeFile(
       bin,
-      `#!/bin/sh\nprintf '%s\\n' "$@" > '${dir}/args'\n${reads ? `case "$2" in task-create | send) cat > '${dir}/stdin' ;; esac` : ''}\ncat '${dir}/reply'\nexit ${String(exit)}\n`,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${dir}/args'\n${reads ? `case "$2" in task-create | send) cat > '${dir}/stdin' ;; esac` : ''}\ncase "$*" in *'${page?.when ?? 'no page'}'*) cat '${dir}/page' ;; *) cat '${dir}/reply' ;; esac\nexit ${String(exit)}\n`,
     );
     await chmod(bin, 0o755);
     const read = (name: string) => readFile(join(dir, name), 'utf8');
@@ -123,23 +127,53 @@ void test("workers: the Run's Dispatches with what needs someone", () =>
     },
   ));
 
-void test('questions: only the pending ones', () => {
-  const question = (id: string, questionStatus: string) => ({ id, type: 'question', questionStatus, payload: { dispatchId: 'ctx_1' } });
-  return withOrca({ ok: true, result: { messages: [question('msg_1', 'pending'), question('msg_2', 'closed')] } }, async ({ orca, args }) => {
-    assert.deepEqual(await orca.questions('run_1'), [{ id: 'msg_1', dispatchId: 'ctx_1' }]);
-    assert.deepEqual(await args(), ['orchestration', 'inbox', '--run', 'run_1', '--pending-questions', ...local]);
-  });
+void test('workers: every page is read', () => {
+  const row = (no: number) => ({ taskId: `task_${String(no)}`, dispatchId: `ctx_${String(no)}`, state: 'stopped' });
+  return withOrca(
+    { ok: true, result: { workers: [row(1)], nextCursor: 'c2' } },
+    async ({ orca, args }) => {
+      const workers = await orca.workers('run_1');
+      assert.deepEqual(
+        workers.map(({ dispatchId }) => dispatchId),
+        ['ctx_1', 'ctx_2'],
+      );
+      assert.deepEqual((await args()).slice(4), ['--limit', '100', '--cursor', 'c2', ...local]);
+    },
+    { page: { when: '--cursor c2', reply: { ok: true, result: { workers: [row(2)] } } } },
+  );
 });
 
-void test('prompts: the escalations that carry an approval', () => {
-  const approval = { approvalId: 'p1', summary: { title: 'Allow Bash?' } };
+void test("questions: the pending ones to the coordinator, never a worker's", () => {
+  const question = (id: string, questionStatus: string) => ({ id, type: 'question', questionStatus, payload: { dispatchId: 'ctx_1' } });
+  const own = [question('msg_1', 'pending'), question('msg_2', 'closed')];
+  // With `--run` Orca adds mail to workers: here a nested worker's question to its parent.
+  return withOrca(
+    { ok: true, result: { messages: [...own, question('msg_3', 'pending')] } },
+    async ({ orca, args }) => {
+      assert.deepEqual(await orca.questions('run_1'), [{ id: 'msg_1', dispatchId: 'ctx_1' }]);
+      assert.deepEqual(await args(), ['orchestration', 'inbox', '--terminal', 'run:run_1', '--pending-questions', ...local]);
+    },
+    { page: { when: '--terminal run:run_1', reply: { ok: true, result: { messages: own } } } },
+  );
+});
+
+void test('prompts: the escalations still open, with whether the coordinator may approve', () => {
+  const mail = (type: string, approvalId: string, state: string, body = '') => ({
+    type,
+    body,
+    payload: JSON.stringify({ dispatchId: 'ctx_1', approval: { approvalId, state, summary: { title: 'Allow Bash?' } } }),
+  });
   const messages = [
-    { type: 'escalation', payload: JSON.stringify({ dispatchId: 'ctx_1', approval }) },
+    mail('status', 'p3', 'answered'),
+    mail('escalation', 'p3', 'open'),
+    mail('escalation', 'p2', 'open', "`orchestration approve --dispatch ctx_1 --prompt p2 --reason '<reason>'`"),
+    mail('escalation', 'p1', 'open', "`orchestration deny --dispatch ctx_1 --prompt p1 --reason '<reason>'`"),
     { type: 'escalation', payload: JSON.stringify({ dispatchId: 'ctx_2' }) },
     { type: 'status', payload: null },
   ];
+  const open = (id: string, approvable: boolean) => ({ id, dispatchId: 'ctx_1', title: 'Allow Bash?', approvable });
   return withOrca({ ok: true, result: { messages } }, async ({ orca, args }) => {
-    assert.deepEqual(await orca.prompts('run_1'), [{ id: 'p1', dispatchId: 'ctx_1', title: 'Allow Bash?' }]);
-    assert.deepEqual(await args(), ['orchestration', 'inbox', '--run', 'run_1', '--full', '--limit', '200', ...local]);
+    assert.deepEqual(await orca.prompts('run_1'), [open('p2', true), open('p1', false)]);
+    assert.deepEqual(await args(), ['orchestration', 'inbox', '--terminal', 'run:run_1', '--full', '--limit', '200', ...local]);
   });
 });
