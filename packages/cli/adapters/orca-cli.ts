@@ -93,7 +93,10 @@ const flag = (name: string, value: string | undefined): string[] => (value === u
 const atPath = (path: string): string[] => ['--worktree', `path:${path}`];
 
 const worktreeArgs = (worktree: WorkerLaunch['worktree']): string[] =>
-  'path' in worktree ? atPath(worktree.path) : ['--worktree', 'new-child', '--name', worktree.newChild, '--base-branch', worktree.base];
+  'path' in worktree
+    ? atPath(worktree.path)
+    : // `--setup run`: the repo's orca.yaml setup runs without the PO's approval. Orca rejects it for an existing worktree.
+      ['--worktree', 'new-child', '--name', worktree.newChild, '--base-branch', worktree.base, '--setup', 'run'];
 
 /** Orca prints why a call failed, and how to recover, as JSON on stdout. */
 const failure = (error: unknown): string => {

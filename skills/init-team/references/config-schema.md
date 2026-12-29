@@ -6,7 +6,7 @@ Schema and defaults for `.team/config.yaml`, written by `init-team`.
 
 - Lookup: `.team/config.yaml` in the main checkout, then the defaults below.
 - `.team/` stays local; only `.team/config.yaml` may be shared when the PO explicitly asks. Initialization handles ignore rules (`skills/init-team/SKILL.md`).
-- Workers read it from the main checkout: `commands`, `skills`, `ui_rules`, `worktree_links`, `human_only`. The Task spec `team dispatch` writes carries none of it. Agents used directly follow it through `~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md`.
+- Workers read it from the main checkout: `commands`, `skills`, `ui_rules`, `human_only`. The Task spec `team dispatch` writes carries none of it. Agents used directly follow it through `~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md`.
 - Repo rules in `AGENTS.md` / `CLAUDE.md` win; the config only maps them to team settings.
 
 Values shown are the defaults; `e.g.` marks an example.
@@ -38,7 +38,6 @@ commands:
   install: "<install deps>"  # run once in each new worktree
   serial: false              # true = one verify at a time across workers (shared cache or device)
 e2e: []                      # optional; heavy E2E commands, run only on request
-worktree_links: [.env]       # untracked local files linked from the main checkout
 gortex: on                   # on = agents search code through the gortex MCP ("Code search setup" below)
 skills:                      # slot values; empty = role core skills only
   build.ui: [extra-skill]    # e.g.

@@ -7,7 +7,7 @@ description: "Use only when an Orchestrator Task assigns the Builder role or the
 
 Build the Task's ticket in the assigned worktree. How you build it is up to you.
 
-- **Project config:** read the main checkout's `.team/config.yaml` (first path of `git worktree list`). In a fresh worktree, run `commands.install` and link its `worktree_links` first. `ui_rules` bind UI work; list `human_only` steps in the report instead of doing them.
+- **Project config:** read the main checkout's `.team/config.yaml` (first path of `git worktree list`). In a fresh worktree, run `commands.install` first. `ui_rules` bind UI work; list `human_only` steps in the report instead of doing them.
 - **Skills:** `tdd`; `ponytail` (reuse before writing; `tdd` decides the tests); `diagnosing-bugs` when a bug or check failure is unexplained; `prototype` when the Task is a prototype. Also load the config's `skills` slots that fit the ticket (`project`, `build.ui`, `build.core`...).
 - **Ask the Orchestrator** (`ask`) before changing product behavior, a shared contract, schema or dependencies, or editing outside the ticket.
 - **Stuck on an unplanned design problem:** research before choosing. Run solution research with read-only subagents: `$AGENT_TEAM_HOME/skills/researcher/references/solution-research.md` (default home `~/.agents/teams`). You own the decision; name the source in the report.
