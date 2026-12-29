@@ -1,0 +1,35 @@
+{
+  "name": "team-telemetry-dev",
+  "private": true,
+  "description": "Dev tools only (format, lint, typecheck, test). The plugin has no npm runtime dependencies.",
+  "type": "module",
+  "scripts": {
+    "lint": "orca plugin types . > /dev/null && eslint . --max-warnings 0",
+    "lint:fix": "orca plugin types . > /dev/null && eslint . --fix --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "orca plugin types . > /dev/null && tsc -p .",
+    "check:unused": "knip --directory ../.. --workspace packages/orca-plugin-2",
+    "check:duplicates": "jscpd --config .jscpd.json .",
+    "test": "orca plugin test . && orca plugin check .",
+    "check": "pnpm check:telemetry && pnpm typecheck && pnpm lint && pnpm run test && pnpm format:check && pnpm check:unused && pnpm check:duplicates",
+    "sync:telemetry": "node scripts/sync-telemetry.mjs",
+    "check:telemetry": "node scripts/sync-telemetry.mjs --check"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "eslint-import-resolver-typescript": "catalog:",
+    "eslint-plugin-import-x": "catalog:",
+    "eslint-plugin-sonarjs": "catalog:",
+    "eslint-plugin-unicorn": "catalog:",
+    "eslint-plugin-unused-imports": "catalog:",
+    "globals": "catalog:",
+    "jscpd": "catalog:",
+    "knip": "catalog:",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  }
+}
