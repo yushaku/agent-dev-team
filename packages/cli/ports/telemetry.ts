@@ -11,8 +11,11 @@ export type Sessions = Readonly<Partial<Record<'claude' | 'codex', string>>>;
  * One command is one trace; what is added inside `command` is written when it ends.
  */
 export interface Telemetry {
-  /** The root span `team <name>`; a throw or an exit code other than 0 is its error status. */
-  command(name: string, work: () => Promise<number>): Promise<number>;
+  /**
+   * The root span `team <name>`; a throw or an exit code other than 0 is its error status.
+   * It starts now, or at `since` (a `performance.now()` reading) for work done before the name was known.
+   */
+  command(name: string, work: () => Promise<number>, since?: number): Promise<number>;
   /** A child span of the command for one call out of the process, a promise or not; a throw or a rejection is its error. */
   effect<T>(name: string, work: () => T): T;
   /** Facts of the command, put on everything it writes; a list is added to, anything else replaced. */

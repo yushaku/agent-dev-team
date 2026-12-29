@@ -33,6 +33,7 @@ const deps: Deps = {
     out: (text) => process.stdout.write(text),
     err: (text) => process.stderr.write(text),
     env: parserEnv(),
+    ...(process.stdout.isTTY && { outColorDepth: () => process.stdout.getColorDepth() }),
     ...(process.stderr.isTTY && { errColorDepth: () => process.stderr.getColorDepth() }),
   },
 };

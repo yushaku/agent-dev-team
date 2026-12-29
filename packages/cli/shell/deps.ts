@@ -10,6 +10,7 @@ type Output = {
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
   /** What the argument parser colours its output by. */
+  readonly outColorDepth?: () => number;
   readonly errColorDepth?: () => number;
   readonly env?: Readonly<Partial<Record<string, string>>>;
 };

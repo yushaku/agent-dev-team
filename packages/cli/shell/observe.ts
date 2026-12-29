@@ -85,15 +85,24 @@ export function observeWorker(deps: Deps, dispatched: TeamEvent | undefined): vo
   }
 }
 
+type Rejection = {
+  readonly name: string;
+  readonly diagnostics: string;
+  readonly code: number;
+  /** When the command line was taken up, as `performance.now()` gave it. */
+  readonly since: number;
+};
+
 /** A command line the parser rejected never reached a handler: it is still one failed command. */
-export async function rejected(deps: Deps, name: string, diagnostics: string, code: number): Promise<void> {
-  await deps.telemetry.command(name, () => {
+export async function rejected(deps: Deps, { name, diagnostics, code, since }: Rejection): Promise<void> {
+  const report = (): Promise<number> => {
     if (name === 'submit') {
       observeWorker(deps, undefined);
     }
     deps.telemetry.log('error', oneLine(diagnostics));
     return Promise.resolve(code);
-  });
+  };
+  await deps.telemetry.command(name, report, since);
 }
 
 type Appended = {

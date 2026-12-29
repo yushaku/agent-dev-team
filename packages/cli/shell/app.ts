@@ -389,6 +389,10 @@ export async function runApp(deps: Deps, argv: readonly string[]): Promise<void>
   // Stricli writes to stderr only what its parser rejects; commands write through `deps.io`.
   let name = 'unknown';
   let diagnostics = '';
+  // Before parsing, so that a rejected command line is timed with the work that rejected it.
+  const since = performance.now();
+  // The parser is given `deps.io.env`, so each stream reads its colour depth from the process's own environment.
+  const stdout = { write: deps.io.out, ...(deps.io.outColorDepth && { getColorDepth: deps.io.outColorDepth }) };
   const stderr = {
     write: (text: string) => {
       diagnostics += text;
@@ -396,7 +400,7 @@ export async function runApp(deps: Deps, argv: readonly string[]): Promise<void>
     },
     ...(deps.io.errColorDepth && { getColorDepth: deps.io.errColorDepth }),
   };
-  const caller: StricliProcess = { stdout: process.stdout, stderr, ...(deps.io.env && { env: deps.io.env }) };
+  const caller: StricliProcess = { stdout, stderr, ...(deps.io.env && { env: deps.io.env }) };
   const inner = instrumented(deps);
   await run(app, argv, {
     process: caller,
@@ -407,6 +411,6 @@ export async function runApp(deps: Deps, argv: readonly string[]): Promise<void>
   });
   process.exitCode = caller.exitCode ?? 0;
   if (diagnostics) {
-    await rejected(inner, name, diagnostics, Number(process.exitCode));
+    await rejected(inner, { name, diagnostics, code: Number(process.exitCode), since });
   }
 }

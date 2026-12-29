@@ -217,8 +217,12 @@ void test('a submit records the session of CLAUDE_CODE_SESSION_ID or CODEX_THREA
 
 void test('a command line the parser rejects is one failed command, with the same stderr and exit code', () =>
   inTemp((home) => {
+    // The parser's work before it rejects: the diagnostic takes 120 ms to write.
+    const slow =
+      'data:text/javascript,const write=process.stderr.write.bind(process.stderr);' +
+      'process.stderr.write=(...args)=>{Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,120);return write(...args)}';
     const run = (name: string, ...env: string[]) =>
-      spawnSync('env', [`AGENT_TELEMETRY_HOME=${join(home, name)}`, ...env, process.execPath, main, 'submit', '--ticket', '02'], {
+      spawnSync('env', [`AGENT_TELEMETRY_HOME=${join(home, name)}`, ...env, process.execPath, '--import', slow, main, 'submit', '--ticket', '02'], {
         cwd: home,
         encoding: 'utf8',
       });
@@ -234,7 +238,13 @@ void test('a command line the parser rejects is one failed command, with the sam
     );
     assert.equal(readLogs(db).length, 1);
     assert.match(readLogs(db)[0].body, /--role/);
-    assert.equal(points(db, 'team.command.duration_ms').length, 1);
+    const [{ startNs, endNs }] = spans;
+    const [{ timeNs }] = readLogs(db);
+    assert.ok(startNs <= timeNs && timeNs <= endNs);
+    assert.ok(endNs - startNs >= 120_000_000n, `span of ${String(endNs - startNs)} ns`);
+    const [duration, ...others] = points(db, 'team.command.duration_ms');
+    assert.deepEqual(others, []);
+    assert.ok('value' in duration && duration.value >= 120, JSON.stringify(duration, (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v)));
     return Promise.resolve();
   }));
 

@@ -18,7 +18,9 @@ type Current = {
 /** From the trace id, so that a link needs nothing but the trace id an event stored. */
 const rootSpanId = (traceId: string): string => traceId.slice(16);
 
-const nowNs = (): bigint => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1000)) * 1000n;
+/** A `performance.now()` reading as the store's time. */
+const toNs = (ms: number): bigint => BigInt(Math.round((performance.timeOrigin + ms) * 1000)) * 1000n;
+const nowNs = (): bigint => toNs(performance.now());
 
 function merged(facts: Facts, more: Facts): Facts {
   const lists = Object.entries(more).flatMap(([name, value]) => {
@@ -60,10 +62,10 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
   }
 
   return {
-    async command(name, work) {
+    async command(name, work, since = performance.now()) {
       const into: Current = { traceId: randomBytes(16).toString('hex'), facts: {}, spans: [], logs: [], metrics: [], links: [], pending: [] };
       current = into;
-      const startNs = nowNs();
+      const startNs = toNs(since);
       const end = (error: string | undefined): void => {
         current = undefined;
         span(into, `team ${name}`, startNs, error, {
