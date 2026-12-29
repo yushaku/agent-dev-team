@@ -8073,6 +8073,7 @@ function openSqliteStore(path) {
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`
   );
+  const closedRun = db.prepare("SELECT 1 FROM event WHERE feature = ? AND type = 'run.closed'");
   const byKey = db.prepare("SELECT * FROM event WHERE idem_key = ?");
   const add = (event) => {
     const row = insert.get(
@@ -8099,9 +8100,13 @@ function openSqliteStore(path) {
       const closed = new Set(events.filter(({ type }) => type === "run.closed").map(({ feature }) => feature));
       return events.filter(({ type }) => type === "run.started").map((event) => ({ feature: event.feature, runId: event.runId, branch: field(event, "branch"), closed: closed.has(event.feature) }));
     },
-    append(events) {
+    append(events, openFeature) {
       db.exec("BEGIN IMMEDIATE");
       try {
+        if (openFeature !== void 0 && closedRun.get(openFeature)) {
+          db.exec("ROLLBACK");
+          return { recorded: [], existing: [], closed: true };
+        }
         const added = events.map((event) => add(event));
         db.exec("COMMIT");
         const rows2 = (existing) => added.filter((one) => one.existing === existing).map(({ event }) => event);
@@ -11711,7 +11716,7 @@ function instrumented(deps2) {
     hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
     openStore(path) {
       const store = deps2.openStore(path);
-      return { ...store, append: (events) => telemetry.effect("store append", () => store.append(events)) };
+      return { ...store, append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)) };
     }
   };
 }
@@ -12336,7 +12341,10 @@ async function runCommand2(deps2, useCase, input, options2) {
       ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
     ]);
     assertShape(toRecord);
-    const appended = store.append(toRecord);
+    const appended = store.append(toRecord, useCase.takesClosedRun ? void 0 : context.feature);
+    if (appended.closed) {
+      return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
+    }
     observe(deps2, { ...appended, warnings: verdict.warnings });
     await notify(deps2, context, snapshot.config, appended.recorded);
     const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
@@ -12389,6 +12397,16 @@ var overrideEvent = (context, runId, command, policy, because) => ({
   actor: "orchestrator",
   data: { policy, because, command }
 });
+function closedMeanwhile(deps2, feature, effects, made) {
+  const idsOf = (kind) => effects.flatMap((effect) => effect.kind === kind && "key" in effect ? [made.get(effect.key) ?? ""] : []);
+  const workers = idsOf("orca.startWorker");
+  const names2 = [...idsOf("orca.createTask").map((id) => `Task ${id}`), ...workers.map((id) => `worker ${id}`)];
+  return refused(
+    deps2,
+    `feature "${feature}" was closed while this command ran: nothing is recorded${names2.length > 0 ? `, but it made ${names2.join(", ")}` : ""}`,
+    workers.length > 0 ? workers.map((id) => `orca orchestration worker-stop --dispatch ${id}`).join(" && ") : startRun("<new-feature>")
+  );
+}
 function printRecorded(deps2, { warnings, recorded, existing, made, decision }) {
   deps2.telemetry.set({
     ...warnings.length > 0 && { "team.policy_ids": warnings.map(({ policy }) => policy), "team.warning": warnings.map(({ message }) => message) }

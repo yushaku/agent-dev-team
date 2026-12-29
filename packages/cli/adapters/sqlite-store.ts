@@ -38,6 +38,7 @@ export function openSqliteStore(path: string): EventStore {
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`,
   );
+  const closedRun = db.prepare("SELECT 1 FROM event WHERE feature = ? AND type = 'run.closed'");
   const byKey = db.prepare('SELECT * FROM event WHERE idem_key = ?');
   /** `existing` when the same step was recorded before. */
   const add = (event: NewEvent): { event: TeamEvent; existing: boolean } => {
@@ -67,9 +68,13 @@ export function openSqliteStore(path: string): EventStore {
         .filter(({ type }) => type === 'run.started')
         .map((event) => ({ feature: event.feature, runId: event.runId, branch: field(event, 'branch'), closed: closed.has(event.feature) }));
     },
-    append(events) {
+    append(events, openFeature) {
       db.exec('BEGIN IMMEDIATE');
       try {
+        if (openFeature !== undefined && closedRun.get(openFeature)) {
+          db.exec('ROLLBACK');
+          return { recorded: [], existing: [], closed: true };
+        }
         const added = events.map((event) => add(event));
         db.exec('COMMIT');
         const rows = (existing: boolean) => added.filter((one) => one.existing === existing).map(({ event }) => event);

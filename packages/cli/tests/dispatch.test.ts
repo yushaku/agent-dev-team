@@ -597,6 +597,25 @@ void test('another store connection writes while the worker starts', () => {
   );
 });
 
+void test('a Run closed while the worker starts records nothing and names what was made', () =>
+  whileStarting(
+    async ({ team }) => {
+      await openGate(team, 'gate2');
+      await team('gate', 'resolve', 'gate2', '--approve', '--answer', 'ok');
+      assert.equal((await team('close')).code, 0);
+    },
+    async ({ record }, result) => {
+      assert.deepEqual(result, {
+        code: 1,
+        out: '',
+        err:
+          'team: feature "f" was closed while this command ran: nothing is recorded, but it made Task task_1, worker ctx_1\n' +
+          '  fix: orca orchestration worker-stop --dispatch ctx_1\n',
+      });
+      assert.equal((await record()).at(-1)?.type, 'run.closed');
+    },
+  ));
+
 void test('a step another call recorded meanwhile is not recorded twice, and what this call made is named', () => {
   const data = { ticket: '01', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_0', dispatch_id: 'ctx_0', catalog: 'plain', workspace: '/w/f' };
   return whileStarting(

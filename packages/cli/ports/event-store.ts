@@ -4,6 +4,8 @@ export type Appended = {
   readonly recorded: readonly TeamEvent[];
   /** The rows found for an `idemKey` that was recorded before. */
   readonly existing: readonly TeamEvent[];
+  /** `openFeature` had closed: nothing was appended. */
+  readonly closed?: boolean;
 };
 
 export type RecordedRun = { readonly feature: string; readonly runId: string; readonly branch: string; readonly closed: boolean };
@@ -14,7 +16,7 @@ export interface EventStore {
   read(feature: string): TeamEvent[];
   /** Every feature with a `run.started`, oldest first. */
   runs(): RecordedRun[];
-  /** All of them or none, in one short write transaction. */
-  append(events: readonly NewEvent[]): Appended;
+  /** All of them or none, in one short write transaction, which also checks that `openFeature` has no `run.closed`. */
+  append(events: readonly NewEvent[], openFeature?: string): Appended;
   close(): void;
 }

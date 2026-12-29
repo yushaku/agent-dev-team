@@ -6,7 +6,7 @@ import { checkRoles } from '../domain/config.ts';
 import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { inboxFeature, type InboxItem, inboxItems } from '../domain/inbox.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
-import { type Decision, isGitKey, type Made, type Warning } from '../domain/plan.ts';
+import { type Decision, type Effect, isGitKey, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { reconcile } from '../domain/reconcile.ts';
 import { assertShape } from '../domain/event-data.ts';
@@ -189,7 +189,10 @@ export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, inp
       ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
     ]);
     assertShape(toRecord);
-    const appended = store.append(toRecord);
+    const appended = store.append(toRecord, useCase.takesClosedRun ? undefined : context.feature);
+    if (appended.closed) {
+      return closedMeanwhile(deps, context.feature, decision.effects ?? [], made);
+    }
     observe(deps, { ...appended, warnings: verdict.warnings });
     // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
     await notify(deps, context, snapshot.config, appended.recorded);
@@ -248,6 +251,18 @@ const overrideEvent = (context: Context, runId: string, command: string, policy:
   actor: 'orchestrator',
   data: { policy, because, command },
 });
+
+/** Another command closed the Run while this one's effects ran: what they made in Orca is named, to be stopped. */
+function closedMeanwhile(deps: Deps, feature: string, effects: readonly Effect[], made: Made): number {
+  const idsOf = (kind: Effect['kind']): string[] => effects.flatMap((effect) => (effect.kind === kind && 'key' in effect ? [made.get(effect.key) ?? ''] : []));
+  const workers = idsOf('orca.startWorker');
+  const names = [...idsOf('orca.createTask').map((id) => `Task ${id}`), ...workers.map((id) => `worker ${id}`)];
+  return refused(
+    deps,
+    `feature "${feature}" was closed while this command ran: nothing is recorded${names.length > 0 ? `, but it made ${names.join(', ')}` : ''}`,
+    workers.length > 0 ? workers.map((id) => `orca orchestration worker-stop --dispatch ${id}`).join(' && ') : startRun('<new-feature>'),
+  );
+}
 
 type Done = Appended & { readonly made: Made; readonly warnings: readonly Warning[]; readonly decision: Extract<Decision, { kind: 'plan' }> };
 
