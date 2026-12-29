@@ -22,6 +22,7 @@ const closedType = 'run.closed';
 const reported = 'report.submitted';
 const overrideFlag = '--override';
 const closedEvents = async ({ record }: Team) => (await record()).filter(({ type }) => type === closedType);
+const overridden = [overrideFlag, 'ticket-not-integrated', '--because', 'checked by hand'] as const;
 
 void test('nothing dispatched: the branch stays, the Run closes once', () =>
   onFeature(async (run) => {
@@ -96,7 +97,7 @@ void test('a pass that named no commit cannot be verified: refused unless overri
     assert.equal(denied.code, 1);
     assert.match(denied.err, /cannot verify that ticket 01 is in feat\/f: no report names the commit that passed\n {2}fix: .*--override ticket-not-integrated/);
     assert.deepEqual(await closedEvents(run), []);
-    const done = await run.team('close', overrideFlag, 'ticket-not-integrated', '--because', 'checked by hand');
+    const done = await run.team('close', ...overridden);
     assert.equal(done.code, 0, done.err);
     assert.equal((await closedEvents(run)).length, 1);
   }));
@@ -112,9 +113,31 @@ void test('a passed ticket whose worktree Git cannot read holds close, and is ke
     await git(path, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'alien');
     const denied = await team('close', removeFlag);
     assert.match(denied.err, /cannot verify that ticket 01 is in feat\/f: /);
-    const done = await team('close', removeFlag, overrideFlag, 'ticket-not-integrated', '--because', 'checked by hand');
+    const done = await team('close', removeFlag, ...overridden);
     assert.equal(done.code, 0, done.err);
     assert.ok(done.out.includes(`kept ${path}: Git cannot read it`), done.out);
+    assert.deepEqual(removed, []);
+  }));
+
+void test('a worktree whose HEAD cannot be read holds close; overridden, it is kept and named again on retry', () =>
+  onRepo(['01'], async (repo) => {
+    const { pass, approveGate2, team, worktree, removed } = repo;
+    await pass('01', 'one.txt');
+    await approveGate2();
+    const path = worktree('01');
+    // Later work that no check saw, then a pointer Git cannot follow.
+    await commit(path, 'late.txt');
+    await writeFile(join(path, '.git'), 'gitdir: /nonexistent\n');
+    const denied = await team('close', removeFlag);
+    assert.equal(denied.code, 1);
+    assert.match(denied.err, /cannot verify that ticket 01 is in feat\/f: HEAD cannot be read\n/);
+    assert.deepEqual(await closed(repo), []);
+    const done = await team('close', removeFlag, ...overridden);
+    assert.equal(done.code, 0, done.err);
+    assert.ok(done.out.includes(`kept ${path}: Git cannot read it`), done.out);
+    const again = await team('close', removeFlag);
+    assert.equal(again.code, 1);
+    assert.ok(again.err.includes(`fix: inspect or repair ${path}, then orca worktree rm --worktree 'path:${path}'`), again.err);
     assert.deepEqual(removed, []);
   }));
 

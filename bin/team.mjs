@@ -10485,10 +10485,12 @@ var close = {
     }
     const { branch, head, worktrees } = delivery;
     if (state.closed) {
-      const kept = removeWorktree ? worktrees.filter((worktree) => worktree.head) : [];
+      const kept = removeWorktree ? worktrees.filter(({ head: head2, error }) => head2 || error) : [];
+      const unreadable = kept.filter(({ error }) => error).map(({ path }) => path);
+      const repair = unreadable.length > 0 ? `inspect or repair ${unreadable.join(", ")}, then ` : "";
       return kept.length > 0 ? refuse(
         `feature "${feature}" is already closed and kept its worktrees`,
-        kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(" && ")
+        repair + kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(" && ")
       ) : plan([]);
     }
     if (!head) {
@@ -11313,6 +11315,7 @@ function resolveFeature(deps2, store, branch, flag2) {
 var only = (runs) => runs.length === 1 ? runs[0] : void 0;
 
 // shell/delivery.ts
+import { stat as stat2 } from "node:fs/promises";
 async function deliveryOf(git, context, events, state, changes) {
   const started = events.find(({ type }) => type === "run.started");
   if (!started) {
@@ -11335,12 +11338,29 @@ async function worktreeOf2(git, { mainCheckout, worktree }, tip, path, withChang
 }
 var oneLine = (error) => error.message.replaceAll(/\s+/g, " ").trim();
 async function readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges) {
+  if (!await isThere(path)) {
+    return { path, merged: false, isCurrent: false, changes: [], reports: false };
+  }
   const head = await git.commit(path, "HEAD");
-  const lines = head && withChanges ? await git.changes(path) : [];
+  if (!head) {
+    throw new Error("HEAD cannot be read");
+  }
+  const lines = withChanges ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
-  const isCurrent = head !== void 0 && withChanges && await git.worktree(path) === worktree;
-  const merged = head !== void 0 && tip !== void 0 && await git.isAncestor(mainCheckout, head, tip);
-  return { path, ...head && { head }, merged, isCurrent, changes, reports: changes.length < lines.length };
+  const isCurrent = withChanges && await git.worktree(path) === worktree;
+  const merged = tip !== void 0 && await git.isAncestor(mainCheckout, head, tip);
+  return { path, head, merged, isCurrent, changes, reports: changes.length < lines.length };
+}
+async function isThere(path) {
+  try {
+    await stat2(path);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
 }
 async function workOf2(git, cwd, tip, state, ticket, worktrees) {
   const path = state.workspaces[ticket.no];

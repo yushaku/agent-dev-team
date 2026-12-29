@@ -1,4 +1,5 @@
 // What Git says about delivering the feature: its branch, each ticket worktree, and each ticket's commit against the branch.
+import { stat } from 'node:fs/promises';
 import { field, type TeamEvent } from '../domain/events.ts';
 import { passedCommit } from '../domain/integrate.ts';
 import type { Delivery, TicketWork, Worktree } from '../domain/snapshot.ts';
@@ -54,13 +55,32 @@ async function readWorktree(
   path: string,
   withChanges: boolean,
 ): Promise<Worktree> {
+  // A removed worktree holds nothing; one that is there with no readable HEAD may hold work.
+  if (!(await isThere(path))) {
+    return { path, merged: false, isCurrent: false, changes: [], reports: false };
+  }
   const head = await git.commit(path, 'HEAD');
-  const lines = head && withChanges ? await git.changes(path) : [];
+  if (!head) {
+    throw new Error('HEAD cannot be read');
+  }
+  const lines = withChanges ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
   // Both as Git names them: the recorded path may go through a symlink.
-  const isCurrent = head !== undefined && withChanges && (await git.worktree(path)) === worktree;
-  const merged = head !== undefined && tip !== undefined && (await git.isAncestor(mainCheckout, head, tip));
-  return { path, ...(head && { head }), merged, isCurrent, changes, reports: changes.length < lines.length };
+  const isCurrent = withChanges && (await git.worktree(path)) === worktree;
+  const merged = tip !== undefined && (await git.isAncestor(mainCheckout, head, tip));
+  return { path, head, merged, isCurrent, changes, reports: changes.length < lines.length };
+}
+
+async function isThere(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
 }
 
 async function workOf(

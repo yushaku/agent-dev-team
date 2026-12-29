@@ -184,6 +184,19 @@ void test('a worktree Git cannot check against the branch is listed by path, and
     assert.ok(next.includes(`ticket 01: Git cannot read its worktree ${path} (`), next);
   }));
 
+void test('a worktree with a broken .git pointer is listed by path, and its sibling still submits', () =>
+  onRepo(['01', '02'], async (repo) => {
+    const { events, pass, send, worktree } = repo;
+    await send('builder', '01');
+    const path = worktree('01');
+    await writeFile(join(path, '.git'), 'gitdir: /nonexistent\n');
+    const done = await pass('02', 'two.txt');
+    assert.equal(done.err, '');
+    assert.equal((await events(integratedType)).length, 1);
+    const next = await nextOf(repo);
+    assert.ok(next.includes(`ticket 01: Git cannot read its worktree ${path} (HEAD cannot be read)`), next);
+  }));
+
 void test('a new review round on the same commit is recorded as merged again', () =>
   onRepo(['01'], async (repo) => {
     const { events, pass, send, submit } = repo;

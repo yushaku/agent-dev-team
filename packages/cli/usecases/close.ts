@@ -120,11 +120,13 @@ export const close: UseCase<CloseInput> = {
     }
     const { branch, head, worktrees } = delivery;
     if (state.closed) {
-      const kept = removeWorktree ? worktrees.filter((worktree) => worktree.head) : [];
+      const kept = removeWorktree ? worktrees.filter(({ head, error }) => head || error) : [];
+      const unreadable = kept.filter(({ error }) => error).map(({ path }) => path);
+      const repair = unreadable.length > 0 ? `inspect or repair ${unreadable.join(', ')}, then ` : '';
       return kept.length > 0
         ? refuse(
             `feature "${feature}" is already closed and kept its worktrees`,
-            kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(' && '),
+            repair + kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(' && '),
           )
         : plan([]);
     }
