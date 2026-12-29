@@ -97,6 +97,24 @@ export function runQuery<View>(deps: Deps, name: string, query: (snapshot: Snaps
   return deps.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps, { feature: options.feature }, ({ snapshot }) => Promise.resolve(query(snapshot))));
 }
 
+/** The events of one feature, or of every one with a Run. They are all a caller needs: Orca is not asked. */
+export function readEvents(deps: Deps, name: string, { feature, all }: { feature?: string; all?: boolean }): Promise<readonly TeamEvent[] | number> {
+  return deps.telemetry.span(`team.${name}`, {}, async () => {
+    const place: Place = await resolvePlace(deps);
+    const store = deps.openStore(place.storePath);
+    try {
+      if (all) {
+        return store.runs().flatMap((run) => store.read(run.feature));
+      }
+      const named = resolveFeature(deps, store, place.branch, feature);
+      const events = store.read(named);
+      return events.length > 0 ? events : refused(deps, `feature "${named}" has no Run`, startRun(named));
+    } finally {
+      store.close();
+    }
+  });
+}
+
 /** Exit code: 0 done, 1 refused. */
 export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
