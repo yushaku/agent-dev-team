@@ -35,6 +35,7 @@
     "typescript-eslint": "catalog:"
   },
   "dependencies": {
-    "@stricli/core": "catalog:"
+    "@stricli/core": "catalog:",
+    "yaml": "catalog:"
   }
 }
