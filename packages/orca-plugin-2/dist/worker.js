@@ -1092,16 +1092,16 @@ var require_foldFlowLines = __commonJS({
         onFold();
       let res = text3.slice(0, folds[0]);
       for (let i2 = 0; i2 < folds.length; ++i2) {
-        const fold2 = folds[i2];
+        const fold = folds[i2];
         const end2 = folds[i2 + 1] || text3.length;
-        if (fold2 === 0)
+        if (fold === 0)
           res = `
 ${indent}${text3.slice(0, end2)}`;
         else {
-          if (mode === FOLD_QUOTED && escapedFolds[fold2])
-            res += `${text3[fold2]}\\`;
+          if (mode === FOLD_QUOTED && escapedFolds[fold])
+            res += `${text3[fold]}\\`;
           res += `
-${indent}${text3.slice(fold2 + 1, end2)}`;
+${indent}${text3.slice(fold + 1, end2)}`;
         }
       }
       return res;
@@ -4740,8 +4740,8 @@ var require_resolve_flow_scalar = __commonJS({
         if (ch === "\r" && source[i + 1] === "\n")
           continue;
         if (ch === "\n") {
-          const { fold: fold2, offset } = foldNewline(source, i);
-          res += fold2;
+          const { fold, offset } = foldNewline(source, i);
+          res += fold;
           i = offset;
         } else if (ch === "\\") {
           let next = source[++i];
@@ -4781,19 +4781,19 @@ var require_resolve_flow_scalar = __commonJS({
       return res;
     }
     function foldNewline(source, offset) {
-      let fold2 = "";
+      let fold = "";
       let ch = source[offset + 1];
       while (ch === " " || ch === "	" || ch === "\n" || ch === "\r") {
         if (ch === "\r" && source[offset + 2] !== "\n")
           break;
         if (ch === "\n")
-          fold2 += "\n";
+          fold += "\n";
         offset += 1;
         ch = source[offset + 1];
       }
-      if (!fold2)
-        fold2 = " ";
-      return { fold: fold2, offset };
+      if (!fold)
+        fold = " ";
+      return { fold, offset };
     }
     var escapeCodes = {
       "0": "\0",
@@ -7826,19 +7826,38 @@ var noFacts = (feature, checkRoles2) => ({
   reports: [],
   overrides: []
 });
-function fold(feature, events, checkRoles2) {
-  const facts = events.reduce(apply, noFacts(feature, checkRoles2));
-  return { ...facts, tasksOut: tasksOutOf(events), waiting: [], stage: stageOf(facts) };
+function gateWaits(events) {
+  const open = /* @__PURE__ */ new Map();
+  const ended = [];
+  let facts = noFacts("", []);
+  for (const event of events) {
+    facts = apply(facts, event);
+    for (const [gate2, opened] of open) {
+      if (facts.closed || facts.gates[gate2] !== "open") {
+        ended.push({ gate: gate2, opened, ended: event });
+        open.delete(gate2);
+      }
+    }
+    const gate = field(event, "gate");
+    if (event.type === "gate.opened" && !open.has(gate)) {
+      open.set(gate, event);
+    }
+  }
+  const waiting = [...open].map(([gate, opened]) => ({ gate, opened }));
+  return [...ended, ...waiting].sort((a, b) => a.opened.seq - b.opened.seq);
 }
-function tasksOutOf(events) {
-  const reported = new Set(events.filter(({ type }) => type === "report.submitted").map((event) => field(event, "orca_task_id")));
-  const out = events.filter(({ type }) => type === dispatchedType).map((event) => ({
-    no: ticketNo(field(event, "ticket")),
-    id: field(event, "orca_task_id"),
-    role: field(event, "role"),
-    workspace: field(event, "workspace")
-  })).filter(({ id }) => id && !reported.has(id));
-  return inOrder(out).map(({ no, ...task }) => ({ ...task, ticket: no }));
+function ticketHistory(events, checkRoles2) {
+  const last = /* @__PURE__ */ new Map();
+  let facts = noFacts("", checkRoles2);
+  for (const event of events) {
+    facts = apply(facts, event);
+    for (const ticket of facts.tickets) {
+      last.set(ticket.no, ticket);
+    }
+  }
+  const planned2 = new Set(facts.tickets.map(({ no }) => no));
+  const worked = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => ticketNo(field(event, "ticket"))));
+  return inOrder([...last.values()].filter(({ no }) => planned2.has(no) || worked.has(no)));
 }
 function apply(facts, event) {
   switch (event.type) {
@@ -7882,7 +7901,7 @@ function apply(facts, event) {
     }
   }
 }
-var withoutGate2 = (gates2) => Object.fromEntries(Object.entries(gates2).filter(([gate]) => gate !== "gate2"));
+var withoutGate2 = (gates) => Object.fromEntries(Object.entries(gates).filter(([gate]) => gate !== "gate2"));
 var ticketNo = (no) => String(no).padStart(2, "0");
 var inOrder = (tickets) => tickets.toSorted((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
 function planned(tickets, event) {
@@ -7935,52 +7954,7 @@ function withReport(facts, event) {
 }
 var builder = "builder";
 var changesRequested = "changes requested";
-var allPass = (verdicts) => Object.keys(verdicts).length > 0 && Object.values(verdicts).every((verdict) => verdict === "pass");
-var passed = ({ checks }) => allPass(checks);
 var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
-function stageOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2, workspaces }) {
-  if (closed) {
-    return "closed";
-  }
-  const out = tickets.find(({ taskOut }) => taskOut);
-  if (out) {
-    return checkRoles2.includes(out.taskOut?.role ?? "") ? "reviewing" : "building";
-  }
-  if (gates2.gate1 !== "approved") {
-    return gates2.gate1 === "open" ? "gate1" : "planning";
-  }
-  if (gates2.gate2 === "rejected") {
-    return "judgement";
-  }
-  if (tickets.every((ticket) => landed(ticket, workspaces))) {
-    return gates2.gate2 === "approved" ? "closing" : "gate2";
-  }
-  const { decide, fix, review, build } = openWork(tickets, workspaces);
-  if (decide.length > 0) {
-    return "judgement";
-  }
-  if (fix.length > 0) {
-    return "fixing";
-  }
-  if (review.length > 0) {
-    return "reviewing";
-  }
-  if (build.length > 0) {
-    return "building";
-  }
-  return tickets.some((ticket) => unmerged(ticket, workspaces)) ? "integrating" : "judgement";
-}
-var unmerged = (ticket, workspaces) => passed(ticket) && ticket.integrated === void 0 && Boolean(workspaces[ticket.no]);
-var landed = (ticket, workspaces) => passed(ticket) && !unmerged(ticket, workspaces);
-function openWork(tickets, workspaces) {
-  const left = tickets.filter((ticket) => !passed(ticket));
-  const fix = left.filter((ticket) => asksChanges(ticket));
-  const review = left.filter(({ build: build2, checks }) => Object.keys(checks).length === 0 && build2 === "implemented");
-  const decide = left.filter((ticket) => ticket.report && !fix.includes(ticket) && !review.includes(ticket));
-  const done = new Set(tickets.filter((ticket) => landed(ticket, workspaces)).map(({ no }) => no));
-  const build = left.filter(({ report, blockedBy }) => !report && blockedBy.every((no) => done.has(no)));
-  return { decide, fix, review, build };
-}
 
 // src/runs.ts
 var projectOf = (span) => span.attributes["team.project"] ?? span.resource?.["team.project"];
@@ -8056,37 +8030,20 @@ var totals = (work, fixRounds) => ({
   attempts: work.length,
   usage: usageTotal(work)
 });
-function gates(events, closed, now) {
-  const open = /* @__PURE__ */ new Map();
-  const answered = [];
-  for (const event of events) {
-    const gate = field(event, "gate");
-    const opened = open.get(gate);
-    if (event.type === "gate.opened" && !opened) {
-      open.set(gate, event);
-    } else if (event.type === "gate.resolved" && opened) {
-      answered.push({ gate, ...barOf(opened, event, now) });
-      open.delete(gate);
-    }
-  }
-  const waiting = [...open].map(([gate, opened]) => ({ gate, ...barOf(opened, closed, now) }));
-  return [...answered, ...waiting].sort((a, b) => a.startMs - b.startMs);
-}
 function toRun(path, started, events, source) {
   const { config, now } = source;
   const { feature, runId } = started;
-  const state = fold(feature, events, checkRoles(config));
   const closed = events.find((event) => event.type === "run.closed");
   const work = dispatches(events, closed, source);
-  const tickets = [...new Set(work.map((w) => w.ticket))].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).map((ticket) => {
-    const own = work.filter((w) => w.ticket === ticket);
-    const round = state.tickets.find(({ no }) => no === ticket)?.round ?? Math.max(...own.map((w) => w.round));
+  const tickets = ticketHistory(events, checkRoles(config)).map(({ no, round }) => {
+    const own = work.filter((w) => w.ticket === no);
     return {
-      ticket,
+      ticket: no,
       ...totals(own, round - 1),
       dispatches: own.map(({ ticket: _ticket, sessionId: _session, ...dispatch }) => dispatch)
     };
   });
+  const gates = gateWaits(events).map(({ gate, opened, ended }) => ({ gate, ...barOf(opened, ended, now) }));
   const summary = {
     project: path,
     feature,
@@ -8095,7 +8052,7 @@ function toRun(path, started, events, source) {
     ...totals(work, sum(tickets.map((ticket) => ticket.fixRounds))),
     tickets: tickets.length
   };
-  return { summary, work, tickets, gates: gates(events, closed, now) };
+  return { summary, work, tickets, gates };
 }
 function runsOf({ path, config, events }, spans2, usageOf2, now) {
   const source = { config, spans: spans2.filter((span) => projectOf(span) === path), usageOf: usageOf2, now };
@@ -8133,7 +8090,7 @@ var usageOf = unknownUsage;
 function setUsageSource(source) {
   usageOf = source;
 }
-var spans = (filter) => readSpans(telemetryDbPath(process.env), filter);
+var spans = () => readSpans(telemetryDbPath(process.env));
 var project = async (path) => ({
   path,
   config: await configFile.load(path),
@@ -8142,12 +8099,14 @@ var project = async (path) => ({
 function activate(orca) {
   orca.panels.handle("telemetry.runs", async () => {
     const all = spans();
-    const projects = await Promise.all(projectsOf(all).map((path) => project(path)));
-    return runList(projects, all, usageOf, Date.now());
+    const paths = projectsOf(all);
+    const read2 = await Promise.allSettled(paths.map((path) => project(path)));
+    const projects = read2.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+    const failed = read2.flatMap((result, index) => result.status === "rejected" ? [{ project: paths[index], error: String(result.reason) }] : []);
+    return { ...runList(projects, all, usageOf, Date.now()), failed };
   });
   orca.panels.handle("telemetry.run", async (key) => {
-    const own = spans({ project: key.project, feature: key.feature, runId: key.runId });
-    return runDetail(await project(key.project), key, own, usageOf, Date.now());
+    return runDetail(await project(key.project), key, spans(), usageOf, Date.now());
   });
   orca.events.on("agent.status.changed", () => {
     orca.panels.post("telemetry.changed", {});

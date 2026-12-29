@@ -25,12 +25,13 @@ test('lists Runs, re-reads every 5 s while visible and when the worker says so',
     requests: {
       'telemetry.runs': () => {
         asked++;
-        return { runs: [...runs], projects: [] };
+        return { runs: [...runs], projects: [], failed: [{ project: '/broken', error: 'not a database' }] };
       },
     },
   });
   const view = await mount(panel, { host });
   assert.equal(view.rowsOf({ label: 'Runs' }).length, 1);
+  assert.match(view.summary().join(String.fromCharCode(10)), /Cannot read \/broken: not a database/);
 
   runs.push(run('b'));
   mock.timers.tick(5000);

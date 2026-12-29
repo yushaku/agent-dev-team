@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mock } from 'node:test';
@@ -6,7 +6,7 @@ import { assert, mountWorker, test } from 'orca/testing';
 import { openSqliteStore } from 'team-cli/adapters/sqlite-store';
 import type { EventType, NewEvent } from 'team-cli/domain/events';
 import { appendTelemetry, telemetryDbPath, type Span } from 'telemetry';
-import type { RunDetail, RunSummary, ProjectTotals } from './protocol.ts';
+import type { RunDetail, RunSummary, ProjectFailure, ProjectTotals } from './protocol.ts';
 import type * as Source from './worker.ts';
 
 // The built worker, which the manifest runs: Orca refuses a bare import from the plugin's own sources.
@@ -80,7 +80,7 @@ async function over(steps: Step[], spans: (project: string) => Span[] = (project
     project,
     record,
     detail,
-    list: async () => worker.request<string>('telemetry.runs') as Promise<{ runs: RunSummary[]; projects: ProjectTotals[] }>,
+    list: async () => worker.request<string>('telemetry.runs') as Promise<{ runs: RunSummary[]; projects: ProjectTotals[]; failed: ProjectFailure[] }>,
     /** The one ticket's bars: kind, round, attempt, from, to, verdict, running. */
     bars: async () => (await detail())?.tickets[0]?.dispatches.map((d) => [d.kind, d.round, d.attempt, since(d.startMs), since(d.endMs), d.verdict, d.running]),
     close: async () => {
@@ -245,10 +245,64 @@ void test('usage adds a shared session once and counts every dispatch without it
 
 void test('no telemetry and no such Run answer empty; an agent status change tells the panel', async () => {
   const store = await over([], () => []);
-  assert.deepEqual(await store.list(), { runs: [], projects: [] });
+  assert.deepEqual(await store.list(), { runs: [], projects: [], failed: [] });
   assert.equal(await store.detail(), null);
   await store.worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'done', receivedAt: 1 });
   assert.deepEqual(store.worker.posts, [{ event: 'telemetry.changed', payload: {} }]);
   assert.deepEqual(store.worker.refusals, []);
+  await store.close();
+});
+
+void test('a span that names its project on the resource, and a linked retry without Run facts, enrich list and detail alike', async () => {
+  main.setUsageSource((session) => (session === 's1' ? { tokens: 7, costUsd: 1 } : undefined));
+  const steps = [started, planned, dispatched(4, 't1', 'builder'), reported(9, 't1', 'implemented')];
+  const store = await over(steps, () => []);
+  const bare = (attributes: Span['attributes'], extra: Partial<Span>) => span('', {}, { ...extra, attributes });
+  const batch = {
+    resource: { 'service.name': 'team-cli', 'team.project': store.project },
+    spans: [bare({ 'team.agent': 'claude' }, { traceId: 'trace-t1' }), bare({ 'team.session_id': 's1' }, { links: [{ traceId: 'trace-t1', spanId: '1' }] })],
+  };
+  assert.deepEqual(appendTelemetry(telemetryDbPath(process.env), batch), { ok: true });
+  const usage = { tokens: 7, costUsd: 1, unknown: 0 };
+  assert.deepEqual((await store.list()).runs[0]?.usage, usage);
+  const detail = await store.detail();
+  assert.deepEqual([detail?.run.usage, detail?.tickets[0]?.dispatches[0]?.agent], [usage, 'claude']);
+  await store.close();
+});
+
+for (const voiding of [planned, dispatched(4, 't1', 'builder')]) {
+  void test(`${voiding[1]} ends a gate2 wait; the next opening is a wait of its own`, async () => {
+    const [, type, data] = voiding;
+    const store = await over([started, gate(2, 'gate.opened', 'gate2'), [4, type, data], gate(8, 'gate.opened', 'gate2'), gate(10, 'gate.resolved', 'gate2')]);
+    assert.deepEqual(
+      (await store.detail())?.gates.map((g) => [since(g.startMs), since(g.endMs), g.running]),
+      [
+        [2, 4, false],
+        [8, 10, false],
+      ],
+    );
+    await store.close();
+  });
+}
+
+void test('a planned ticket with no work yet is a ticket with an empty timeline', async () => {
+  const two: Step = [3, 'tickets.planned', { tickets: [{ no: 1 }, { no: 2 }] }];
+  const store = await over([started, two]);
+  assert.equal((await store.list()).runs[0]?.tickets, 2);
+  store.record([dispatched(4, 't1', 'builder')]);
+  const detail = await store.detail();
+  assert.equal(detail?.run.tickets, 2);
+  const waiting = detail.tickets[1];
+  assert.deepEqual([waiting.ticket, waiting.dispatches, waiting.attempts, waiting.workerMs], ['02', [], 0, 0]);
+  await store.close();
+});
+
+void test('a project that cannot be read is named and hides no other', async () => {
+  const store = await over([started], (project) => [span(project, {}), span(join(project, '..', 'broken'), {})]);
+  const broken = join(store.project, '..', 'broken');
+  mkdirSync(join(broken, '.team'), { recursive: true });
+  writeFileSync(join(broken, '.team', 'team.db'), 'not a database');
+  const { runs, failed } = await store.list();
+  assert.deepEqual([runs.map((run) => run.project), failed.map((f) => f.project)], [[store.project], [broken]]);
   await store.close();
 });

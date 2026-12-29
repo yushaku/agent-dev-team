@@ -1,16 +1,18 @@
 // The Runs the store holds, kept fresh while the panel is visible. Charts come on top of the same requests.
 import { atom, plugin, read, set, Stack, Table, Text, type PanelContext } from 'orca';
-import type { RunSummary } from './protocol.ts';
+import type { ProjectFailure, RunSummary } from './protocol.ts';
 
 const REFRESH_MS = 5000;
 
 const runs = atom<RunSummary[] | null>(null);
 const failure = atom('');
+const unreadable = atom<ProjectFailure[]>([]);
 
 async function refresh(): Promise<void> {
   try {
     const answer = await plugin.request('telemetry.runs');
     set(runs, answer.runs);
+    set(unreadable, answer.failed);
     set(failure, '');
   } catch (error) {
     set(failure, error instanceof Error ? error.message : String(error));
@@ -42,6 +44,11 @@ export default function Panel() {
   return (
     <Stack gap="md">
       {error ? <Text tone="danger">{error}</Text> : null}
+      {read(unreadable).map((failed) => (
+        <Text key={failed.project} tone="danger">
+          {`Cannot read ${failed.project}: ${failed.error}`}
+        </Text>
+      ))}
       <Table
         label="Runs"
         loading={list === null && !error}

@@ -72,10 +72,16 @@ export interface ProjectTotals extends Totals {
   runs: number;
 }
 
+/** A checkout whose config or event store could not be read; its Runs are left out. */
+export interface ProjectFailure {
+  project: string;
+  error: string;
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** Newest Run first, at most 100; project totals cover every Run. */
-    'telemetry.runs': { output: { runs: RunSummary[]; projects: ProjectTotals[] } };
+    'telemetry.runs': { output: { runs: RunSummary[]; projects: ProjectTotals[]; failed: ProjectFailure[] } };
     /** null: the store has no such Run. */
     'telemetry.run': { input: RunKey; output: RunDetail | null };
   }

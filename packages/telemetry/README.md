@@ -26,7 +26,7 @@ A span is written once, when it has ended. The same `trace_id` and `span_id` aga
 
 Resource: `service.name` (`team-cli`), `service.version`.
 
-On every span, log and metric point, each one that is known. Reads filter on the first four, so a span without them is invisible to the plugin's views.
+On every span, log and metric point, each one that is known. Reads can filter on the first four. The plugin needs `team.project`, on the record or its resource, and finds a dispatch's spans by trace, link or `team.dispatch_id`.
 
 | Attribute | Type | Value |
 |---|---|---|

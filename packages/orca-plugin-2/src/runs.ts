@@ -2,7 +2,7 @@
 // CLI's own domain; spans (packages/telemetry's contract, its README) only add who ran a dispatch and in which session.
 import { checkRoles, reviewedRole, type ProjectConfig } from 'team-cli/domain/config';
 import { field, type TeamEvent } from 'team-cli/domain/events';
-import { fold, ticketNo } from 'team-cli/domain/state';
+import { gateWaits, ticketHistory, ticketNo } from 'team-cli/domain/state';
 import type { Span } from 'telemetry';
 import type { Bar, Dispatch, Gate, ProjectTotals, RunDetail, RunKey, RunSummary, Ticket, Totals, Usage, UsageTotal } from './protocol.ts';
 
@@ -119,24 +119,6 @@ const totals = (work: Work[], fixRounds: number): Totals => ({
   usage: usageTotal(work),
 });
 
-/** By gate name: each opening waits for that gate's own answer, else for the Run to close. */
-function gates(events: TeamEvent[], closed: TeamEvent | undefined, now: number): Gate[] {
-  const open = new Map<string, TeamEvent>();
-  const answered: Gate[] = [];
-  for (const event of events) {
-    const gate = field(event, 'gate');
-    const opened = open.get(gate);
-    if (event.type === 'gate.opened' && !opened) {
-      open.set(gate, event);
-    } else if (event.type === 'gate.resolved' && opened) {
-      answered.push({ gate, ...barOf(opened, event, now) });
-      open.delete(gate);
-    }
-  }
-  const waiting = [...open].map(([gate, opened]) => ({ gate, ...barOf(opened, closed, now) }));
-  return [...answered, ...waiting].sort((a, b) => a.startMs - b.startMs);
-}
-
 interface Run {
   summary: RunSummary;
   work: Work[];
@@ -148,21 +130,17 @@ interface Run {
 function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: Source): Run {
   const { config, now } = source;
   const { feature, runId } = started;
-  const state = fold(feature, events, checkRoles(config));
   const closed = events.find((event) => event.type === 'run.closed');
   const work = dispatches(events, closed, source);
-  const tickets = [...new Set(work.map((w) => w.ticket))]
-    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-    .map((ticket) => {
-      const own = work.filter((w) => w.ticket === ticket);
-      // A ticket a later plan dropped is no longer in the state; its dispatches still say its rounds.
-      const round = state.tickets.find(({ no }) => no === ticket)?.round ?? Math.max(...own.map((w) => w.round));
-      return {
-        ticket,
-        ...totals(own, round - 1),
-        dispatches: own.map(({ ticket: _ticket, sessionId: _session, ...dispatch }) => dispatch),
-      };
-    });
+  const tickets = ticketHistory(events, checkRoles(config)).map(({ no, round }) => {
+    const own = work.filter((w) => w.ticket === no);
+    return {
+      ticket: no,
+      ...totals(own, round - 1),
+      dispatches: own.map(({ ticket: _ticket, sessionId: _session, ...dispatch }) => dispatch),
+    };
+  });
+  const gates = gateWaits(events).map(({ gate, opened, ended }) => ({ gate, ...barOf(opened, ended, now) }));
   const summary = {
     project: path,
     feature,
@@ -171,7 +149,7 @@ function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: So
     ...totals(work, sum(tickets.map((ticket) => ticket.fixRounds))),
     tickets: tickets.length,
   };
-  return { summary, work, tickets, gates: gates(events, closed, now) };
+  return { summary, work, tickets, gates };
 }
 
 function runsOf({ path, config, events }: Project, spans: StoredSpan[], usageOf: UsageOf, now: number): Run[] {
