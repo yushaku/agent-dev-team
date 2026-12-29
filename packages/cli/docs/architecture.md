@@ -1,0 +1,118 @@
+# Kiến trúc
+
+Hai pattern chính:
+- **Functional core / imperative shell**: logic quyết định là hàm thuần; I/O nằm ở rìa.
+- **Ports & adapters (hexagonal)**: phần lõi chỉ biết interface; adapter thật được chọn ở `main.ts`.
+
+## Các lớp
+
+```mermaid
+flowchart TB
+    subgraph Shell["shell/: nhận lệnh, in kết quả"]
+        S1["app.ts: parse argv"] --> S2["context.ts: cwd → worktree → feature → Run"]
+        S3["pipeline.ts"]
+        S4["executor.ts"]
+    end
+    subgraph UC["usecases/: một file mỗi lệnh"]
+        U1["decide(snapshot, input) → Decision"]
+    end
+    subgraph Domain["domain/: thuần, không I/O"]
+        D1["fold(events) → RunState"]
+        D2["evaluate(policies) → warn / deny"]
+        D3["nextStep(state)"]
+    end
+    subgraph Ports["ports/: interface"]
+        P1["EventStore, Orca, Git, ConfigSource,<br/>Tracker, HookRunner, Telemetry"]
+    end
+    subgraph Adapters["adapters/: hiện thực"]
+        A1["sqlite-store, orca-cli, git-cli,<br/>config-file, integrations, telemetry-noop"]
+    end
+    Main["main.ts: composition root"] --> Shell
+    Main --> Adapters
+    Shell --> UC --> Domain
+    Shell --> Ports
+    Adapters --> Ports
+```
+
+| Lớp | Được import | Lý do |
+|---|---|---|
+| `domain/` | không gì cả | Đọc, sửa và test mà không cần Orca hay Git |
+| `usecases/` | `domain` | Use case là hàm thuần; không use case nào import use case khác |
+| `ports/` | `domain` | Interface dùng type của domain |
+| `adapters/` | `ports`, `domain` | Hiện thực port |
+| `shell/` | `usecases`, `ports`, `domain` | Điều phối; không biết adapter nào là thật |
+| `main.ts` | tất cả | Nơi duy nhất ghép adapter thật vào port |
+
+`eslint.config.mjs` ép bảng này (`boundaries/dependencies`), và cấm `node:*`, `@stricli/*`, `process` trong `domain/` và `usecases/`. Khi một boundary chặn thiết kế đúng, sửa boundary cùng `../README.md` trong cùng một commit.
+
+## Một lệnh chạy qua các lớp
+
+Mọi lệnh ghi đi qua đúng một đường là `runCommand` trong `shell/pipeline.ts`. Lệnh đọc đi qua `runQuery`.
+
+```mermaid
+sequenceDiagram
+    actor O as Orchestrator
+    participant Sh as shell/app.ts
+    participant Ctx as shell/context.ts
+    participant Orca
+    participant DB as EventStore (SQLite)
+    participant Dom as domain + usecase
+    participant Ex as shell/executor.ts
+
+    O->>Sh: team gate open gate1 --material spec.md
+    Sh->>Ctx: resolveContext()
+    Ctx->>Orca: runFor(worktree) (adapter tự run-use nếu cần)
+    Ctx-->>Sh: {worktree, storePath, branch, feature, runId}
+    Sh->>DB: BEGIN IMMEDIATE
+    Sh->>DB: read(feature) → events
+    Sh->>Orca: tasks(runId)
+    Sh->>Dom: fold → Snapshot
+    Sh->>Dom: evaluate(policies)
+    alt deny và không override
+        Sh-->>O: refuse + cách sửa (exit 1)
+    else
+        Sh->>Dom: decide(snapshot, input) → Plan
+        Sh->>Ex: applyEffects(Plan.effects)
+        Ex->>Orca: ensureTask / dispatch (idempotent theo key)
+        Sh->>DB: append(events) rồi COMMIT
+        Sh->>Ex: notify hooks (sau commit)
+        Sh-->>O: warnings + "next: …"
+    end
+```
+
+Các điểm cần giữ:
+- **Không có bước bind.** Context được tính lại ở mỗi lệnh. Session mới chỉ cần gõ lệnh.
+- **Một transaction cho mỗi lệnh.** Hai builder cùng `submit` một lúc thì xếp hàng (`busy_timeout`), không ghi đè lên nhau.
+- **Hook chạy sau commit.** Hook lỗi chỉ được báo ra, không rollback lệnh.
+
+## Plan và effect
+
+`decide` không gọi I/O. Nó trả về `Decision`:
+
+```mermaid
+flowchart LR
+    D["decide(snapshot, input)"] --> P{"Decision"}
+    P -- "plan" --> E["effects: Effect[]<br/>git.ensureBranch, orca.ensureTask, orca.dispatch"]
+    P -- "plan" --> V["events: NewEvent[]"]
+    P -- "refusal" --> R["message + fix"]
+    E --> X["executor: chạy lần lượt;<br/>effect sau dùng key của effect trước"]
+```
+
+Mỗi effect có `key` mô tả thứ nó tạo, ví dụ `task:<feature>:<ticket>:<role>:<round>`. Adapter dùng lại thứ đã tồn tại có cùng key. Vì vậy chạy lại sau lỗi là an toàn, và `init --branch` dùng lại branch có sẵn thay vì tạo `-2`.
+
+Chỗ mơ hồ được giải bằng quy tắc có thứ tự, không refuse. Ví dụ tier: `--tier`, rồi tier mặc định của role trong config, rồi tier đầu tiên của catalog. Lệnh in ra lựa chọn đã dùng.
+
+## Bố cục
+
+```
+packages/cli/
+  main.ts       composition root
+  domain/       events, upcast, state (fold), policy, plan, next, config, snapshot, use-case
+  usecases/     gate-open.ts (mẫu lệnh ghi), status.ts (mẫu lệnh đọc)
+  ports/        event-store, orca, git, config-source, integrations, telemetry
+  adapters/     sqlite-store, orca-cli, git-cli, config-file, integrations, telemetry-noop, env, exec
+  shell/        app, context, pipeline, executor, deps
+  docs/         tài liệu này
+```
+
+Thêm một lệnh: xem mục "Adding a command" trong `../README.md`.
