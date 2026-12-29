@@ -25,7 +25,7 @@ flowchart TB
         P1["EventStore, Orca, Git, ConfigSource,<br/>Tracker, HookRunner, Telemetry"]
     end
     subgraph Adapters["adapters/: hiện thực"]
-        A1["sqlite-store, orca-cli, git-cli,<br/>config-file, integrations, telemetry-noop"]
+        A1["sqlite-store, orca-cli, git-cli,<br/>config-file, integrations, telemetry-sqlite / noop"]
     end
     Main["main.ts: composition root"] --> Shell
     Main --> Adapters
@@ -121,8 +121,8 @@ packages/cli/
   domain/       events, upcast, state (fold), policy, plan, next, config, pick-alias, snapshot, use-case
   usecases/     gate-open.ts (mẫu lệnh ghi), status.ts (mẫu lệnh đọc)
   ports/        event-store, orca, git, config-source, integrations, telemetry
-  adapters/     sqlite-store, orca-cli, git-cli, config-file, integrations, telemetry-noop, env, exec
-  shell/        app, context, pipeline, delivery, executor, deps
+  adapters/     sqlite-store, orca-cli, git-cli, config-file, integrations, telemetry-sqlite, telemetry-noop, env, exec
+  shell/        app, context, pipeline, delivery, executor, observe, instrument, deps
   docs/         tài liệu này
 ```
 

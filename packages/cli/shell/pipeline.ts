@@ -21,6 +21,7 @@ import type { Deps } from './deps.ts';
 import { applyAfter, applyEffects, notify, traced } from './executor.ts';
 import { inboxConfig, withInboxStore } from './inbox-store.ts';
 import { integrateDue } from './integrate.ts';
+import { complain, inputFacts, observe, refused } from './observe.ts';
 
 export type RunOptions = {
   readonly feature?: string;
@@ -47,12 +48,23 @@ async function withSnapshot<T>(
   work: (loaded: Loaded) => Promise<T>,
 ): Promise<T> {
   const place = await resolvePlace(deps);
+  deps.telemetry.set({ 'team.project': place.mainCheckout });
   const store = deps.openStore(place.storePath);
   try {
     const context = { ...place, feature: resolveFeature(deps, store, place.branch, feature) };
+    deps.telemetry.set({ 'team.feature': context.feature });
+    // Before Orca is asked: a command that fails there is still found by its Run.
+    setRun(deps, store.read(context.feature));
     return await work(await load(deps, context, store, readsChanges));
   } finally {
     store.close();
+  }
+}
+
+function setRun(deps: Deps, events: readonly TeamEvent[]): void {
+  const started = events.find(({ type }) => type === 'run.started');
+  if (started) {
+    deps.telemetry.set({ 'team.run_id': started.runId });
   }
 }
 
@@ -73,48 +85,48 @@ async function load(deps: Deps, context: Context, store: EventStore, readsChange
 export type FeatureView<View> = { readonly feature: string; readonly runId: string } & ({ readonly view: View } | { readonly error: string });
 
 /** The query on every open Run, oldest first. A Run that cannot be read is reported in its place, the others still answer. */
-export function runQueryAll<View>(deps: Deps, name: string, query: (snapshot: Snapshot) => View): Promise<readonly FeatureView<View>[]> {
-  return deps.telemetry.span(`team.${name}`, {}, async () => {
-    const place: Place = await resolvePlace(deps);
-    const store = deps.openStore(place.storePath);
-    try {
-      const open = store.runs().filter(({ closed }) => !closed);
-      return await Promise.all(
-        open.map(async ({ feature, runId }): Promise<FeatureView<View>> => {
-          try {
-            const { snapshot } = await load(deps, { ...place, feature }, store, false);
-            return { feature, runId, view: query(snapshot) };
-          } catch (error) {
-            return { feature, runId, error: (error as Error).message.replaceAll(/\s+/g, ' ') };
-          }
-        }),
-      );
-    } finally {
-      store.close();
-    }
-  });
+export async function runQueryAll<View>(deps: Deps, query: (snapshot: Snapshot) => View): Promise<readonly FeatureView<View>[]> {
+  const place: Place = await resolvePlace(deps);
+  deps.telemetry.set({ 'team.project': place.mainCheckout });
+  const store = deps.openStore(place.storePath);
+  try {
+    const open = store.runs().filter(({ closed }) => !closed);
+    return await Promise.all(
+      open.map(async ({ feature, runId }): Promise<FeatureView<View>> => {
+        try {
+          const { snapshot } = await load(deps, { ...place, feature }, store, false);
+          return { feature, runId, view: query(snapshot) };
+        } catch (error) {
+          return { feature, runId, error: (error as Error).message.replaceAll(/\s+/g, ' ') };
+        }
+      }),
+    );
+  } finally {
+    store.close();
+  }
 }
 
-export function runQuery<View>(deps: Deps, name: string, query: (snapshot: Snapshot) => View, options: RunOptions): Promise<View> {
-  return deps.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps, { feature: options.feature }, ({ snapshot }) => Promise.resolve(query(snapshot))));
+export function runQuery<View>(deps: Deps, query: (snapshot: Snapshot) => View, options: RunOptions): Promise<View> {
+  return withSnapshot(deps, { feature: options.feature }, ({ snapshot }) => Promise.resolve(query(snapshot)));
 }
 
 /** The events of one feature, or of every one with a Run. They are all a caller needs: Orca is not asked. */
-export function readEvents(deps: Deps, name: string, { feature, all }: { feature?: string; all?: boolean }): Promise<readonly TeamEvent[] | number> {
-  return deps.telemetry.span(`team.${name}`, {}, async () => {
-    const place: Place = await resolvePlace(deps);
-    const store = deps.openStore(place.storePath);
-    try {
-      if (all) {
-        return store.runs().flatMap((run) => store.read(run.feature));
-      }
-      const named = resolveFeature(deps, store, place.branch, feature);
-      const events = store.read(named);
-      return events.length > 0 ? events : refused(deps, `feature "${named}" has no Run`, startRun(named));
-    } finally {
-      store.close();
+export async function readEvents(deps: Deps, { feature, all }: { feature?: string; all?: boolean }): Promise<readonly TeamEvent[] | number> {
+  const place: Place = await resolvePlace(deps);
+  deps.telemetry.set({ 'team.project': place.mainCheckout });
+  const store = deps.openStore(place.storePath);
+  try {
+    if (all) {
+      return store.runs().flatMap((run) => store.read(run.feature));
     }
-  });
+    const named = resolveFeature(deps, store, place.branch, feature);
+    deps.telemetry.set({ 'team.feature': named });
+    const events = store.read(named);
+    setRun(deps, events);
+    return events.length > 0 ? events : refused(deps, `feature "${named}" has no Run`, startRun(named));
+  } finally {
+    store.close();
+  }
 }
 
 /** The team repo's inbox, whatever worktree the caller is in. */
@@ -126,92 +138,87 @@ function itemsOf(deps: Deps, store: EventStore): InboxItem[] {
 }
 
 export function readInbox(deps: Deps): Promise<readonly InboxItem[]> {
-  return deps.telemetry.span('team.inbox', {}, () => withInboxStore(deps, (store) => itemsOf(deps, store)));
+  return withInboxStore(deps, (store) => itemsOf(deps, store));
 }
 
 /** A write that belongs to no Run, so no policy and no next list. Exit code: 0 done, 1 refused. */
-export function runInbox(deps: Deps, name: string, decide: (items: readonly InboxItem[]) => Decision): Promise<number> {
-  return deps.telemetry.span(`team.${name}`, {}, async () => {
-    const config = await inboxConfig(deps);
-    const recorded = await withInboxStore(deps, (store) => {
-      const decision = decide(itemsOf(deps, store));
-      if (decision.kind === 'refusal') {
-        return refused(deps, decision.message, decision.fix);
-      }
-      const events = traced(deps, decision.record(new Map()));
-      assertShape(events);
-      return store.append(events).recorded;
-    });
-    if (typeof recorded === 'number') {
-      return recorded;
+export async function runInbox(deps: Deps, decide: (items: readonly InboxItem[]) => Decision): Promise<number> {
+  const config = await inboxConfig(deps);
+  const recorded = await withInboxStore(deps, (store) => {
+    const decision = decide(itemsOf(deps, store));
+    if (decision.kind === 'refusal') {
+      return refused(deps, decision.message, decision.fix);
     }
-    for (const event of recorded) {
-      deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
-    }
-    await notify(deps, { mainCheckout: deps.teamHome }, config, recorded);
-    return 0;
+    const events = traced(deps, decision.record(new Map()));
+    assertShape(events);
+    return store.append(events).recorded;
   });
+  if (typeof recorded === 'number') {
+    return recorded;
+  }
+  for (const event of recorded) {
+    deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
+  }
+  await notify(deps, { mainCheckout: deps.teamHome }, config, recorded);
+  return 0;
 }
 
 /** Exit code: 0 done, 1 refused. */
-export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
+export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
-  return deps.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(
-      deps,
-      { feature: options.feature, readsChanges: useCase.readsChanges },
-      async ({ context, snapshot, orcaView, store }) => {
-        if (!useCase.startsRun && snapshot.state.runId === '-') {
-          return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
-        }
-        if (snapshot.state.closed && !useCase.takesClosedRun) {
-          return refused(deps, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun('<new-feature>'));
-        }
-        const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
-        if (verdict.denied) {
-          return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
-        }
-        const decision = useCase.decide(snapshot, input);
-        if (decision.kind === 'refusal') {
-          return refused(deps, decision.message, decision.fix);
-        }
-        const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
-        const toRecord = traced(deps, [
-          ...decision.record(made),
-          ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
-        ]);
-        assertShape(toRecord);
-        const appended = store.append(toRecord);
-        // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
-        await notify(deps, context, snapshot.config, appended.recorded);
-        const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
-        return {
-          ...appended,
-          ...delivered,
-          recorded: [...appended.recorded, ...delivered.merged],
-          context,
-          snapshot,
-          made,
-          warnings: verdict.warnings,
-          decision,
-        };
-      },
-    );
-    if (typeof outcome === 'number') {
-      return outcome;
+  deps.telemetry.set(inputFacts(input));
+  const outcome = await withSnapshot(deps, { feature: options.feature, readsChanges: useCase.readsChanges }, async ({ context, snapshot, orcaView, store }) => {
+    if (!useCase.startsRun && snapshot.state.runId === '-') {
+      return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
     }
-    printRecorded(deps, outcome);
-    // After the hooks: a rerun repeats these, never the hooks. Also when the step was recorded before: that is what a rerun is for.
-    try {
-      await applyAfter(deps, outcome.decision.after ?? []);
-    } catch (error) {
-      deps.io.err(`team: ${(error as Error).message.replaceAll(/\s+/g, ' ')}; rerun the same team ${useCase.name}\n`);
-      return 1;
+    if (snapshot.state.closed && !useCase.takesClosedRun) {
+      return refused(deps, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun('<new-feature>'));
     }
-    const { next } = outcome.decision;
-    deps.io.out(next === undefined ? outcome.items : `next: ${next}\n`);
-    return 0;
+    const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
+    if (verdict.denied) {
+      const { message, fix, policy } = verdict.denied;
+      return refused(deps, message, `${fix}, or --override ${policy} --because "<why>"`, policy);
+    }
+    const decision = useCase.decide(snapshot, input);
+    if (decision.kind === 'refusal') {
+      return refused(deps, decision.message, decision.fix);
+    }
+    const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
+    const toRecord = traced(deps, [
+      ...decision.record(made),
+      ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
+    ]);
+    assertShape(toRecord);
+    const appended = store.append(toRecord);
+    observe(deps, { ...appended, warnings: verdict.warnings });
+    // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
+    await notify(deps, context, snapshot.config, appended.recorded);
+    const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
+    return {
+      ...appended,
+      ...delivered,
+      recorded: [...appended.recorded, ...delivered.merged],
+      context,
+      snapshot,
+      made,
+      warnings: verdict.warnings,
+      decision,
+    };
   });
+  if (typeof outcome === 'number') {
+    return outcome;
+  }
+  printRecorded(deps, outcome);
+  // After the hooks: a rerun repeats these, never the hooks. Also when the step was recorded before: that is what a rerun is for.
+  try {
+    await applyAfter(deps, outcome.decision.after ?? []);
+  } catch (error) {
+    complain(deps, { message: `${(error as Error).message.replaceAll(/\s+/g, ' ')}; rerun the same team ${useCase.name}` });
+    return 1;
+  }
+  const { next } = outcome.decision;
+  deps.io.out(next === undefined ? outcome.items : `next: ${next}\n`);
+  return 0;
 }
 
 type Delivered = { readonly merged: readonly TeamEvent[]; readonly items: string };
@@ -227,14 +234,10 @@ async function deliver(deps: Deps, run: Parameters<typeof integrateDue>[1]): Pro
     const delivery = await deliveryOf(deps.git, context, events, after, false);
     return { merged, items: itemLines(nextSteps(after, config.maxAgents, delivery)) };
   } catch (error) {
-    deps.io.err(`team: recorded, but Git could not be read after it: ${(error as Error).message.replaceAll(/\s+/g, ' ')}\n  fix: team next\n`);
+    const why = (error as Error).message.replaceAll(/\s+/g, ' ');
+    complain(deps, { message: `recorded, but Git could not be read after it: ${why}`, fix: 'team next' });
     return { merged, items: 'next: team next\n' };
   }
-}
-
-export function refused(deps: Deps, message: string, fix: string): number {
-  deps.io.err(`team: ${message}\n  fix: ${fix}\n`);
-  return 1;
 }
 
 const overrideEvent = (context: Context, runId: string, command: string, policy: string, because: string): NewEvent => ({
@@ -249,8 +252,11 @@ const overrideEvent = (context: Context, runId: string, command: string, policy:
 type Done = Appended & { readonly made: Made; readonly warnings: readonly Warning[]; readonly decision: Extract<Decision, { kind: 'plan' }> };
 
 function printRecorded(deps: Deps, { warnings, recorded, existing, made, decision }: Done): void {
+  deps.telemetry.set({
+    ...(warnings.length > 0 && { 'team.policy_ids': warnings.map(({ policy }) => policy), 'team.warning': warnings.map(({ message }) => message) }),
+  });
   for (const warning of warnings) {
-    deps.io.err(`team: warning [${warning.policy}] ${warning.message}\n  fix: ${warning.fix}\n`);
+    complain(deps, { ...warning, severity: 'warn' });
   }
   for (const event of recorded) {
     deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
@@ -264,7 +270,8 @@ function printRecorded(deps: Deps, { warnings, recorded, existing, made, decisio
   // Another call recorded the step while this one's effects ran.
   const stray = [...made].filter(([key]) => !isGitKey(key)).map(([, id]) => id);
   if (existing.length > 0 && stray.length > 0) {
-    deps.io.err(`team: another call did this step first; what this one made is not recorded: ${stray.join(', ')}\n  fix: stop it in Orca\n`);
+    const message = `another call did this step first; what this one made is not recorded: ${stray.join(', ')}`;
+    complain(deps, { message, fix: 'stop it in Orca', severity: 'warn' });
   }
   for (const note of existing.length > 0 ? [] : (decision.notes ?? [])) {
     deps.io.out(`${note}\n`);

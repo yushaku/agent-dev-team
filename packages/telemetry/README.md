@@ -4,6 +4,7 @@ The SQLite store the `team` CLI writes and the Orca plugin reads, one file per m
 
 - `appendTelemetry(path, batch)` writes a whole batch or nothing and returns the error: telemetry never fails a command.
 - `readSpans`, `readLogs`, `readMetricPoints` take a time range and the team facts; they throw on a database they cannot read.
+- `sessionUsage(ledgerHome, { agent, sessionId, fromNs?, toNs? })` is a session's tokens and cost (subagents included) from the agent history ledger (`ledgerHomePath(env)`); undefined is unknown. Pass the dispatch's window when one session served several. It reads what the dashboard's query worker has projected, so it is unknown or stale while none runs. The ledger does not say how long a Claude cache write lives, so the cost of usage with one is unknown.
 - `priceOf(model)` is the price table (`src/prices.ts`); undefined is unknown, never zero. It takes a bare id, a listed dated snapshot, or `anthropic/`, `openai/`, `openai-codex/` in front of that vendor's id.
 
 Times are `bigint` nanoseconds since the Unix epoch (`BigInt(Date.now()) * 1_000_000n`); they are not JSON-serializable.
@@ -24,7 +25,7 @@ A span is written once, when it has ended. The same `trace_id` and `span_id` aga
 
 ## Attribute names
 
-Resource: `service.name` (`team-cli`), `service.version`.
+Resource: `service.name` (`team-cli`) and, when the command found its project, `team.project`. `service.version` is absent: `team-cli` has no release version.
 
 On every span, log and metric point, each one that is known. Reads can filter on the first four. The plugin needs `team.project`, on the record or its resource, and finds a dispatch's spans by trace, link or `team.dispatch_id`.
 
@@ -46,6 +47,20 @@ On every span, log and metric point, each one that is known. Reads can filter on
 | `team.warning` | string[] | the warning messages |
 | `team.task_id` | string | Orca Task |
 | `team.dispatch_id` | string | Orca Dispatch |
-| `team.session_id` | string | the worker's provider session id, which joins usage from the plugin's ledger |
+| `team.session_id` | string | the worker's provider session id, which joins usage from the plugin's ledger; on `team submit` |
+| `team.fix` | string | on a log: how to get past the refusal, warning or error |
+| `team.command` | string | on `team.command.duration_ms`: the command, e.g. `gate open` |
 
-Span name: `team <command>`. A `team submit` span links to its dispatch's span.
+Span name: `team <command>`, the root of the command's trace; its children are `orca <method>`, `git <method>`, `store append` and `hook <method>`, with the same facts. The root's span id is the last 16 hex digits of the trace id, so a `team submit` span links to its dispatch's from the trace id alone.
+
+## Metrics
+
+| Name | Kind | Counts |
+|---|---|---|
+| `team.dispatches` | counter | Tasks dispatched |
+| `team.attempts` | counter | dispatches that retry (`team.attempt` > 1) |
+| `team.fix_rounds` | counter | the builder's first dispatch of a round after the first |
+| `team.reports` | counter | reports, by `team.verdict` |
+| `team.refusals` | counter | refusals, by policy or command |
+| `team.overrides` | counter | overridden policies |
+| `team.command.duration_ms` | histogram | one per command |
