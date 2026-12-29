@@ -40,6 +40,9 @@ const checked = (role: string, verdict: string, ticket: string, round = 1): Step
 const decideFor = (ticket: string, role: string, verdict: string) =>
   `decide on ticket ${ticket} (${role}: ${verdict}): send back (team dispatch ${role} --ticket ${ticket}), re-scope (${openGate1}) or ask the PO`;
 
+const decideBusy = (ticket: string, role: string, verdict: string) =>
+  `decide on ticket ${ticket} (${role}: ${verdict}): re-scope (${openGate1}) or ask the PO; the worktree is busy, send back later`;
+
 const run = (...steps: Step[]) =>
   fold(
     'f',
@@ -235,6 +238,17 @@ void test('every actionable ticket is listed: judgement, then fix, review, build
     { kind: 'review', line: review('02'), ticket: '02', role: 'reviewer' },
     { kind: 'build', line: build('01'), ticket: '01', role: 'builder' },
   ]);
-  // One worker worktree: nothing else can start until the Task out reports.
-  assert.deepEqual(nextSteps(run(...steps, sent('builder', '01'))), []);
+  // One worker worktree: nothing else can start until the Task out reports, but the decision can be taken.
+  expectStep([...steps, sent('builder', '01')], 'building', decideBusy('04', 'builder', 'blocked'));
+  // A ticket already sent back is no longer to decide.
+  expectStep([...steps, sent('builder', '04', 1, 2)], 'building', endTurn);
+});
+
+void test('while a Task is out, a rejected gate2 can still be decided', () => {
+  const steps = [...approved, ...passed('01'), sent('builder', '02'), opened('gate2'), resolved('gate2', false)];
+  expectStep(
+    steps,
+    'building',
+    "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); the worktree is busy, dispatch fixes later",
+  );
 });

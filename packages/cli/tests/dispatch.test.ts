@@ -250,9 +250,22 @@ void test('one-task-per-worktree still sees the worker of a ticket the new plan 
   onPlan(async (run) => {
     await run.dispatch('builder', '01');
     await approvePlan(run.team, newTicket);
+    assert.equal((await run.team('next')).out, 'nothing to do; end the turn\n');
     assert.match((await run.dispatch('builder', '03')).err, /still has task_1 \(ticket 01, builder\)/);
     await run.report('partial');
+    assert.equal((await run.team('next')).out, 'team dispatch builder --ticket 03\n');
     assert.equal((await run.dispatch('builder', '03')).code, 0);
+  }));
+
+void test('the wake loop: with two ready tickets, one dispatch empties the list until its report', () =>
+  onPlan(async (run) => {
+    await approvePlan(run.team, './t/01-api.md', '/abs/02-ui.md');
+    const next = async () => (await run.team('next')).out;
+    assert.equal(await next(), 'team dispatch builder --ticket 01\nteam dispatch builder --ticket 02\n');
+    assert.match((await run.dispatch('builder', '01')).out, /\nnothing to do; end the turn\n$/);
+    assert.equal(await next(), 'nothing to do; end the turn\n');
+    await run.report('implemented', 'c1');
+    assert.equal(await next(), 'team dispatch reviewer --ticket 01\nteam dispatch builder --ticket 02\n');
   }));
 
 void test('ticket-blocked warns until the blocker passed', () =>

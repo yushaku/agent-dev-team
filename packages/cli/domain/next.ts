@@ -29,16 +29,22 @@ export function nextSteps(state: RunState): readonly Item[] {
   if (state.runId === '-') {
     return [{ kind: 'init', line: startRun(state.feature) }];
   }
-  // The feature has one worker worktree: while a Task is out, its report is the only thing to wait for.
-  if (state.closed || state.tickets.some(({ taskOut }) => taskOut)) {
+  if (state.closed) {
     return [];
   }
+  const items = actionable(state);
+  // The feature has one worker worktree: while a Task is out, only decisions can be taken.
+  return state.taskOut ? items.filter(({ kind }) => kind === 'judgement') : items;
+}
+
+function actionable(state: RunState): readonly Item[] {
   if (state.gates.gate1 !== 'approved') {
     return [gate1Item(state)];
   }
   if (state.gates.gate2 === 'rejected') {
-    const line = `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch(builder, '<no>')}) or re-scope (${openGate1})`;
-    return [{ kind: 'judgement', line }];
+    const rescope = `re-scope (${openGate1})`;
+    const choice = state.taskOut ? `${rescope}; the worktree is busy, dispatch fixes later` : `dispatch fixes (${dispatch(builder, '<no>')}) or ${rescope}`;
+    return [{ kind: 'judgement', line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
   return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state);
 }
@@ -57,24 +63,28 @@ function gate2Item({ gates }: RunState): Item {
   return { kind: 'gate', line: gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>' };
 }
 
-function ticketItems({ tickets, checkRoles }: RunState): readonly Item[] {
+function ticketItems({ tickets, checkRoles, taskOut }: RunState): readonly Item[] {
   const work = openWork(tickets);
   const sendOut = (kind: 'fix' | 'review' | 'build', role: string, list: readonly TicketState[]): Item[] =>
     list.map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
   const items = [
-    ...work.decide.map((ticket) => judgement(ticket)),
+    // A ticket a worker still has was already sent back.
+    ...work.decide.filter((ticket) => !ticket.taskOut).map((ticket) => judgement(ticket, taskOut !== undefined)),
     ...sendOut('fix', builder, work.fix),
     ...sendOut('review', checkRoles[0], work.review),
     ...sendOut('build', builder, work.build),
   ];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  return items.length > 0 ? items : [{ kind: 'judgement', line: stuck }];
+  // A Task that is out may unblock the rest.
+  return items.length > 0 || taskOut ? items : [{ kind: 'judgement', line: stuck }];
 }
 
-function judgement({ no, checks, build, report }: TicketState): Item {
+function judgement({ no, checks, build, report }: TicketState, busy: boolean): Item {
   // The check that did not pass, else the build: a report of another role may have come after either.
   const [role, verdict] =
     Object.entries(checks).find(([, given]) => given !== 'pass') ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? '']);
-  const line = `decide on ticket ${no} (${role}: ${verdict}): send back (${dispatch(role, no)}), re-scope (${openGate1}) or ask the PO`;
+  const others = `re-scope (${openGate1}) or ask the PO`;
+  const choice = busy ? `${others}; the worktree is busy, send back later` : `send back (${dispatch(role, no)}), ${others}`;
+  const line = `decide on ticket ${no} (${role}: ${verdict}): ${choice}`;
   return { kind: 'judgement', line, ticket: no, role, verdict };
 }

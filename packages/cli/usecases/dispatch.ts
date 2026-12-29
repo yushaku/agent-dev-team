@@ -5,39 +5,34 @@ import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
-import { allPass, asksChanges, builder, changesRequested, passed, type Report, type RunState, ticketNo, workerWorktree } from '../domain/state.ts';
+import {
+  allPass,
+  asksChanges,
+  builder,
+  changesRequested,
+  dispatchedType,
+  passed,
+  type Report,
+  type RunState,
+  ticketNo,
+  workerWorktree,
+} from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
 export type DispatchInput = { readonly role: string; readonly ticket: string; readonly catalog?: string; readonly tier?: string };
 
 const implemented = 'implemented';
-const dispatchedType = 'task.dispatched';
 const taskIdField = 'orca_task_id';
 
 const ticketOf = (state: RunState, input: DispatchInput) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
-
-type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string };
-
-/** The Task a worker of the feature still has. The latest dispatch counts too when a new plan dropped its ticket. */
-function taskOutOf({ state, events }: Snapshot): TaskOut | undefined {
-  const ticket = state.tickets.find(({ taskOut }) => taskOut);
-  if (ticket?.taskOut) {
-    return { ...ticket.taskOut, ticket: ticket.no };
-  }
-  const latest = events.findLast(({ type }) => type === dispatchedType);
-  const id = latest && field(latest, taskIdField);
-  return !latest || !id || events.some((event) => event.type === 'report.submitted' && field(event, taskIdField) === id)
-    ? undefined
-    : { id, role: field(latest, 'role'), ticket: field(latest, 'ticket') };
-}
 
 /** The feature has one worker worktree. */
 const oneTaskPerWorktree: Policy<DispatchInput> = {
   id: 'one-task-per-worktree',
   severity: 'deny',
-  check: (snapshot) => {
-    const out = taskOutOf(snapshot);
+  check: ({ state }) => {
+    const out = state.taskOut;
     return out
       ? {
           message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the feature's worktree corrupt it`,

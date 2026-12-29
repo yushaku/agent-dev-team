@@ -51,7 +51,15 @@ type Facts = {
   readonly overrides: readonly string[];
 };
 
-export type RunState = Facts & { readonly stage: Stage };
+type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string };
+
+export type RunState = Facts & {
+  readonly stage: Stage;
+  /** The Task a worker of the feature still has: it occupies the one worker worktree. */
+  readonly taskOut?: TaskOut;
+};
+
+export const dispatchedType = 'task.dispatched';
 
 const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   feature,
@@ -69,7 +77,21 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
 /** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
 export function fold(feature: string, events: readonly TeamEvent[], checkRoles: readonly string[]): RunState {
   const facts = events.reduce(apply, noFacts(feature, checkRoles));
-  return { ...facts, stage: stageOf(facts) };
+  const taskOut = taskOutOf(facts.tickets, events);
+  return { ...facts, ...(taskOut && { taskOut }), stage: stageOf(facts) };
+}
+
+/** The latest dispatch counts too when a new plan dropped its ticket. */
+function taskOutOf(tickets: readonly TicketState[], events: readonly TeamEvent[]): TaskOut | undefined {
+  const ticket = tickets.find(({ taskOut }) => taskOut);
+  if (ticket?.taskOut) {
+    return { ...ticket.taskOut, ticket: ticket.no };
+  }
+  const latest = events.findLast(({ type }) => type === dispatchedType);
+  const id = latest && field(latest, 'orca_task_id');
+  return !latest || !id || events.some((event) => event.type === 'report.submitted' && field(event, 'orca_task_id') === id)
+    ? undefined
+    : { id, role: field(latest, 'role'), ticket: ticketNo(field(latest, 'ticket')) };
 }
 
 function apply(facts: Facts, event: TeamEvent): Facts {
@@ -160,7 +182,7 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
 /** The one worktree the feature's workers run in; undefined when nothing was dispatched. */
 export const workerWorktree = (events: readonly TeamEvent[]): string | undefined =>
   events
-    .filter(({ type }) => type === 'task.dispatched')
+    .filter(({ type }) => type === dispatchedType)
     .map((event) => field(event, 'workspace'))
     .findLast(Boolean);
 

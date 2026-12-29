@@ -10204,6 +10204,7 @@ var close = {
 };
 
 // domain/state.ts
+var dispatchedType = "task.dispatched";
 var noFacts = (feature, checkRoles2) => ({
   feature,
   checkRoles: checkRoles2,
@@ -10218,7 +10219,17 @@ var noFacts = (feature, checkRoles2) => ({
 });
 function fold(feature, events, checkRoles2) {
   const facts = events.reduce(apply, noFacts(feature, checkRoles2));
-  return { ...facts, stage: stageOf(facts) };
+  const taskOut = taskOutOf(facts.tickets, events);
+  return { ...facts, ...taskOut && { taskOut }, stage: stageOf(facts) };
+}
+function taskOutOf(tickets, events) {
+  const ticket = tickets.find(({ taskOut }) => taskOut);
+  if (ticket?.taskOut) {
+    return { ...ticket.taskOut, ticket: ticket.no };
+  }
+  const latest = events.findLast(({ type }) => type === dispatchedType);
+  const id = latest && field(latest, "orca_task_id");
+  return !latest || !id || events.some((event) => event.type === "report.submitted" && field(event, "orca_task_id") === id) ? void 0 : { id, role: field(latest, "role"), ticket: ticketNo(field(latest, "ticket")) };
 }
 function apply(facts, event) {
   switch (event.type) {
@@ -10292,7 +10303,7 @@ function withReport(facts, event) {
     reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
   };
 }
-var workerWorktree = (events) => events.filter(({ type }) => type === "task.dispatched").map((event) => field(event, "workspace")).findLast(Boolean);
+var workerWorktree = (events) => events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")).findLast(Boolean);
 var builder = "builder";
 var changesRequested = "changes requested";
 var allPass = (verdicts2) => Object.keys(verdicts2).length > 0 && Object.values(verdicts2).every((verdict) => verdict === "pass");
@@ -10351,15 +10362,20 @@ function nextSteps(state) {
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
   }
-  if (state.closed || state.tickets.some(({ taskOut }) => taskOut)) {
+  if (state.closed) {
     return [];
   }
+  const items = actionable(state);
+  return state.taskOut ? items.filter(({ kind }) => kind === "judgement") : items;
+}
+function actionable(state) {
   if (state.gates.gate1 !== "approved") {
     return [gate1Item(state)];
   }
   if (state.gates.gate2 === "rejected") {
-    const line = `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch(builder, "<no>")}) or re-scope (${openGate1})`;
-    return [{ kind: "judgement", line }];
+    const rescope = `re-scope (${openGate1})`;
+    const choice = state.taskOut ? `${rescope}; the worktree is busy, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
+    return [{ kind: "judgement", line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
   return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state);
 }
@@ -10375,21 +10391,24 @@ function gate2Item({ gates: gates2 }) {
   }
   return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>" };
 }
-function ticketItems({ tickets, checkRoles: checkRoles2 }) {
+function ticketItems({ tickets, checkRoles: checkRoles2, taskOut }) {
   const work = openWork(tickets);
   const sendOut = (kind, role, list) => list.map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
   const items = [
-    ...work.decide.map((ticket) => judgement(ticket)),
+    // A ticket a worker still has was already sent back.
+    ...work.decide.filter((ticket) => !ticket.taskOut).map((ticket) => judgement(ticket, taskOut !== void 0)),
     ...sendOut("fix", builder, work.fix),
     ...sendOut("review", checkRoles2[0], work.review),
     ...sendOut("build", builder, work.build)
   ];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  return items.length > 0 ? items : [{ kind: "judgement", line: stuck }];
+  return items.length > 0 || taskOut ? items : [{ kind: "judgement", line: stuck }];
 }
-function judgement({ no, checks, build, report }) {
+function judgement({ no, checks, build, report }, busy) {
   const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
-  const line = `decide on ticket ${no} (${role}: ${verdict}): send back (${dispatch(role, no)}), re-scope (${openGate1}) or ask the PO`;
+  const others = `re-scope (${openGate1}) or ask the PO`;
+  const choice = busy ? `${others}; the worktree is busy, send back later` : `send back (${dispatch(role, no)}), ${others}`;
+  const line = `decide on ticket ${no} (${role}: ${verdict}): ${choice}`;
   return { kind: "judgement", line, ticket: no, role, verdict };
 }
 
@@ -10485,23 +10504,13 @@ ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
 
 // usecases/dispatch.ts
 var implemented = "implemented";
-var dispatchedType = "task.dispatched";
 var taskIdField = "orca_task_id";
 var ticketOf = (state, input) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
-function taskOutOf({ state, events }) {
-  const ticket = state.tickets.find(({ taskOut }) => taskOut);
-  if (ticket?.taskOut) {
-    return { ...ticket.taskOut, ticket: ticket.no };
-  }
-  const latest = events.findLast(({ type }) => type === dispatchedType);
-  const id = latest && field(latest, taskIdField);
-  return !latest || !id || events.some((event) => event.type === "report.submitted" && field(event, taskIdField) === id) ? void 0 : { id, role: field(latest, "role"), ticket: field(latest, "ticket") };
-}
 var oneTaskPerWorktree = {
   id: "one-task-per-worktree",
   severity: "deny",
-  check: (snapshot) => {
-    const out = taskOutOf(snapshot);
+  check: ({ state }) => {
+    const out = state.taskOut;
     return out ? {
       message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the feature's worktree corrupt it`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
