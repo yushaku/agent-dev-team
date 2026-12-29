@@ -27,6 +27,7 @@ export type RunOptions = {
 };
 
 type Loaded = { context: Context; snapshot: Snapshot; orcaView: OrcaView; store: EventStore };
+type Place = Awaited<ReturnType<typeof resolvePlace>>;
 
 async function viewOf(orca: Orca, runId: string): Promise<OrcaView> {
   if (runId === '-') {
@@ -47,24 +48,49 @@ async function withSnapshot<T>(
   const store = deps.openStore(place.storePath);
   try {
     const context = { ...place, feature: resolveFeature(deps, store, place.branch, feature) };
-    const config = await deps.config.load(context.mainCheckout);
-    const roles = checkRoles(config);
-    const orcaView = await viewOf(deps.orca, fold(context.feature, store.read(context.feature), roles).runId);
-    // Read after Orca answered: `team submit` records before its Task ends there, so no reported Task looks lost.
-    const events = store.read(context.feature);
-    const state = reconcile(fold(context.feature, events, roles), events, orcaView);
-    const delivery = await deliveryOf(deps.git, context, events, state, readsChanges);
-    const { worktree, mainCheckout, branch } = context;
-    const { teamBin, skillsDir } = deps;
-    return await work({
-      context,
-      snapshot: { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir },
-      orcaView,
-      store,
-    });
+    return await work(await load(deps, context, store, readsChanges));
   } finally {
     store.close();
   }
+}
+
+async function load(deps: Deps, context: Context, store: EventStore, readsChanges: boolean): Promise<Loaded> {
+  const config = await deps.config.load(context.mainCheckout);
+  const roles = checkRoles(config);
+  const orcaView = await viewOf(deps.orca, fold(context.feature, store.read(context.feature), roles).runId);
+  // Read after Orca answered: `team submit` records before its Task ends there, so no reported Task looks lost.
+  const events = store.read(context.feature);
+  const state = reconcile(fold(context.feature, events, roles), events, orcaView);
+  const delivery = await deliveryOf(deps.git, context, events, state, readsChanges);
+  const { worktree, mainCheckout, branch } = context;
+  const { teamBin, skillsDir } = deps;
+  const snapshot = { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir };
+  return { context, snapshot, orcaView, store };
+}
+
+export type FeatureView<View> = { readonly feature: string; readonly runId: string } & ({ readonly view: View } | { readonly error: string });
+
+/** The query on every open Run, oldest first. A Run that cannot be read is reported in its place, the others still answer. */
+export function runQueryAll<View>(deps: Deps, name: string, query: (snapshot: Snapshot) => View): Promise<readonly FeatureView<View>[]> {
+  return deps.telemetry.span(`team.${name}`, {}, async () => {
+    const place: Place = await resolvePlace(deps);
+    const store = deps.openStore(place.storePath);
+    try {
+      const open = store.runs().filter(({ closed }) => !closed);
+      return await Promise.all(
+        open.map(async ({ feature, runId }): Promise<FeatureView<View>> => {
+          try {
+            const { snapshot } = await load(deps, { ...place, feature }, store, false);
+            return { feature, runId, view: query(snapshot) };
+          } catch (error) {
+            return { feature, runId, error: (error as Error).message.replaceAll(/\s+/g, ' ') };
+          }
+        }),
+      );
+    } finally {
+      store.close();
+    }
+  });
 }
 
 export function runQuery<View>(deps: Deps, name: string, query: (snapshot: Snapshot) => View, options: RunOptions): Promise<View> {

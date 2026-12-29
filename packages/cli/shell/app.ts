@@ -8,10 +8,10 @@ import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
 import { integrate } from '../usecases/integrate.ts';
 import { log, logLine } from '../usecases/log.ts';
-import { next } from '../usecases/next.ts';
+import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
-import { runCommand, runQuery } from './pipeline.ts';
+import { refused, runCommand, runQuery, runQueryAll } from './pipeline.ts';
 import { runSubmit, type SubmitFlags } from './submit.ts';
 
 type AppContext = CommandContext & { readonly deps: Deps };
@@ -68,15 +68,40 @@ const statusCommand = buildCommand<QueryFlags, [], AppContext>({
   docs: { brief: 'Stage, gates, Tasks and what team next lists' },
 });
 
-const nextCommand = buildCommand<QueryFlags, [], AppContext>({
+/** Every open Run's items under its own heading; a Run with none is left out. */
+async function nextOfAll(deps: Deps, json: boolean): Promise<number> {
+  const runs = await runQueryAll(deps, 'next', nextNamed);
+  const listed = runs.flatMap((run) => ('view' in run && run.view.length > 0 ? [run] : []));
+  const failed = runs.flatMap((run) => ('error' in run ? [run] : []));
+  for (const { feature, error } of failed) {
+    deps.io.err(`team: feature "${feature}": ${error}\n  fix: team next --feature ${feature}\n`);
+  }
+  if (json) {
+    deps.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}\n`);
+  } else if (listed.length > 0) {
+    deps.io.out(listed.map(({ feature, runId, view }) => `${feature} (${runId}):\n${itemLines(view)}`).join(''));
+  } else if (failed.length === 0) {
+    deps.io.out(itemLines([]));
+  }
+  return failed.length > 0 ? 1 : 0;
+}
+
+const nextCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], AppContext>({
   func(flags) {
     return reported(this, async () => {
+      if (flags.all) {
+        return flags.feature === undefined
+          ? nextOfAll(this.deps, flags.json ?? false)
+          : refused(this.deps, '--all lists every open Run', 'leave out --feature, or --all');
+      }
       const items = await runQuery(this.deps, 'next', next, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(items)}\n` : itemLines(items));
       return 0;
     });
   },
-  parameters: { flags: queryFlags },
+  parameters: {
+    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every open Run; each command names its --feature', optional: true, withNegated: false } },
+  },
   docs: { brief: 'Everything to do now, one command or judgement per line, judgement first' },
 });
 

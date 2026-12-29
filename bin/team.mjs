@@ -10518,11 +10518,12 @@ var close = {
 };
 
 // domain/next.ts
-var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
-var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
-var openGate1 = "team gate open gate1 --material <spec>";
+var cli = (feature) => (command) => feature === void 0 ? `team ${command}` : `team ${command} --feature ${feature}`;
+var resolveGate = (gate, team = cli()) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
+var askPo = (gate, team) => `wait for the PO, then: ${resolveGate(gate, team)}`;
+var openGate1 = (team) => `${team("gate open gate1")} --material <spec>`;
 var startRun = (feature) => `team init ${feature} --objective "<text>"`;
-var dispatch = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
+var dispatch = (team, role, ticket) => team(`dispatch ${role} --ticket ${ticket}`);
 var nothingToDo = "nothing to do; end the turn";
 var itemLines = (items) => items.length > 0 ? items.map(({ line }) => `${line}
 `).join("") : `${nothingToDo}
@@ -10570,45 +10571,45 @@ function slots(state, maxAgents) {
     }
   };
 }
-var endedItems = (tickets, { claim }) => tickets.flatMap(({ no, lost }) => lost ? [{ no, ...lost }] : []).map(({ no, role, status: status2, dispatchId }) => {
+var endedItems = (team, tickets, { claim }) => tickets.flatMap(({ no, lost }) => lost ? [{ no, ...lost }] : []).map(({ no, role, status: status2, dispatchId }) => {
   const busy = claim(no);
-  const retry = busy ? `${busy}, start it again later` : `then: ${dispatch(role, no)}`;
+  const retry = busy ? `${busy}, start it again later` : `then: ${dispatch(team, role, no)}`;
   const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, ${retry}`;
   return { kind: "ended", line, ticket: no, role };
 });
-var integrate = (ticket) => `team integrate --ticket ${ticket}`;
-function obstacleLine(no, obstacle) {
+var integrate = (team, ticket) => team(`integrate --ticket ${ticket}`);
+function obstacleLine(team, no, obstacle) {
   switch (obstacle.on) {
     case "checked-out": {
-      return `ticket ${no} passed but ${obstacle.branch} is checked out at ${obstacle.at}; switch that worktree to another branch, then: ${integrate(no)}`;
+      return `ticket ${no} passed but ${obstacle.branch} is checked out at ${obstacle.at}; switch that worktree to another branch, then: ${integrate(team, no)}`;
     }
     case "no-branch": {
-      return `ticket ${no} passed but ${obstacle.branch} does not exist; restore it, then: ${integrate(no)}`;
+      return `ticket ${no} passed but ${obstacle.branch} does not exist; restore it, then: ${integrate(team, no)}`;
     }
     case "git": {
-      return `ticket ${no} passed but Git cannot merge it (${obstacle.error}); repair its history, then: ${integrate(no)}`;
+      return `ticket ${no} passed but Git cannot merge it (${obstacle.error}); repair its history, then: ${integrate(team, no)}`;
     }
     case "no-commit": {
-      return `ticket ${no} passed but no report names the commit that passed; ${dispatch("reviewer", no)}`;
+      return `ticket ${no} passed but no report names the commit that passed; ${dispatch(team, "reviewer", no)}`;
     }
   }
 }
-function mergeItems(state, delivery, { claim }) {
+function mergeItems(team, state, delivery, { claim }) {
   if (!delivery) {
     return [];
   }
   return dueTickets(state, delivery).flatMap(({ no }) => {
     const step = integration(state, delivery, no);
     if (!("on" in step)) {
-      return [{ kind: "integrate", line: integrate(no), ticket: no }];
+      return [{ kind: "integrate", line: integrate(team, no), ticket: no }];
     }
     if (step.on !== "conflict") {
-      return [{ kind: "integrate", line: obstacleLine(no, step), ticket: no }];
+      return [{ kind: "integrate", line: obstacleLine(team, no, step), ticket: no }];
     }
-    return claim(no) ? [] : [{ kind: "conflict", line: dispatch(builder, no), ticket: no, role: builder }];
+    return claim(no) ? [] : [{ kind: "conflict", line: dispatch(team, builder, no), ticket: no, role: builder }];
   });
 }
-function strayItems(state, delivery, { claim }) {
+function strayItems(team, state, delivery, { claim }) {
   const merging = new Set(dueTickets(state, delivery).map(({ no }) => no));
   return state.tickets.flatMap((ticket) => {
     const { no } = ticket;
@@ -10629,13 +10630,14 @@ function strayItems(state, delivery, { claim }) {
       return [];
     }
     const busy = claim(no);
-    const review = busy ? `${busy}, have them reviewed later` : `have them reviewed (${dispatch(builder, no)})`;
+    const review = busy ? `${busy}, have them reviewed later` : `have them reviewed (${dispatch(team, builder, no)})`;
     const line = `ticket ${no} has commits after the ones that passed, in ${worktree.path}: ${review}, or drop them`;
     return [{ kind: "judgement", line, ticket: no }];
   });
 }
 var sendsOut = /* @__PURE__ */ new Set(["integrate", "conflict", "fix", "review", "build"]);
-function nextSteps(state, maxAgents, delivery) {
+function nextSteps(state, maxAgents, delivery, feature) {
+  const team = cli(feature);
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
   }
@@ -10643,57 +10645,58 @@ function nextSteps(state, maxAgents, delivery) {
     return [];
   }
   const free = slots(state, maxAgents);
-  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets, free)];
-  const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
-  const rest = actionable(state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
+  const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(team, state.tickets, free)];
+  const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate, team) }));
+  const rest = actionable(team, state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === "judgement" || state.tasksOut.length === 0);
   return [...fromOrca, ...allowed, ...waiting];
 }
-function actionable(state, free, delivery) {
+function actionable(team, state, free, delivery) {
   if (state.gates.gate1 !== "approved") {
-    return [gate1Item(state)];
+    return [gate1Item(team, state)];
   }
-  const merges = [...mergeItems(state, delivery, free), ...strayItems(state, delivery, free)];
+  const merges = [...mergeItems(team, state, delivery, free), ...strayItems(team, state, delivery, free)];
   if (state.gates.gate2 === "rejected") {
-    const rescope = `re-scope (${openGate1})`;
-    const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
-    return [...merges, { kind: "judgement", line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
+    const rescope = `re-scope (${openGate1(team)})`;
+    const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(team, builder, "<no>")}) or ${rescope}`;
+    return [...merges, { kind: "judgement", line: `decide on the PO's answer to gate2 (${team("log")}): ${choice}` }];
   }
   if (!state.tickets.every((ticket) => landed(ticket, state.workspaces))) {
-    return [...merges, ...ticketItems(state, free, delivery)];
+    return [...merges, ...ticketItems(team, state, free, delivery)];
   }
-  return dueTickets(state, delivery).length > 0 ? merges : [...merges, gate2Item(state)];
+  return dueTickets(state, delivery).length > 0 ? merges : [...merges, gate2Item(team, state)];
 }
-function gate1Item({ gates: gates2 }) {
+function gate1Item(team, { gates: gates2 }) {
   if (gates2.gate1 === "open") {
-    return { kind: "gate", line: askPo("gate1") };
+    return { kind: "gate", line: askPo("gate1", team) };
   }
-  return { kind: "gate", line: gates2.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1 };
+  const open = openGate1(team);
+  return { kind: "gate", line: gates2.gate1 === "rejected" ? `revise the spec for the PO's answer (${team("log")}), then: ${open}` : open };
 }
-function gate2Item({ gates: gates2 }) {
+function gate2Item(team, { gates: gates2 }) {
   if (gates2.gate2 === "approved") {
-    return { kind: "close", line: "team close" };
+    return { kind: "close", line: team("close") };
   }
-  return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>" };
+  return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2", team) : `${team("gate open gate2")} --material <delivery notes>` };
 }
-function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut, workspaces }, { claim }, delivery) {
+function ticketItems(team, { tickets, checkRoles: checkRoles2, tasksOut, workspaces }, { claim }, delivery) {
   const work = openWork(tickets, workspaces);
   const startable = work.build.filter(({ no, blockedBy }) => Object.hasOwn(workspaces, no) || !blockedBy.some((other) => absent(delivery, other)));
   const sendOut = (kind, role, list) => (
     // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
-    list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
+    list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(team, role, no), ticket: no, role }))
   );
   const sent = [...sendOut("fix", builder, work.fix), ...sendOut("review", checkRoles2[0], work.review), ...sendOut("build", builder, startable)];
-  const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, claim(ticket.no)));
+  const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(team, ticket, claim(ticket.no)));
   const items = [...decide, ...sent];
-  const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+  const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1(team)}) or ask the PO`;
   const moving = tasksOut.length > 0 || tickets.some((ticket) => ticket.lost ?? (unmerged(ticket, workspaces) || absent(delivery, ticket.no)));
   return items.length > 0 || moving ? items : [{ kind: "judgement", line: stuck }];
 }
-function judgement({ no, checks, build, report }, busy) {
+function judgement(team, { no, checks, build, report }, busy) {
   const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
-  const others = `re-scope (${openGate1}) or ask the PO`;
-  const choice = busy ? `${others}; ${busy}, send back later` : `send back (${dispatch(role, no)}), ${others}`;
+  const others = `re-scope (${openGate1(team)}) or ask the PO`;
+  const choice = busy ? `${others}; ${busy}, send back later` : `send back (${dispatch(team, role, no)}), ${others}`;
   const line = `decide on ticket ${no} (${role}: ${verdict}): ${choice}`;
   return { kind: "judgement", line, ticket: no, role, verdict };
 }
@@ -11177,6 +11180,7 @@ var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.
 
 // usecases/next.ts
 var next = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery);
+var nextNamed = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery, state.feature);
 
 // usecases/status.ts
 var status = ({ state, tasks, config, delivery }) => ({
@@ -11525,23 +11529,43 @@ async function withSnapshot(deps2, { feature, readsChanges = false }, work) {
   const store = deps2.openStore(place.storePath);
   try {
     const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
-    const config = await deps2.config.load(context.mainCheckout);
-    const roles = checkRoles(config);
-    const orcaView = await viewOf(deps2.orca, fold(context.feature, store.read(context.feature), roles).runId);
-    const events = store.read(context.feature);
-    const state = reconcile(fold(context.feature, events, roles), events, orcaView);
-    const delivery = await deliveryOf(deps2.git, context, events, state, readsChanges);
-    const { worktree, mainCheckout, branch } = context;
-    const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
-    return await work({
-      context,
-      snapshot: { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 },
-      orcaView,
-      store
-    });
+    return await work(await load(deps2, context, store, readsChanges));
   } finally {
     store.close();
   }
+}
+async function load(deps2, context, store, readsChanges) {
+  const config = await deps2.config.load(context.mainCheckout);
+  const roles = checkRoles(config);
+  const orcaView = await viewOf(deps2.orca, fold(context.feature, store.read(context.feature), roles).runId);
+  const events = store.read(context.feature);
+  const state = reconcile(fold(context.feature, events, roles), events, orcaView);
+  const delivery = await deliveryOf(deps2.git, context, events, state, readsChanges);
+  const { worktree, mainCheckout, branch } = context;
+  const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
+  const snapshot = { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 };
+  return { context, snapshot, orcaView, store };
+}
+function runQueryAll(deps2, name, query) {
+  return deps2.telemetry.span(`team.${name}`, {}, async () => {
+    const place = await resolvePlace(deps2);
+    const store = deps2.openStore(place.storePath);
+    try {
+      const open = store.runs().filter(({ closed }) => !closed);
+      return await Promise.all(
+        open.map(async ({ feature, runId }) => {
+          try {
+            const { snapshot } = await load(deps2, { ...place, feature }, store, false);
+            return { feature, runId, view: query(snapshot) };
+          } catch (error) {
+            return { feature, runId, error: error.message.replaceAll(/\s+/g, " ") };
+          }
+        })
+      );
+    } finally {
+      store.close();
+    }
+  });
 }
 function runQuery(deps2, name, query, options2) {
   return deps2.telemetry.span(`team.${name}`, {}, () => withSnapshot(deps2, { feature: options2.feature }, ({ snapshot }) => Promise.resolve(query(snapshot))));
@@ -11790,16 +11814,41 @@ ${itemLines(view.next)}`);
   parameters: { flags: queryFlags },
   docs: { brief: "Stage, gates, Tasks and what team next lists" }
 });
+async function nextOfAll(deps2, json) {
+  const runs = await runQueryAll(deps2, "next", nextNamed);
+  const listed = runs.flatMap((run3) => "view" in run3 && run3.view.length > 0 ? [run3] : []);
+  const failed = runs.flatMap((run3) => "error" in run3 ? [run3] : []);
+  for (const { feature, error } of failed) {
+    deps2.io.err(`team: feature "${feature}": ${error}
+  fix: team next --feature ${feature}
+`);
+  }
+  if (json) {
+    deps2.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}
+`);
+  } else if (listed.length > 0) {
+    deps2.io.out(listed.map(({ feature, runId, view }) => `${feature} (${runId}):
+${itemLines(view)}`).join(""));
+  } else if (failed.length === 0) {
+    deps2.io.out(itemLines([]));
+  }
+  return failed.length > 0 ? 1 : 0;
+}
 var nextCommand = buildCommand({
   func(flags) {
     return reported(this, async () => {
+      if (flags.all) {
+        return flags.feature === void 0 ? nextOfAll(this.deps, flags.json ?? false) : refused(this.deps, "--all lists every open Run", "leave out --feature, or --all");
+      }
       const items = await runQuery(this.deps, "next", next, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(items)}
 ` : itemLines(items));
       return 0;
     });
   },
-  parameters: { flags: queryFlags },
+  parameters: {
+    flags: { ...queryFlags, all: { kind: "boolean", brief: "Every open Run; each command names its --feature", optional: true, withNegated: false } }
+  },
   docs: { brief: "Everything to do now, one command or judgement per line, judgement first" }
 });
 var logCommand = buildCommand({
