@@ -1,0 +1,24 @@
+// Domain events: the only record `team` owns. Rows are appended, never changed.
+// A new shape of an event bumps its `v` and adds an upcaster in upcast.ts.
+export type EventType = 'run.started' | 'gate.opened' | 'gate.resolved' | 'task.dispatched' | 'report.submitted' | 'policy.overridden' | 'run.closed';
+
+export type Actor = 'orchestrator' | 'worker' | 'po';
+
+/** An event a use case asks to record; the store adds `seq` and `at`. */
+export type NewEvent = {
+  readonly type: EventType;
+  readonly v: number;
+  readonly feature: string;
+  readonly runId: string;
+  readonly actor: Actor;
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly traceId?: string;
+};
+
+export type TeamEvent = NewEvent & { readonly seq: number; readonly at: string };
+
+/** A string field of `data`, '' when absent. */
+export const field = (event: NewEvent, key: string): string => {
+  const value = event.data[key];
+  return typeof value === 'string' ? value : '';
+};

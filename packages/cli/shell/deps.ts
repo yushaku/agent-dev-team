@@ -1,0 +1,22 @@
+// The ports the shell runs on. main.ts builds the real ones; tests pass fakes.
+import type { ConfigSource } from '../ports/config-source.ts';
+import type { EventStore } from '../ports/event-store.ts';
+import type { Git } from '../ports/git.ts';
+import type { HookRunner, Tracker } from '../ports/integrations.ts';
+import type { Orca } from '../ports/orca.ts';
+import type { Telemetry } from '../ports/telemetry.ts';
+
+type Output = { readonly out: (text: string) => void; readonly err: (text: string) => void };
+
+export type Deps = {
+  readonly cwd: string;
+  readonly featureFromEnv: string | undefined;
+  readonly git: Git;
+  readonly orca: Orca;
+  readonly config: ConfigSource;
+  readonly telemetry: Telemetry;
+  readonly tracker: Tracker;
+  readonly hooks: (worktree: string) => HookRunner;
+  readonly openStore: (path: string) => EventStore;
+  readonly io: Output;
+};

@@ -1,0 +1,34 @@
+# team CLI
+
+`bin/team` runs `bin/team.mjs`, the esbuild bundle of `main.ts` (`pnpm --dir packages/cli bundle`). `pnpm --dir packages/cli check` runs every check. The design and its reasons: `docs/`.
+
+## Layers
+
+| Layer | Holds | Imports |
+|---|---|---|
+| `domain/` | events, `fold` → `RunState`, policies, `Decision`, next step | nothing |
+| `usecases/` | one file per command: `UseCase` (pure `decide`) or a query | `domain` |
+| `ports/` | interfaces for Orca, git, event store, config, tracker, hooks, telemetry | `domain` |
+| `adapters/` | the real ports: SQLite, CLIs, scripts; `env.ts` is the only reader of `process.env` | `ports`, `domain` |
+| `shell/` | argv (`app.ts`), context, `pipeline.ts`, executor | `usecases`, `ports`, `domain` |
+| `main.ts` | composition root: picks the adapters | all |
+
+`eslint.config.mjs` enforces the table, and keeps `domain` and `usecases` free of `node:*` and `process`. A use case never imports another use case.
+
+## Rules the design rests on
+
+- **One owner per fact.** Orca owns Runs, Tasks and Dispatches: read them through `ports/orca.ts` on every call, store no copy. `team` owns gates, PO answers, ticket↔Task, verdicts and overrides as events.
+- **Events are append-only** (SQLite triggers refuse UPDATE and DELETE). A new shape bumps `v` and adds an upcaster in `domain/upcast.ts`; old rows stay readable forever. The `event` table is the contract a rewrite keeps.
+- **The store lives in the shared git dir** (`$(git rev-parse --git-common-dir)/team/team.db`): every worktree reaches it, git never tracks it.
+- **No session state.** `shell/context.ts` works out worktree, feature and Run on every call; the Orca adapter binds itself when Orca needs it.
+- **Policy, not refusal.** Order and choice rules are `Policy` with `warn`; `deny` only where going on corrupts the Run or a worktree, and `--override <id> --because` records `policy.overridden`. A project sets severities in `.team/config.yaml` (`policies:`).
+- **Effects are idempotent** by `key`: applying a Plan twice reuses what the first made.
+- **Integrations are hooks** on events (`hooks:` in config): the tracker, PR drafts and `.team/scripts/*` run after the commit; a failing hook is reported, never undoes the command.
+- **Telemetry observes only.** No decision reads it; unset `OTEL_EXPORTER_OTLP_ENDPOINT` means the no-op adapter. Each event stores the trace id.
+
+## Adding a command
+
+1. `usecases/<cmd>.ts`: input type, its policies, `decide` returning `plan(events, effects)` or `refuse(message, fix)`. `usecases/gate-open.ts` is the reference.
+2. A new event type: add it to `EventType` and to `fold` in `domain/state.ts`.
+3. A new effect: add it to `Effect` in `domain/plan.ts` and to `shell/executor.ts`, with the port method it needs.
+4. Flags and help in `shell/app.ts`; the command runs through `runCommand` (or `runQuery` for a read).

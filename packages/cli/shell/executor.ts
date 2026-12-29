@@ -1,0 +1,49 @@
+// Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
+import type { ProjectConfig } from '../domain/config.ts';
+import type { TeamEvent } from '../domain/events.ts';
+import type { Effect } from '../domain/plan.ts';
+import type { Context } from './context.ts';
+import type { Deps } from './deps.ts';
+
+/** In order: a later effect may name an earlier one's `key`. */
+export async function applyEffects(deps: Deps, context: Context, effects: readonly Effect[]): Promise<void> {
+  const made = new Map<string, string>();
+  await effects.reduce(async (previous, effect) => {
+    await previous;
+    await applyOne(deps, context, effect, made);
+  }, Promise.resolve());
+}
+
+async function applyOne(deps: Deps, context: Context, effect: Effect, made: Map<string, string>): Promise<void> {
+  switch (effect.kind) {
+    case 'git.ensureBranch': {
+      await deps.git.ensureBranch(context.worktree, effect.branch);
+      return;
+    }
+    case 'orca.ensureTask': {
+      made.set(effect.key, await deps.orca.ensureTask(context.runId, effect.key, effect.role, effect.ticket));
+      return;
+    }
+    case 'orca.dispatch': {
+      const taskId = made.get(effect.taskKey);
+      if (!taskId) {
+        throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
+      }
+      await deps.orca.dispatch(context.runId, taskId, effect.catalog);
+    }
+  }
+}
+
+/** After the commit. A failing hook is reported, never undoes the command. */
+export async function notify(deps: Deps, context: Context, config: ProjectConfig, events: readonly TeamEvent[]): Promise<void> {
+  const runner = deps.hooks(context.worktree);
+  const calls = events.flatMap((event) => (config.hooks[event.type] ?? []).map((hook) => ({ hook, event })));
+  await calls.reduce(async (previous, { hook, event }) => {
+    await previous;
+    try {
+      await (hook === 'tracker.sync' ? deps.tracker.sync(event) : runner.run(hook, event));
+    } catch (error) {
+      deps.io.err(`team: hook ${hook} on ${event.type} failed: ${(error as Error).message}\n`);
+    }
+  }, Promise.resolve());
+}

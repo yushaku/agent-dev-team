@@ -12,19 +12,18 @@ import unicorn from 'eslint-plugin-unicorn';
 
 const testFiles = ['**/*.test.*', 'tests/**'];
 const toolingFiles = ['*.config.mjs', 'scripts/**'];
-const teamCommand = 'team-command';
-const teamModule = 'team-module';
-const teamWorkspace = 'team-workspace';
-const teamAgents = 'team-agents';
-const teamRecords = 'team-records';
-const teamReport = 'team-report';
-const teamChecks = 'team-checks';
-const teamModules = [teamModule, teamWorkspace, teamAgents, teamRecords, teamReport, teamChecks];
-/** A module imports itself and the shared ones (state, orca, config), never another module. */
-const moduleImports = (category) => ({
-  from: { file: { categories: category } },
-  allow: { to: { file: { categories: [...new Set([category, teamModule])] } } },
-});
+// The layers (README.md): each may import only the layers its policy lists.
+const [domain, usecases, ports, adapters, shell, entry] = ['team-domain', 'team-usecases', 'team-ports', 'team-adapters', 'team-shell', 'team-entry'];
+const layers = {
+  [domain]: [],
+  [usecases]: [domain],
+  [ports]: [domain],
+  [adapters]: [ports, domain],
+  [shell]: [usecases, ports, domain],
+  [entry]: [shell, adapters, ports, domain],
+};
+/** domain and usecases are pure: no I/O, so a use case is tested with a Snapshot alone. */
+const pureFiles = ['domain/**', 'usecases/**'];
 
 export default defineConfig(
   {
@@ -42,14 +41,12 @@ export default defineConfig(
       'boundaries/root-path': import.meta.dirname,
       'boundaries/files': [
         { category: 'test', pattern: testFiles },
-        { category: 'team-entry', pattern: 'main.ts' },
-        { category: teamCommand, pattern: 'commands/**' },
-        { category: teamModule, pattern: ['state/**', 'orca/**', 'config/**'] },
-        { category: teamWorkspace, pattern: 'workspace/**' },
-        { category: teamAgents, pattern: 'agents/**' },
-        { category: teamRecords, pattern: 'records/**' },
-        { category: teamReport, pattern: 'report/**' },
-        { category: teamChecks, pattern: 'checks/**' },
+        { category: entry, pattern: 'main.ts' },
+        { category: domain, pattern: 'domain/**' },
+        { category: usecases, pattern: 'usecases/**' },
+        { category: ports, pattern: 'ports/**' },
+        { category: adapters, pattern: 'adapters/**' },
+        { category: shell, pattern: 'shell/**' },
         { category: 'tooling', pattern: toolingFiles },
       ],
     },
@@ -66,7 +63,7 @@ export default defineConfig(
       curly: ['error', 'all'],
       complexity: ['error', 20],
       'max-lines-per-function': ['error', { max: 150, skipBlankLines: true, skipComments: true }],
-      'no-restricted-properties': ['error', { object: 'process', property: 'env', message: 'Read environment variables through the config module.' }],
+      'no-restricted-properties': ['error', { object: 'process', property: 'env', message: 'Read environment variables in adapters/env.ts.' }],
       'sonarjs/cognitive-complexity': ['error', 25],
       'sonarjs/no-identical-functions': 'error',
       'sonarjs/no-duplicate-string': 'error',
@@ -95,17 +92,12 @@ export default defineConfig(
         {
           default: 'disallow',
           policies: [
-            {
-              from: { file: { categories: 'test' } },
-              allow: { to: { file: { categories: ['test', teamCommand, ...teamModules] } } },
-            },
-            { from: { file: { categories: 'team-entry' } }, allow: { to: { file: { categories: [teamCommand, ...teamModules] } } } },
-            {
-              from: { file: { categories: teamCommand } },
-              allow: { to: { file: { categories: [teamCommand, ...teamModules] } } },
-            },
-            // Modules never import commands. A new module (records, report, ...) is its own category.
-            ...teamModules.map((category) => moduleImports(category)),
+            { from: { file: { categories: 'test' } }, allow: { to: { file: { categories: ['test', ...Object.keys(layers)] } } } },
+            // A layer imports its own files, except usecases: one use case never imports another.
+            ...Object.entries(layers).map(([category, allowed]) => ({
+              from: { file: { categories: category } },
+              allow: { to: { file: { categories: category === usecases ? allowed : [category, ...allowed] } } },
+            })),
             { from: { file: { categories: 'tooling' } }, allow: { to: { file: { categories: 'tooling' } } } },
           ],
         },
@@ -130,8 +122,18 @@ export default defineConfig(
     },
   },
   {
-    files: ['config/env.ts'],
+    files: ['adapters/env.ts'],
     rules: { 'no-restricted-properties': 'off' },
+  },
+  {
+    files: pureFiles,
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ group: ['node:*', '@stricli/*'], message: 'domain and usecases are pure; I/O goes through a port.' }] },
+      ],
+      'no-restricted-globals': ['error', { name: 'process', message: 'domain and usecases are pure; the shell passes what they need.' }],
+    },
   },
   {
     files: testFiles,
