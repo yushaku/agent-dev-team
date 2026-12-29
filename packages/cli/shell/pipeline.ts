@@ -4,6 +4,7 @@ import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { nextStep } from '../domain/next.ts';
 import type { Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
+import { shapeErrors } from '../domain/event-data.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
 import { fold } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
@@ -26,8 +27,9 @@ async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (l
   try {
     return await store.transaction(async (tx) => {
       const [tasks, config] = await Promise.all([context.runId === '-' ? [] : deps.orca.tasks(context.runId), deps.config.load(context.worktree)]);
-      const state = fold(context.feature, context.runId, tx.read(context.feature));
-      return work({ context, snapshot: { state, tasks, branch: context.branch, config }, tx });
+      const events = tx.read(context.feature);
+      const state = fold(context.feature, context.runId, events);
+      return work({ context, snapshot: { state, events, tasks, branch: context.branch, config }, tx });
     });
   } finally {
     store.close();
@@ -53,11 +55,16 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       }
       await applyEffects(deps, context, decision.effects);
       const traceId = deps.telemetry.traceId();
-      const recorded = tx.append(
-        [...decision.events, ...verdict.overridden.map((policy) => overrideEvent(context, policy, overrides.get(policy) ?? ''))].map((event) =>
-          traceId ? { ...event, traceId } : event,
-        ),
-      );
+      const toRecord = [
+        ...decision.events,
+        ...verdict.overridden.map((policy) => overrideEvent(context, useCase.name, policy, overrides.get(policy) ?? '')),
+      ].map((event) => (traceId ? { ...event, traceId } : event));
+      // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
+      const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
+      if (malformed.length > 0) {
+        throw new Error(`event shape: ${malformed.join(', ')}`);
+      }
+      const recorded = tx.append(toRecord);
       const after = fold(context.feature, context.runId, tx.read(context.feature));
       return { context, snapshot, recorded, after, warnings: verdict.warnings };
     });
@@ -75,13 +82,13 @@ function refused(deps: Deps, message: string, fix: string): number {
   return 1;
 }
 
-const overrideEvent = (context: Context, policy: string, because: string): NewEvent => ({
+const overrideEvent = (context: Context, command: string, policy: string, because: string): NewEvent => ({
   type: 'policy.overridden',
   v: 1,
   feature: context.feature,
   runId: context.runId,
   actor: 'orchestrator',
-  data: { policy, because },
+  data: { policy, because, command },
 });
 
 function printDone(deps: Deps, warnings: readonly Warning[], recorded: readonly TeamEvent[], next: string): void {

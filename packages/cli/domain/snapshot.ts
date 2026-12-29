@@ -1,5 +1,6 @@
 // Everything a use case decides on. The shell loads it; use cases never fetch.
 import type { ProjectConfig } from './config.ts';
+import type { TeamEvent } from './events.ts';
 import type { RunState } from './state.ts';
 
 type TaskStatus = 'pending' | 'dispatched' | 'completed' | 'failed' | 'stopped';
@@ -14,6 +15,8 @@ export type OrcaTask = {
 
 export type Snapshot = {
   readonly state: RunState;
+  /** The feature's events in `seq` order: what `state` was folded from. */
+  readonly events: readonly TeamEvent[];
   readonly tasks: readonly OrcaTask[];
   readonly branch: string;
   readonly config: ProjectConfig;

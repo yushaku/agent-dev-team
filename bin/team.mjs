@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS event (
   type     TEXT NOT NULL,
   v        INTEGER NOT NULL,
   actor    TEXT NOT NULL,
+  idem_key TEXT UNIQUE,
   data     TEXT NOT NULL,
   trace_id TEXT,
   at       TEXT NOT NULL
@@ -107,7 +108,11 @@ function openSqliteStore(path) {
   const db = new DatabaseSync(path);
   db.exec(schema);
   const select = db.prepare("SELECT * FROM event WHERE feature = ? ORDER BY seq");
-  const insert = db.prepare("INSERT INTO event (feature, run_id, type, v, actor, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *");
+  const insert = db.prepare(
+    `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (idem_key) DO NOTHING RETURNING *`
+  );
+  const byKey = db.prepare("SELECT * FROM event WHERE idem_key = ?");
   const tx = {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
     append: (events) => events.map((event) => {
@@ -117,14 +122,16 @@ function openSqliteStore(path) {
         event.type,
         event.v,
         event.actor,
+        event.idemKey ?? null,
         JSON.stringify(event.data),
         event.traceId ?? null,
         (/* @__PURE__ */ new Date()).toISOString()
       );
-      if (!row) {
+      const existing = row ?? (event.idemKey === void 0 ? void 0 : byKey.get(event.idemKey));
+      if (!existing) {
         throw new Error("event store: insert returned no row");
       }
-      return toEvent(row);
+      return upcast(toEvent(existing));
     })
   };
   return {
@@ -155,6 +162,7 @@ function toEvent(row) {
     actor: String(row.actor),
     data: JSON.parse(String(row.data)),
     at: String(row.at),
+    ...typeof row.idem_key === "string" ? { idemKey: row.idem_key } : {},
     ...typeof traceId === "string" ? { traceId } : {}
   };
 }
@@ -2460,6 +2468,10 @@ var gateOpen = {
   ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
 };
 
+// usecases/log.ts
+var log = ({ events }) => events;
+var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
+
 // domain/next.ts
 var byStage = {
   planning: "team gate open gate1 --material <spec>",
@@ -2501,6 +2513,36 @@ function evaluate(policies, snapshot, input, overrides) {
     warnings.push(warning);
   }
   return { warnings, overridden };
+}
+
+// domain/event-data.ts
+var required = {
+  "run.started": { objective: "string", branch: "string", worktree: "string", base: "string" },
+  "tickets.planned": { tickets: "array" },
+  "gate.opened": { gate: "string", material: "string" },
+  "gate.resolved": { gate: "string", answer: "string" },
+  "task.dispatched": {
+    ticket: "string",
+    role: "string",
+    round: "number",
+    attempt: "number",
+    orca_task_id: "string",
+    dispatch_id: "string",
+    catalog: "string"
+  },
+  "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
+  "policy.overridden": { policy: "string", because: "string", command: "string" },
+  "run.closed": { merged: "boolean" }
+};
+var kindOf = (value) => {
+  if (Array.isArray(value)) {
+    return "array";
+  }
+  const kind = typeof value;
+  return kind === "string" || kind === "number" || kind === "boolean" ? kind : "other";
+};
+function shapeErrors(event) {
+  return Object.entries(required[event.type]).filter(([name, kind]) => kindOf(event.data[name]) !== kind).map(([name, kind]) => `${name}: ${kind}`);
 }
 
 // domain/events.ts
@@ -2603,8 +2645,9 @@ async function withSnapshot(deps2, feature, work) {
   try {
     return await store.transaction(async (tx) => {
       const [tasks, config] = await Promise.all([context.runId === "-" ? [] : deps2.orca.tasks(context.runId), deps2.config.load(context.worktree)]);
-      const state = fold(context.feature, context.runId, tx.read(context.feature));
-      return work({ context, snapshot: { state, tasks, branch: context.branch, config }, tx });
+      const events = tx.read(context.feature);
+      const state = fold(context.feature, context.runId, events);
+      return work({ context, snapshot: { state, events, tasks, branch: context.branch, config }, tx });
     });
   } finally {
     store.close();
@@ -2627,11 +2670,15 @@ function runCommand2(deps2, useCase, input, options2) {
       }
       await applyEffects(deps2, context, decision.effects);
       const traceId = deps2.telemetry.traceId();
-      const recorded = tx.append(
-        [...decision.events, ...verdict.overridden.map((policy) => overrideEvent(context, policy, overrides.get(policy) ?? ""))].map(
-          (event) => traceId ? { ...event, traceId } : event
-        )
-      );
+      const toRecord = [
+        ...decision.events,
+        ...verdict.overridden.map((policy) => overrideEvent(context, useCase.name, policy, overrides.get(policy) ?? ""))
+      ].map((event) => traceId ? { ...event, traceId } : event);
+      const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
+      if (malformed.length > 0) {
+        throw new Error(`event shape: ${malformed.join(", ")}`);
+      }
+      const recorded = tx.append(toRecord);
       const after = fold(context.feature, context.runId, tx.read(context.feature));
       return { context, snapshot, recorded, after, warnings: verdict.warnings };
     });
@@ -2649,13 +2696,13 @@ function refused(deps2, message, fix) {
 `);
   return 1;
 }
-var overrideEvent = (context, policy, because) => ({
+var overrideEvent = (context, command, policy, because) => ({
   type: "policy.overridden",
   v: 1,
   feature: context.feature,
   runId: context.runId,
   actor: "orchestrator",
-  data: { policy, because }
+  data: { policy, because, command }
 });
 function printDone(deps2, warnings, recorded, next) {
   for (const warning of warnings) {
@@ -2672,8 +2719,12 @@ function printDone(deps2, warnings, recorded, next) {
 }
 
 // shell/app.ts
-var commonFlags = {
-  feature: { kind: "parsed", parse: String, brief: "Feature (default: TEAM_FEATURE, then the branch topic)", optional: true },
+var featureFlag = {
+  feature: { kind: "parsed", parse: String, brief: "Feature (default: TEAM_FEATURE, then the branch topic)", optional: true }
+};
+var queryFlags = { ...featureFlag, json: { kind: "boolean", brief: "Print as JSON", optional: true } };
+var commandFlags = {
+  ...featureFlag,
   override: { kind: "parsed", parse: String, brief: "Policy id to go past, with --because", optional: true, variadic: true },
   because: { kind: "parsed", parse: String, brief: "Why the overrides are right; recorded for the retro", optional: true }
 };
@@ -2686,21 +2737,31 @@ function options(flags) {
 }
 var statusCommand = buildCommand({
   async func(flags) {
-    const view = await runQuery(this.deps, "status", status, options(flags));
+    const view = await runQuery(this.deps, "status", status, { feature: flags.feature });
     this.deps.io.out(flags.json ? `${JSON.stringify(view)}
 ` : `${view.feature} (${view.runId}): ${view.stage}
 next: ${view.next}
 `);
   },
-  parameters: { flags: { ...commonFlags, json: { kind: "boolean", brief: "Print as JSON", optional: true } } },
+  parameters: { flags: queryFlags },
   docs: { brief: "Stage, gates, Tasks and the next command" }
+});
+var logCommand = buildCommand({
+  async func(flags) {
+    const events = await runQuery(this.deps, "log", log, { feature: flags.feature });
+    this.deps.io.out(flags.json ? `${JSON.stringify(events)}
+` : events.map((event) => `${logLine(event)}
+`).join(""));
+  },
+  parameters: { flags: queryFlags },
+  docs: { brief: "Every event of the feature, oldest first" }
 });
 var gateOpenCommand = buildCommand({
   async func(flags, gate) {
     process.exitCode = await runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags));
   },
   parameters: {
-    flags: { ...commonFlags, material: { kind: "parsed", parse: String, brief: "What the PO decides on" } },
+    flags: { ...commandFlags, material: { kind: "parsed", parse: String, brief: "What the PO decides on" } },
     positional: { kind: "tuple", parameters: [{ brief: "gate1 or gate2", parse: String, placeholder: "gate" }] }
   },
   docs: { brief: "Open a PO gate" }
@@ -2709,6 +2770,7 @@ var app = buildApplication(
   buildRouteMap({
     routes: {
       status: statusCommand,
+      log: logCommand,
       gate: buildRouteMap({ routes: { open: gateOpenCommand }, docs: { brief: "PO gates" } })
     },
     docs: { brief: "team: run a dev team Run through Orca" }

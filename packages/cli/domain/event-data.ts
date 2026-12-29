@@ -1,0 +1,39 @@
+// The required fields of `data` for each event type: the document shape `team` checks before recording.
+// Optional fields (tier, retry_reason, commit, branch_kept) are not listed. docs/data.md has the full table.
+import type { EventType, NewEvent } from './events.ts';
+
+type Kind = 'string' | 'number' | 'boolean' | 'array';
+
+const required: Readonly<Record<EventType, Readonly<Record<string, Kind>>>> = {
+  'run.started': { objective: 'string', branch: 'string', worktree: 'string', base: 'string' },
+  'tickets.planned': { tickets: 'array' },
+  'gate.opened': { gate: 'string', material: 'string' },
+  'gate.resolved': { gate: 'string', answer: 'string' },
+  'task.dispatched': {
+    ticket: 'string',
+    role: 'string',
+    round: 'number',
+    attempt: 'number',
+    orca_task_id: 'string',
+    dispatch_id: 'string',
+    catalog: 'string',
+  },
+  'report.submitted': { orca_task_id: 'string', verdict: 'string', report_path: 'string' },
+  'policy.overridden': { policy: 'string', because: 'string', command: 'string' },
+  'run.closed': { merged: 'boolean' },
+};
+
+const kindOf = (value: unknown): Kind | 'other' => {
+  if (Array.isArray(value)) {
+    return 'array';
+  }
+  const kind = typeof value;
+  return kind === 'string' || kind === 'number' || kind === 'boolean' ? kind : 'other';
+};
+
+/** `field: expected kind` for each required field that is missing or of another kind; empty when the event is well formed. */
+export function shapeErrors(event: NewEvent): string[] {
+  return Object.entries(required[event.type])
+    .filter(([name, kind]) => kindOf(event.data[name]) !== kind)
+    .map(([name, kind]) => `${name}: ${kind}`);
+}
