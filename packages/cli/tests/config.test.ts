@@ -28,6 +28,7 @@ const deps: Omit<Deps, 'cwd'> = {
   orca: orcaCli('orca-is-not-called'),
   config: configFile,
   telemetry: noopTelemetry,
+  sessions: {},
   tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
@@ -245,7 +246,7 @@ void test('a linked worktree uses the config of the main checkout', async () => 
     await exec('git', ['init', '-q'], main);
     await exec('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'i'], main);
     await exec('git', ['worktree', 'add', '-q', '-b', 'feat/x', linked], main);
-    const base = (cwd: string) => runQuery({ ...deps, cwd }, 'test', ({ config }) => config.base, { feature: 'x' });
+    const base = (cwd: string) => runQuery({ ...deps, cwd }, ({ config }) => config.base, { feature: 'x' });
     assert.equal(await base(main), 'develop');
     assert.equal(await base(linked), 'develop');
   } finally {

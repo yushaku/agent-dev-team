@@ -6,6 +6,7 @@ import { type AfterEffect, type Effect, type Made, type PlannedLaunch, type Work
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
 import { inboxConfig, withInboxStore } from './inbox-store.ts';
+import { complain } from './observe.ts';
 
 /** Every recorded event names the trace of the command that recorded it. */
 export function traced(deps: Deps, events: readonly NewEvent[]): readonly NewEvent[] {
@@ -113,7 +114,7 @@ export async function notify(deps: Deps, context: Pick<Context, 'mainCheckout'>,
     try {
       await (hook === 'tracker.sync' ? deps.tracker.sync(event) : runner.run(hook, event));
     } catch (error) {
-      deps.io.err(`team: hook ${hook} on ${event.type} failed: ${(error as Error).message}\n`);
+      complain(deps, { message: `hook ${hook} on ${event.type} failed: ${(error as Error).message}` });
     }
   }, Promise.resolve());
 }

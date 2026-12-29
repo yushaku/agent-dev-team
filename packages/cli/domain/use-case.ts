@@ -4,7 +4,7 @@ import type { Policy } from './policy.ts';
 import type { Snapshot } from './snapshot.ts';
 
 export type UseCase<Input> = {
-  /** The command line after `team`, e.g. 'gate open'; also the telemetry span name. */
+  /** The command line after `team`, e.g. 'gate open'. */
   readonly name: string;
   readonly policies: readonly Policy<Input>[];
   /** Also read what is uncommitted in the ticket worktrees: `git status` takes the index lock a worker may need. */

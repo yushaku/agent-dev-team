@@ -94,6 +94,14 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   overrides: [],
 });
 
+/** The Task of a ticket and role a worker was given, also once a later one replaced it. */
+export function taskOf(events: readonly TeamEvent[], step: { ticket: string; role: string; round: number; attempt: number }): TeamEvent | undefined {
+  const no = ticketNo(step.ticket);
+  return events.findLast(
+    ({ type, data }) => type === dispatchedType && data.ticket === no && data.role === step.role && data.round === step.round && data.attempt === step.attempt,
+  );
+}
+
 /** Events in `seq` order, already upcast. `runId` is '-' until `run.started`: Orca has no lookup from a worktree to its Run. */
 export function fold(feature: string, events: readonly TeamEvent[], checkRoles: readonly string[]): RunState {
   const facts = events.reduce(apply, noFacts(feature, checkRoles));

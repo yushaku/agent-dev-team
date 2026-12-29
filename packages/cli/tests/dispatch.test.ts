@@ -113,6 +113,8 @@ void test('builder, round 1: a new worktree, the recorded event, the pick and ne
       orca_task_id: 'task_1',
       dispatch_id: 'ctx_of_task_1',
       catalog: 'claude-work',
+      agent: work.agent,
+      model: work.model,
       tier: 'work',
       workspace: '/w/f-01',
       start_commit: start,

@@ -34,7 +34,7 @@ hooks:                                         # key là event type (docs/data.m
 
 Telemetry chỉ để **quan sát**. Không quyết định nào đọc lại nó, và mất telemetry thì Run vẫn chạy bình thường.
 
-|  | SQLite (`event`) | OpenTelemetry |
+|  | SQLite (`event`) | Telemetry (`telemetry.db`) |
 |---|---|---|
 | Vai trò | Nguồn sự thật | Quan sát: chậm ở đâu, lỗi ở đâu |
 | CLI đọc lại để quyết định | Có | Không bao giờ |
@@ -43,35 +43,16 @@ Telemetry chỉ để **quan sát**. Không quyết định nào đọc lại n�
 ```mermaid
 sequenceDiagram
     participant O as Orchestrator: team dispatch
-    participant Orca
-    participant W as Worker session
+    participant E as event (team.db)
+    participant T as telemetry.db
     participant S as Worker: team submit
-    participant C as Collector
 
-    O->>O: span "team.dispatch" (trace T1)
-    O->>Orca: tạo Task, truyền TRACEPARENT=T1 vào env/spec
-    O->>C: export span (flush có timeout) rồi exit
-    Orca->>W: launch worker (env có TRACEPARENT)
-    W->>S: team submit
-    S->>S: span "team.submit" (link tới T1)
-    S->>C: export span
-    Note over C: Cùng team.run_id: dispatch → submit trên một timeline
+    O->>E: task.dispatched, trace_id=T1
+    O->>T: span "team dispatch" (T1) + span con
+    S->>E: đọc trace_id của dispatch
+    S->>T: span "team submit" (link tới T1)
 ```
 
-| Vấn đề | Cách làm |
-|---|---|
-| CLI chạy vài trăm ms rồi exit nên span có thể mất | `flush()` trước khi exit, timeout ngắn |
-| Không có collector | Fail-open: chỉ bật khi có `OTEL_EXPORTER_OTLP_ENDPOINT`, nếu không dùng `telemetry-noop` |
-| Run kéo dài nhiều ngày | Mỗi lệnh là một trace, nối với nhau bằng attribute `team.run_id`, `team.feature`, `team.ticket` và span link |
-| SDK làm bundle nặng | Lazy `import()` adapter OTLP, chỉ khi đã bật |
-| Nối hai thế giới | Cột `event.trace_id`: từ một dòng event mở được trace tương ứng |
-
-## Thứ tự làm
-
-```mermaid
-flowchart LR
-    A["SQLite event store<br/>(đã có)"] --> B["Retro bằng SQL:<br/>override, retry, fix round"]
-    B --> C{"Còn câu hỏi về thời gian<br/>hoặc xuyên process mà SQL<br/>không trả lời được?"}
-    C -- "có" --> D["Adapter OTLP cho port Telemetry"]
-    C -- "chưa" --> E["Giữ telemetry-noop"]
-```
+- Lưu vào SQLite của máy theo shape OTel (`../../telemetry/README.md`), không gửi qua mạng: plugin Orca không mở port. Exporter OTLP thêm sau được mà không đổi schema.
+- Span gốc của một lệnh có span id suy ra từ trace id, nên link chỉ cần `event.trace_id`.
+- Mỗi lệnh ghi một batch khi kết thúc. Ghi lỗi thì bỏ qua (fail-open).

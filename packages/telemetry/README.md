@@ -25,7 +25,7 @@ A span is written once, when it has ended. The same `trace_id` and `span_id` aga
 
 ## Attribute names
 
-Resource: `service.name` (`team-cli`), `service.version`.
+Resource: `service.name` (`team-cli`) and, when the command found its project, `team.project`. `service.version` is absent: `team-cli` has no release version.
 
 On every span, log and metric point, each one that is known. Reads filter on the first four, so a span without them is invisible to the plugin's views.
 
@@ -47,6 +47,20 @@ On every span, log and metric point, each one that is known. Reads filter on the
 | `team.warning` | string[] | the warning messages |
 | `team.task_id` | string | Orca Task |
 | `team.dispatch_id` | string | Orca Dispatch |
-| `team.session_id` | string | the worker's provider session id, which joins usage from the plugin's ledger |
+| `team.session_id` | string | the worker's provider session id, which joins usage from the plugin's ledger; on `team submit` |
+| `team.fix` | string | on a log: how to get past the refusal, warning or error |
+| `team.command` | string | on `team.command.duration_ms`: the command, e.g. `gate open` |
 
-Span name: `team <command>`. A `team submit` span links to its dispatch's span.
+Span name: `team <command>`, the root of the command's trace; its children are `orca <method>`, `git <method>`, `store append` and `hook <method>`, with the same facts. The root's span id is the last 16 hex digits of the trace id, so a `team submit` span links to its dispatch's from the trace id alone.
+
+## Metrics
+
+| Name | Kind | Counts |
+|---|---|---|
+| `team.dispatches` | counter | Tasks dispatched |
+| `team.attempts` | counter | dispatches that retry (`team.attempt` > 1) |
+| `team.fix_rounds` | counter | the builder's first dispatch of a round after the first |
+| `team.reports` | counter | reports, by `team.verdict` |
+| `team.refusals` | counter | refusals, by policy or command |
+| `team.overrides` | counter | overridden policies |
+| `team.command.duration_ms` | histogram | one per command |

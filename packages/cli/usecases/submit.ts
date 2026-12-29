@@ -2,7 +2,7 @@
 import { reviewedRole } from '../domain/config.ts';
 import { field } from '../domain/events.ts';
 import { plan, refuse } from '../domain/plan.ts';
-import { ticketNo } from '../domain/state.ts';
+import { taskOf, ticketNo } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { isVerdict, verdictList } from '../domain/worker-spec.ts';
 
@@ -26,9 +26,7 @@ export const submit: UseCase<SubmitInput> = {
     const { feature, runId } = state;
     const no = ticketNo(ticket);
     // The worker's own Task, also once a later one replaced it: its report must not settle that one.
-    const task = events.findLast(
-      ({ type, data }) => type === 'task.dispatched' && data.ticket === no && data.role === role && data.round === round && data.attempt === attempt,
-    );
+    const task = taskOf(events, { ticket, role, round, attempt });
     if (!task) {
       return refuse(
         `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,

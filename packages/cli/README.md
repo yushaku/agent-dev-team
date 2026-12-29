@@ -30,7 +30,7 @@
 - **`after` effects may repeat, hooks may not.** A plan's `after` effects (a worker's `worker_done`) run once the events are committed, and again on a rerun that finds them recorded; a failing one exits 1 and asks for that rerun. Hooks run before them, once per recorded event.
 - **No lock while effects run.** The store is locked only for the append, so a worker's `team submit` never waits on a dispatch. When another call recorded the step meanwhile (`idem_key`), the command says so, names what it made for nothing, and exits 0.
 - **Integrations are hooks** on events (`hooks:` in config): the tracker, PR drafts and `.team/scripts/*` run after the commit, from the main checkout; a failing hook is reported, never undoes the command.
-- **Telemetry observes only.** No decision reads it; unset `OTEL_EXPORTER_OTLP_ENDPOINT` means the no-op adapter. Each event stores the trace id.
+- **Telemetry observes only.** No decision reads it, and a failing write changes neither output nor exit code. One command is one trace in the machine's store (`../telemetry/README.md`); `TEAM_TELEMETRY=off` keeps nothing. Each event stores the trace id. What `team` says on stderr goes through `complain` / `refused` (`shell/observe.ts`), which log it; calls out of the process get their span from `shell/instrument.ts`.
 
 ## Adding a command
 

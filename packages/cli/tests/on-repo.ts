@@ -46,7 +46,7 @@ export function onRepo(
   tickets: readonly string[],
   work: (repo: Repo) => Promise<void>,
   config: Partial<ProjectConfig> = {},
-  options: Pick<NonNullable<Parameters<typeof onFeature>[1]>, 'telemetry' | 'git'> = {},
+  options: Pick<NonNullable<Parameters<typeof onFeature>[1]>, 'telemetry' | 'sessions' | 'git'> = {},
 ): Promise<void> {
   const worktrees = new Map<string, string>();
   const specs: string[] = [];

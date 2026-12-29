@@ -11,6 +11,7 @@ import type { Context } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
 import { applyEffects, notify, traced } from './executor.ts';
+import { complain } from './observe.ts';
 
 type Run = {
   readonly context: Context;
@@ -42,7 +43,8 @@ async function mergeOne(deps: Deps, run: Run, no: string, left: number): Promise
     if (left > 1) {
       return mergeOne(deps, run, no, left - 1);
     }
-    deps.io.err(`team: ticket ${no} is not merged: ${(error as Error).message.replaceAll(/\s+/g, ' ')}\n  fix: team integrate --ticket ${no}\n`);
+    const why = (error as Error).message.replaceAll(/\s+/g, ' ');
+    complain(deps, { message: `ticket ${no} is not merged: ${why}`, fix: `team integrate --ticket ${no}` });
     return [];
   }
 }
