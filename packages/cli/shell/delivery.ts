@@ -1,35 +1,52 @@
-// What Git says about delivering the feature: its branch, and the worker worktree with the commits for it.
+// What Git says about delivering the feature: its branch, and each ticket worktree against it.
 import { field, type TeamEvent } from '../domain/events.ts';
-import type { Delivery } from '../domain/snapshot.ts';
-import { workerWorktree } from '../domain/state.ts';
+import type { Delivery, Worktree } from '../domain/snapshot.ts';
+import { dispatchedType } from '../domain/state.ts';
 import type { Git } from '../ports/git.ts';
 import type { Context } from './context.ts';
 
-/** `worktree` is the one the command runs in. Undefined before `run.started`. */
+type Feature = { readonly branch: string; readonly head?: string };
+
+/**
+ * `worktree` is the one the command runs in. Undefined before `run.started`.
+ * `changes`: also run `git status` in each worktree.
+ */
 export async function deliveryOf(
   git: Git,
-  { mainCheckout: cwd, worktree }: Pick<Context, 'mainCheckout' | 'worktree'>,
+  context: Pick<Context, 'mainCheckout' | 'worktree'>,
   events: readonly TeamEvent[],
+  changes: boolean,
 ): Promise<Delivery | undefined> {
   const started = events.find(({ type }) => type === 'run.started');
   if (!started) {
     return undefined;
   }
   const branch = field(started, 'branch');
-  const path = workerWorktree(events);
-  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf(git, path, worktree) : undefined]);
-  if (!worker?.head || !feature) {
-    return { branch, ...feature, ...(worker && { worker: { ...worker, delivered: false, fastForward: false } }) };
-  }
-  const [delivered, fastForward] = await Promise.all([git.isAncestor(cwd, worker.head, feature.head), git.isAncestor(cwd, feature.head, worker.head)]);
-  return { branch, ...feature, worker: { ...worker, delivered, fastForward } };
+  const paths = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => field(event, 'workspace')));
+  paths.delete('');
+  const feature = await git.findBranch(context.mainCheckout, branch);
+  const worktrees = await Promise.all([...paths].map((path) => worktreeOf(git, context, { branch, head: feature?.head }, path, changes)));
+  return { branch, ...feature, worktrees };
 }
 
-async function workerOf(git: Git, path: string, worktree: string) {
+async function worktreeOf(
+  git: Git,
+  { mainCheckout, worktree }: Pick<Context, 'mainCheckout' | 'worktree'>,
+  feature: Feature,
+  path: string,
+  withChanges: boolean,
+): Promise<Worktree> {
   const head = await git.commit(path, 'HEAD');
-  const lines = head ? await git.changes(path) : [];
+  const lines = head && withChanges ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
   // Both as Git names them: the recorded path may go through a symlink.
-  const isCurrent = head !== undefined && (await git.worktree(path)) === worktree;
-  return { path, isCurrent, ...(head && { head }), changes, reports: changes.length < lines.length };
+  const isCurrent = head !== undefined && withChanges && (await git.worktree(path)) === worktree;
+  const found = { path, ...(head && { head }), isCurrent, changes, reports: changes.length < lines.length };
+  if (!head || !feature.head) {
+    return { ...found, merged: false, conflicts: false };
+  }
+  const base = await git.mergeBase(mainCheckout, feature.head, head);
+  const merged = await git.isAncestor(mainCheckout, head, feature.head);
+  const tree = merged ? undefined : await git.mergeTree(mainCheckout, feature.head, head);
+  return { ...found, ...(base && { base }), merged, ...(tree && { tree }), conflicts: !merged && !tree };
 }

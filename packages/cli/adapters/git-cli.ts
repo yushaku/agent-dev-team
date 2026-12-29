@@ -39,8 +39,30 @@ export const gitCli: Git = {
       throw error;
     }
   },
+  async mergeBase(cwd, one, other) {
+    try {
+      return await exec('git', ['merge-base', one, other], cwd);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 1) {
+        return;
+      }
+      throw error;
+    }
+  },
+  async mergeTree(cwd, ours, theirs) {
+    try {
+      return await exec('git', ['merge-tree', '--write-tree', '--no-messages', ours, theirs], cwd);
+    } catch (error) {
+      // 1 is a conflict; anything else is a failure.
+      if ((error as { code?: unknown }).code === 1) {
+        return;
+      }
+      throw error;
+    }
+  },
+  commitTree: (cwd, tree, parents, message) => exec('git', ['commit-tree', tree, ...parents.flatMap((parent) => ['-p', parent]), '-m', message], cwd),
   async moveBranch(cwd, branch, from, to) {
-    await exec('git', ['update-ref', '-m', 'team close', `refs/heads/${branch}`, to, from], cwd);
+    await exec('git', ['update-ref', '-m', 'team integrate', `refs/heads/${branch}`, to, from], cwd);
   },
   async changes(worktree) {
     const status = await exec('git', ['status', '--porcelain', '--untracked-files=normal'], worktree);

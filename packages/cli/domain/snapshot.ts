@@ -35,28 +35,34 @@ export type OrcaView = {
   readonly prompts: readonly OrcaPrompt[];
 };
 
-/** The feature branch and the worker worktree, as Git has them now. */
+/** A worktree tickets were dispatched in, as Git has it now against the feature branch. */
+export type Worktree = {
+  readonly path: string;
+  /** Absent when the worktree is gone; the rest then says nothing. */
+  readonly head?: string;
+  /** The feature branch already has `head`. */
+  readonly merged: boolean;
+  /** The tree of `head` merged into the feature branch; absent when `merged`, on a conflict, or without the branch. */
+  readonly tree?: string;
+  readonly conflicts: boolean;
+  /** The last commit of the feature branch that `head` has. */
+  readonly base?: string;
+  /** The command runs inside it. */
+  readonly isCurrent: boolean;
+  /** Uncommitted, as `git status --porcelain` prints them, without the untracked `.team/` files; only for `readsChanges`. */
+  readonly changes: readonly string[];
+  /** It has untracked `.team/` files. */
+  readonly reports: boolean;
+};
+
+/** The feature branch and the ticket worktrees. */
 export type Delivery = {
   readonly branch: string;
   /** Absent when the branch does not exist. */
   readonly head?: string;
   /** The worktree that has the branch checked out. */
   readonly checkedOutAt?: string;
-  /** Absent when nothing was dispatched. */
-  readonly worker?: {
-    readonly path: string;
-    /** The command runs inside it. */
-    readonly isCurrent: boolean;
-    /** Absent when the worktree is gone. */
-    readonly head?: string;
-    /** The branch already has `head`. */
-    readonly delivered: boolean;
-    readonly fastForward: boolean;
-    /** Uncommitted, as `git status --porcelain` prints them, without the untracked `.team/` files. */
-    readonly changes: readonly string[];
-    /** It has untracked `.team/` files. */
-    readonly reports: boolean;
-  };
+  readonly worktrees: readonly Worktree[];
 };
 
 export type Snapshot = {
@@ -64,7 +70,7 @@ export type Snapshot = {
   /** The feature's events in `seq` order: what `state` was folded from. */
   readonly events: readonly TeamEvent[];
   readonly tasks: readonly OrcaTask[];
-  /** Only for a use case with `readsDelivery`, once the feature has a Run. */
+  /** Once the feature has a Run. */
   readonly delivery?: Delivery;
   readonly worktree: string;
   /** Planned ticket paths are relative to it. */

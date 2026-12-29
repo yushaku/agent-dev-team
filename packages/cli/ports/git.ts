@@ -12,6 +12,12 @@ export interface Git {
   findBranch(cwd: string, branch: string): Promise<{ readonly head: string; readonly checkedOutAt?: string } | undefined>;
   /** Also true for the same commit. */
   isAncestor(cwd: string, ancestor: string, commit: string): Promise<boolean>;
+  /** The best common ancestor, undefined when there is none. */
+  mergeBase(cwd: string, one: string, other: string): Promise<string | undefined>;
+  /** The tree of `theirs` merged into `ours`, without a checkout; undefined when they conflict. */
+  mergeTree(cwd: string, ours: string, theirs: string): Promise<string | undefined>;
+  /** A commit of `tree` on `parents`; no ref moves. */
+  commitTree(cwd: string, tree: string, parents: readonly string[], message: string): Promise<string>;
   /** Moves the ref alone, no checkout; fails when the branch is not at `from`. */
   moveBranch(cwd: string, branch: string, from: string, to: string): Promise<void>;
   /** What is not committed in the worktree, one `git status --porcelain` line each; ignored files are left out. */

@@ -20,8 +20,16 @@ export type Effect =
   | { readonly kind: 'git.ensureBranch'; readonly key: string; readonly branch: string; readonly base: string }
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
   | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: PlannedLaunch }
-  /** Fast-forward only; fails when the branch is no longer at `from`. */
-  | { readonly kind: 'git.moveBranch'; readonly branch: string; readonly from: string; readonly to: string }
+  /** Commits `tree` with parents `from` and `commit` and moves `branch` to it, no checkout; fails when the branch is no longer at `from`. */
+  | {
+      readonly kind: 'git.merge';
+      readonly key: string;
+      readonly branch: string;
+      readonly from: string;
+      readonly commit: string;
+      readonly tree: string;
+      readonly message: string;
+    }
   | { readonly kind: 'orca.removeWorktree'; readonly path: string; readonly discardUntracked: boolean };
 
 /** What a worker's `worker_done` mail says. `failed` means only that the worker could not finish; the verdict goes in the text. */
@@ -46,8 +54,9 @@ export type Made = ReadonlyMap<string, string>;
 
 export const workspaceKey = (workerKey: string): string => `${workerKey}:workspace`;
 export const startCommitKey = (workerKey: string): string => `${workerKey}:start`;
-/** A commit is read, not made: nothing to clean up in Orca. */
-export const isStartCommit = (key: string): boolean => key.endsWith(':start');
+export const integrateKey = (feature: string, ticket: string, buildSeq: number): string => `integrate:${feature}:${ticket}:${String(buildSeq)}`;
+/** Made or read by Git: nothing to clean up in Orca. */
+export const isGitKey = (key: string): boolean => key.endsWith(':start') || key.startsWith('integrate:');
 
 export type Warning = { readonly policy: string; readonly message: string; readonly fix: string };
 

@@ -59,8 +59,11 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       made.set(workspaceKey(effect.key), workspace);
       return;
     }
-    case 'git.moveBranch': {
-      await deps.git.moveBranch(context.mainCheckout, effect.branch, effect.from, effect.to);
+    case 'git.merge': {
+      const { branch, from, commit, tree, message } = effect;
+      const merge = await deps.git.commitTree(context.mainCheckout, tree, [from, commit], message);
+      await deps.git.moveBranch(context.mainCheckout, branch, from, merge);
+      made.set(effect.key, merge);
       return;
     }
     case 'orca.removeWorktree': {

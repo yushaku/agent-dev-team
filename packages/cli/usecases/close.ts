@@ -1,7 +1,9 @@
-// `team close`: fast-forwards the feature branch to the worker worktree's commits and closes the Run. It never merges into the base branch.
+// `team close`: checks every passed ticket is in the feature branch and closes the Run. It never merges into the base branch.
+import { worktreeOfTicket } from '../domain/integrate.ts';
 import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
-import type { Delivery } from '../domain/snapshot.ts';
+import type { Worktree } from '../domain/snapshot.ts';
+import { passed, unmerged } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type CloseInput = { readonly removeWorktree: boolean };
@@ -33,93 +35,80 @@ const workerRunning: Policy<CloseInput> = {
   },
 };
 
-/** Without it nobody can tell whether its commits reached the feature branch. */
-const workerWorktreeGone: Policy<CloseInput> = {
-  id: 'worker-worktree-gone',
+const ticketNotIntegrated: Policy<CloseInput> = {
+  id: 'ticket-not-integrated',
   severity: 'deny',
-  check: ({ state, delivery }) =>
-    !state.closed && delivery?.worker && !delivery.worker.head
+  check: ({ state, delivery }) => {
+    if (state.closed || !delivery) {
+      return;
+    }
+    const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces));
+    if (missing) {
+      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
+    }
+    // A gone worktree has nothing to compare: its record stands.
+    const ahead = state.tickets
+      .filter((ticket) => passed(ticket))
+      .map(({ no }) => ({ no, worktree: worktreeOfTicket(state, delivery, no) }))
+      .find(({ worktree }) => worktree?.head && !worktree.merged);
+    return ahead
       ? {
-          message: `the worker worktree ${delivery.worker.path} is gone; commits that are not on ${delivery.branch} would be left behind`,
-          fix: `check that ${delivery.branch} has the work (team log lists the reported commits)`,
+          message: `the worktree ${ahead.worktree?.path ?? ''} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
+          fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`,
         }
-      : undefined,
+      : undefined;
+  },
 };
 
+type Removal = { readonly effects: readonly Effect[]; readonly notes: readonly string[] };
 type Refusal = { readonly message: string; readonly fix: string };
-type Worker = NonNullable<Delivery['worker']> & { readonly head: string };
 
-/** The worker worktree, when there is one and it still exists. */
-const presentWorker = ({ worker }: Delivery): Worker | undefined => (worker?.head ? { ...worker, head: worker.head } : undefined);
-
-/** Why the branch at `from` cannot be moved to the worker's HEAD, or undefined. */
-function moveProblem({ branch, checkedOutAt }: Delivery, from: string, { path, head, fastForward }: Worker): Refusal | undefined {
-  if (!fastForward) {
+/** Every ticket worktree still there, or why one of them cannot go. */
+function removalOf(worktrees: readonly Worktree[]): Removal | Refusal {
+  const present = worktrees.filter(({ head }) => head);
+  const current = present.find(({ isCurrent }) => isCurrent);
+  if (current) {
+    // Orca stops the sessions of the worktree it removes, this command with them.
+    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: 'run team close from the main checkout' };
+  }
+  const dirty = present.find(({ changes }) => changes.length > 0);
+  if (dirty) {
     return {
-      message: `${branch} (${from}) does not fast-forward to the worker worktree's HEAD (${head})`,
-      fix: `in ${path}, git merge ${branch} (or git rebase ${branch}), then team close again`,
+      message: `the worktree ${dirty.path} has uncommitted changes: ${dirty.changes.join(', ')}`,
+      fix: 'commit or discard them there, or close without --remove-worktree',
     };
   }
-  // Moving only the ref would make that checkout look as if the new commits were undone in it.
-  return checkedOutAt
-    ? { message: `${branch} is checked out at ${checkedOutAt}`, fix: `git -C '${checkedOutAt}' merge --ff-only ${head}, then team close again` }
-    : undefined;
-}
-
-type Move = { readonly effects: readonly Effect[]; readonly commit: string; readonly note: string };
-
-/** The feature branch to the worker's commits; it stays when it has them, or when there is no worker worktree. */
-function moveOf(delivery: Delivery, worker: Worker | undefined, base: string): Move | Refusal {
-  const { branch, head: from } = delivery;
-  if (!from) {
-    return { message: `the feature branch ${branch} does not exist`, fix: `git branch ${branch} ${worker?.head ?? base}, then team close again` };
-  }
-  if (!worker || worker.delivered) {
-    return { effects: [], commit: from, note: `${branch} stays at ${from}` };
-  }
-  const { head: to } = worker;
-  return moveProblem(delivery, from, worker) ?? { effects: [{ kind: 'git.moveBranch', branch, from, to }], commit: to, note: `${branch} moved to ${to}` };
-}
-
-type Removal = { readonly effects: readonly Effect[]; readonly notes: readonly string[] };
-
-function removalOf(worker: Worker | undefined): Removal | Refusal {
-  if (!worker) {
-    return { effects: [], notes: ['no worker worktree to remove'] };
-  }
-  const { path, isCurrent, changes, reports } = worker;
-  if (isCurrent) {
-    // Orca stops the sessions of the worktree it removes, this command with them.
-    return { message: `team close runs inside the worktree it would remove: ${path}`, fix: 'run team close from the main checkout' };
-  }
-  return changes.length > 0
+  return present.length > 0
     ? {
-        message: `the worker worktree ${path} has uncommitted changes: ${changes.join(', ')}`,
-        fix: 'commit or discard them there, or close without --remove-worktree',
+        effects: present.map(({ path, reports }): Effect => ({ kind: 'orca.removeWorktree', path, discardUntracked: reports })),
+        notes: present.map(({ path }) => `removed ${path}`),
       }
-    : { effects: [{ kind: 'orca.removeWorktree', path, discardUntracked: reports }], notes: [`removed ${path}`] };
+    : { effects: [], notes: ['no ticket worktree to remove'] };
 }
 
 export const close: UseCase<CloseInput> = {
   name: 'close',
-  policies: [closeBeforeGate2, workerRunning, workerWorktreeGone],
-  readsDelivery: true,
+  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated],
+  readsChanges: true,
   decide: ({ state, delivery }, { removeWorktree }) => {
-    const { feature, runId } = state;
+    const { feature, runId, base } = state;
     if (!delivery) {
       throw new Error('team close: the snapshot has no delivery');
     }
-    const worker = presentWorker(delivery);
+    const { branch, head, worktrees } = delivery;
     if (state.closed) {
-      return removeWorktree && worker
-        ? refuse(`feature "${feature}" is already closed and kept its worktree`, `orca worktree rm --worktree 'path:${worker.path}'`)
+      const kept = removeWorktree ? worktrees.filter((worktree) => worktree.head) : [];
+      return kept.length > 0
+        ? refuse(
+            `feature "${feature}" is already closed and kept its worktrees`,
+            kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(' && '),
+          )
         : plan([]);
     }
-    const move = moveOf(delivery, worker, state.base);
-    if ('message' in move) {
-      return refuse(move.message, move.fix);
+    if (!head) {
+      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
     }
-    const removal = removeWorktree ? removalOf(worker) : { effects: [], notes: [] };
+    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
     if ('message' in removal) {
       return refuse(removal.message, removal.fix);
     }
@@ -132,10 +121,10 @@ export const close: UseCase<CloseInput> = {
           runId,
           actor: 'orchestrator',
           idemKey: `close:${feature}`,
-          data: { merged: false, branch: delivery.branch, commit: move.commit, worktree_removed: removal.effects.length > 0 },
+          data: { merged: false, branch, commit: head, worktree_removed: removal.effects.length > 0 },
         },
       ],
-      { effects: [...move.effects, ...removal.effects], notes: [move.note, ...removal.notes] },
+      { effects: removal.effects, notes: [`${branch} is at ${head}`, ...removal.notes] },
     );
   },
 };

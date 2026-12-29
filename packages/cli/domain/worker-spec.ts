@@ -24,7 +24,8 @@ export type SpecInput = {
 export type Work =
   | { readonly kind: 'ticket' }
   /** `reports` are the reviews that asked for changes, `poAnswer` what the PO said on rejecting gate 2: either or both. */
-  | { readonly kind: 'fix'; readonly reports: readonly string[]; readonly poAnswer?: string }
+  /** `merge` is the feature branch the ticket's branch now conflicts with. */
+  | { readonly kind: 'fix'; readonly reports: readonly string[]; readonly poAnswer?: string; readonly merge?: string }
   /** `from` is a commit or a branch, absent when the ticket's start was not recorded; `report` and `commit` are of the work under review, absent when it was not reported. */
   | { readonly kind: 'review'; readonly of: string; readonly from?: string; readonly report?: string; readonly commit?: string };
 
@@ -88,7 +89,10 @@ function workText(work: Work): string {
       const answer = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:\n\n${work.poAnswer.replaceAll(/^/gm, '> ')}`;
       const reports = work.reports.map((path) => `\`${path}\``).join(', ');
       const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      return [answer, review, "Commit on this worktree's branch."].filter(Boolean).join('\n\n');
+      const merge =
+        work.merge &&
+        `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
+      return [merge, answer, review, "Commit on this worktree's branch."].filter(Boolean).join('\n\n');
     }
     case 'review': {
       const to = work.commit ?? 'HEAD';

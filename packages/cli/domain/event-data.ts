@@ -20,6 +20,7 @@ const required: Readonly<Record<EventType, Readonly<Record<string, Kind>>>> = {
     workspace: 'string',
   },
   'report.submitted': { orca_task_id: 'string', verdict: 'string', report_path: 'string' },
+  'ticket.integrated': { ticket: 'string', commit: 'string', head: 'string' },
   'policy.overridden': { policy: 'string', because: 'string', command: 'string' },
   'run.closed': { merged: 'boolean', branch: 'string', commit: 'string', worktree_removed: 'boolean' },
 };

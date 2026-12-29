@@ -1,10 +1,11 @@
 // Every command runs this one path:
-// resolve context → load snapshot → policies → decide → apply effects → record events → hooks → `after` effects → print the next list.
+// resolve context → load snapshot → policies → decide → apply effects → record events → merge passed tickets → hooks
+// → `after` effects → print the next list.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
 import { checkRoles } from '../domain/config.ts';
 import type { NewEvent } from '../domain/events.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
-import { type Decision, isStartCommit, type Made, type Warning } from '../domain/plan.ts';
+import { type Decision, isGitKey, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { reconcile } from '../domain/reconcile.ts';
 import { shapeErrors } from '../domain/event-data.ts';
@@ -17,6 +18,7 @@ import { type Context, resolveFeature, resolvePlace } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
 import { applyAfter, applyEffects, notify } from './executor.ts';
+import { integrateDue } from './integrate.ts';
 
 export type RunOptions = {
   readonly feature?: string;
@@ -38,7 +40,7 @@ async function viewOf(orca: Orca, runId: string): Promise<OrcaView> {
 
 async function withSnapshot<T>(
   deps: Deps,
-  { feature, readsDelivery = false }: { feature?: string; readsDelivery?: boolean },
+  { feature, readsChanges = false }: { feature?: string; readsChanges?: boolean },
   work: (loaded: Loaded) => Promise<T>,
 ): Promise<T> {
   const place = await resolvePlace(deps);
@@ -51,7 +53,7 @@ async function withSnapshot<T>(
     // Read after Orca answered: `team submit` records before its Task ends there, so no reported Task looks lost.
     const events = store.read(context.feature);
     const state = reconcile(fold(context.feature, events, roles), events, orcaView);
-    const delivery = readsDelivery ? await deliveryOf(deps.git, context, events) : undefined;
+    const delivery = await deliveryOf(deps.git, context, events, readsChanges);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin, skillsDir } = deps;
     return await work({
@@ -75,7 +77,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
   return deps.telemetry.span(`team.${useCase.name}`, {}, async () => {
     const outcome = await withSnapshot(
       deps,
-      { feature: options.feature, readsDelivery: useCase.readsDelivery },
+      { feature: options.feature, readsChanges: useCase.readsChanges },
       async ({ context, snapshot, orcaView, store }) => {
         if (!useCase.startsRun && snapshot.state.runId === '-') {
           return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
@@ -100,9 +102,13 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
           throw new Error(`event shape: ${malformed.join(', ')}`);
         }
         const appended = store.append(toRecord);
+        const { checkRoles: roles } = snapshot.state;
+        const merged = await integrateDue(deps, { context, store, checkRoles: roles, orcaView });
         const events = store.read(context.feature);
-        const after = reconcile(fold(context.feature, events, snapshot.state.checkRoles), events, orcaView);
-        return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
+        const after = reconcile(fold(context.feature, events, roles), events, orcaView);
+        const delivery = await deliveryOf(deps.git, context, events, false);
+        const recorded = [...appended.recorded, ...merged];
+        return { ...appended, recorded, context, snapshot, after, delivery, made, warnings: verdict.warnings, decision };
       },
     );
     if (typeof outcome === 'number') {
@@ -118,7 +124,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       return 1;
     }
     const { next } = outcome.decision;
-    deps.io.out(next === undefined ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents)) : `next: ${next}\n`);
+    deps.io.out(next === undefined ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents, outcome.delivery)) : `next: ${next}\n`);
     return 0;
   });
 }
@@ -152,9 +158,9 @@ function printRecorded(deps: Deps, { warnings, recorded, existing, made, decisio
   if (recorded.length + existing.length === 0) {
     deps.io.out('no change: already recorded\n');
   }
-  if (existing.length > 0 && made.size > 0) {
-    // Another call recorded the step while this one's effects ran.
-    const stray = [...made].filter(([key]) => !isStartCommit(key)).map(([, id]) => id);
+  // Another call recorded the step while this one's effects ran.
+  const stray = [...made].filter(([key]) => !isGitKey(key)).map(([, id]) => id);
+  if (existing.length > 0 && stray.length > 0) {
     deps.io.err(`team: another call did this step first; what this one made is not recorded: ${stray.join(', ')}\n  fix: stop it in Orca\n`);
   }
   for (const note of existing.length > 0 ? [] : (decision.notes ?? [])) {

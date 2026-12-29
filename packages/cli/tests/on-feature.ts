@@ -56,9 +56,13 @@ export async function onFeature(
         commit: (_cwd, ref) => Promise.resolve(ref === 'none' ? undefined : `full-${ref}`),
         ensureBranch: () => Promise.resolve(),
         findBranch: () => Promise.resolve({ head: 'full-feature' }),
-        isAncestor: notUsed,
+        // Every worktree's work is already in the feature branch: a passed ticket integrates without a merge.
+        isAncestor: () => Promise.resolve(true),
+        mergeBase: () => Promise.resolve(undefined),
+        mergeTree: notUsed,
+        commitTree: notUsed,
         moveBranch: notUsed,
-        changes: notUsed,
+        changes: () => Promise.resolve([]),
         ...git,
       },
       orca: {

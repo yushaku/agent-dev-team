@@ -7,6 +7,7 @@ export const eventTypes = [
   'gate.resolved',
   'task.dispatched',
   'report.submitted',
+  'ticket.integrated',
   'policy.overridden',
   'run.closed',
 ] as const;

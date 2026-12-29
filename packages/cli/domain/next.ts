@@ -1,5 +1,7 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
-import { builder, holderOf, openWork, passed, type RunState, type TicketState, type Waiting } from './state.ts';
+import { dueTickets, integration, type Obstacle } from './integrate.ts';
+import type { Delivery } from './snapshot.ts';
+import { builder, holderOf, landed, openWork, type RunState, type TicketState, unmerged, type Waiting } from './state.ts';
 
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
 export const resolveGate = (gate: string): string =>
@@ -12,7 +14,7 @@ const dispatch = (role: string, ticket: string): string => `team dispatch ${role
 
 /** `line` is a literal command, or a sentence for the Orchestrator to judge; the other fields are the same facts as data. */
 export type Item = {
-  readonly kind: 'init' | 'waiting' | 'ended' | 'judgement' | 'fix' | 'review' | 'build' | 'gate' | 'close';
+  readonly kind: 'init' | 'waiting' | 'ended' | 'judgement' | 'integrate' | 'conflict' | 'fix' | 'review' | 'build' | 'gate' | 'close';
   readonly line: string;
   readonly ticket?: string;
   readonly role?: string;
@@ -88,13 +90,47 @@ const endedItems = (tickets: readonly TicketState[], { claim }: Slots): Item[] =
       return { kind: 'ended', line, ticket: no, role };
     });
 
-const sendsOut = new Set<Item['kind']>(['fix', 'review', 'build']);
+const integrate = (ticket: string): string => `team integrate --ticket ${ticket}`;
+
+function obstacleLine(no: string, obstacle: Exclude<Obstacle, { on: 'conflict' }>): string {
+  switch (obstacle.on) {
+    case 'checked-out': {
+      return `ticket ${no} passed but ${obstacle.branch} is checked out at ${obstacle.at}; switch that worktree to another branch, then: ${integrate(no)}`;
+    }
+    case 'no-branch': {
+      return `ticket ${no} passed but ${obstacle.branch} does not exist; restore it, then: ${integrate(no)}`;
+    }
+    case 'gone': {
+      return `ticket ${no} passed but its worktree ${obstacle.path} is gone; merge its branch by hand, then: ${integrate(no)} --override worker-worktree-gone --because "<how>"`;
+    }
+  }
+}
+
+/** A conflict goes back to the ticket's builder; the rest is the Orchestrator's to do. */
+function mergeItems(state: RunState, delivery: Delivery | undefined, { claim }: Slots): Item[] {
+  if (!delivery) {
+    return [];
+  }
+  return dueTickets(state).flatMap(({ no }): Item[] => {
+    const step = integration(state, delivery, no);
+    if (!('on' in step)) {
+      return [{ kind: 'integrate', line: integrate(no), ticket: no }];
+    }
+    if (step.on !== 'conflict') {
+      return [{ kind: 'integrate', line: obstacleLine(no, step), ticket: no }];
+    }
+    return claim(no) ? [] : [{ kind: 'conflict', line: dispatch(builder, no), ticket: no, role: builder }];
+  });
+}
+
+const sendsOut = new Set<Item['kind']>(['integrate', 'conflict', 'fix', 'review', 'build']);
 
 /**
- * Waiting workers and ended ones first, then judgement, then fixes, reviews, new builds, gates and close; tickets in their order.
- * The slots `maxAgents` leaves free go to ended, fix, review and build in that order; a judgement's send back gets what is left.
+ * Waiting workers and ended ones first, then integrations and conflicts, judgement, fixes, reviews, new builds, gates and close;
+ * tickets in their order. The slots `maxAgents` leaves free go to ended, conflict, fix, review and build in that order;
+ * a judgement's send back gets what is left.
  */
-export function nextSteps(state: RunState, maxAgents: number): readonly Item[] {
+export function nextSteps(state: RunState, maxAgents: number, delivery?: Delivery): readonly Item[] {
   if (state.runId === '-') {
     return [{ kind: 'init', line: startRun(state.feature) }];
   }
@@ -105,22 +141,23 @@ export function nextSteps(state: RunState, maxAgents: number): readonly Item[] {
   const fromOrca = [...state.waiting.map((waiting) => waitingItem(waiting, state.runId)), ...endedItems(state.tickets, free)];
   // An open gate is never hidden: answering the PO needs no agent.
   const waiting = ['gate1', 'gate2'].filter((gate) => state.gates[gate] === 'open').map((gate): Item => ({ kind: 'gate', line: askPo(gate) }));
-  const rest = actionable(state, free).filter(({ line }) => waiting.every((gate) => gate.line !== line));
+  const rest = actionable(state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   // Gates and close cover all the work: they wait until no worker is out.
   const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === 'judgement' || state.tasksOut.length === 0);
   return [...fromOrca, ...allowed, ...waiting];
 }
 
-function actionable(state: RunState, free: Slots): readonly Item[] {
+function actionable(state: RunState, free: Slots, delivery: Delivery | undefined): readonly Item[] {
   if (state.gates.gate1 !== 'approved') {
     return [gate1Item(state)];
   }
+  const merges = mergeItems(state, delivery, free);
   if (state.gates.gate2 === 'rejected') {
     const rescope = `re-scope (${openGate1})`;
     const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, '<no>')}) or ${rescope}`;
-    return [{ kind: 'judgement', line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
+    return [...merges, { kind: 'judgement', line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
-  return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state, free);
+  return state.tickets.every((ticket) => landed(ticket, state.workspaces)) ? [gate2Item(state)] : [...merges, ...ticketItems(state, free)];
 }
 
 function gate1Item({ gates }: RunState): Item {
@@ -137,8 +174,8 @@ function gate2Item({ gates }: RunState): Item {
   return { kind: 'gate', line: gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>' };
 }
 
-function ticketItems({ tickets, checkRoles, tasksOut }: RunState, { claim }: Slots): readonly Item[] {
-  const work = openWork(tickets);
+function ticketItems({ tickets, checkRoles, tasksOut, workspaces }: RunState, { claim }: Slots): readonly Item[] {
+  const work = openWork(tickets, workspaces);
   const sendOut = (kind: 'fix' | 'review' | 'build', role: string, list: readonly TicketState[]): Item[] =>
     // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
     list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }));
@@ -147,8 +184,9 @@ function ticketItems({ tickets, checkRoles, tasksOut }: RunState, { claim }: Slo
   const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, claim(ticket.no)));
   const items = [...decide, ...sent];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  // A Task that is out may unblock the rest.
-  return items.length > 0 || tasksOut.length > 0 || tickets.some(({ lost }) => lost) ? items : [{ kind: 'judgement', line: stuck }];
+  // A Task that is out or a ticket about to merge may unblock the rest.
+  const moving = tasksOut.length > 0 || tickets.some((ticket) => ticket.lost ?? unmerged(ticket, workspaces));
+  return items.length > 0 || moving ? items : [{ kind: 'judgement', line: stuck }];
 }
 
 function judgement({ no, checks, build, report }: TicketState, busy: string | undefined): Item {

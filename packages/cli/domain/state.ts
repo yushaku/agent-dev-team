@@ -16,6 +16,8 @@ export type TicketState = {
   readonly lost?: { readonly role: string; readonly status: string; readonly dispatchId: string };
   /** The latest report; it stays while a later Task is out. */
   readonly report?: { readonly role: string; readonly verdict: string };
+  /** The commit of the feature branch that has this ticket; gone at its next builder report. */
+  readonly integrated?: string;
   /** The latest builder verdict; other roles' reports leave it. */
   readonly build?: string;
   /** The latest verdict of each check role since the latest builder report. */
@@ -35,7 +37,7 @@ export type Report = {
   readonly commit: string;
 };
 
-type Stage = 'planning' | 'gate1' | 'building' | 'reviewing' | 'fixing' | 'judgement' | 'gate2' | 'closing' | 'closed';
+type Stage = 'planning' | 'gate1' | 'building' | 'reviewing' | 'fixing' | 'integrating' | 'judgement' | 'gate2' | 'closing' | 'closed';
 
 type Facts = {
   readonly feature: string;
@@ -138,6 +140,11 @@ function apply(facts: Facts, event: TeamEvent): Facts {
     case 'report.submitted': {
       return withReport(facts, event);
     }
+    case 'ticket.integrated': {
+      const no = field(event, 'ticket');
+      const commit = field(event, 'commit');
+      return { ...facts, tickets: facts.tickets.map((ticket) => (ticket.no === no ? { ...ticket, integrated: commit } : ticket)) };
+    }
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };
     }
@@ -187,7 +194,7 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   if (!ticket?.taskOut) {
     return facts;
   }
-  const { taskOut, ...rest } = ticket;
+  const { taskOut, integrated, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, 'verdict') };
   const isCheck = facts.checkRoles.includes(report.role);
   // New code: every earlier verdict was about older code.
@@ -196,20 +203,20 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
   // One fix round however many checks ask for it.
   const newRound = !asksChanges(ticket) && asksChanges({ checks });
-  const after = { ...rest, ...(isBuild && { build: report.verdict }), report, checks, round: newRound ? ticket.round + 1 : ticket.round };
+  const after = {
+    ...rest,
+    ...(!isBuild && integrated !== undefined && { integrated }),
+    ...(isBuild && { build: report.verdict }),
+    report,
+    checks,
+    round: newRound ? ticket.round + 1 : ticket.round,
+  };
   return {
     ...facts,
     tickets: facts.tickets.map((known) => (known === ticket ? after : known)),
     reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, 'report_path'), commit: field(event, 'commit') }],
   };
 }
-
-/** The worktree of the latest dispatch in `events`; undefined when there is none. */
-export const workerWorktree = (events: readonly TeamEvent[]): string | undefined =>
-  events
-    .filter(({ type }) => type === dispatchedType)
-    .map((event) => field(event, 'workspace'))
-    .findLast(Boolean);
 
 export const builder = 'builder';
 export const changesRequested = 'changes requested';
@@ -221,7 +228,7 @@ export const passed = ({ checks }: TicketState): boolean => allPass(checks);
 
 export const asksChanges = ({ checks }: Pick<TicketState, 'checks'>): boolean => Object.values(checks).includes(changesRequested);
 
-export function stageOf({ closed, gates, tickets, checkRoles }: Facts): Stage {
+export function stageOf({ closed, gates, tickets, checkRoles, workspaces }: Facts): Stage {
   if (closed) {
     return 'closed';
   }
@@ -237,10 +244,10 @@ export function stageOf({ closed, gates, tickets, checkRoles }: Facts): Stage {
   if (gates.gate2 === 'rejected') {
     return 'judgement';
   }
-  if (tickets.every((ticket) => passed(ticket))) {
+  if (tickets.every((ticket) => landed(ticket, workspaces))) {
     return gates.gate2 === 'approved' ? 'closing' : 'gate2';
   }
-  const { decide, fix, review, build } = openWork(tickets);
+  const { decide, fix, review, build } = openWork(tickets, workspaces);
   if (decide.length > 0) {
     return 'judgement';
   }
@@ -250,16 +257,26 @@ export function stageOf({ closed, gates, tickets, checkRoles }: Facts): Stage {
   if (review.length > 0) {
     return 'reviewing';
   }
-  return build.length > 0 ? 'building' : 'judgement';
+  if (build.length > 0) {
+    return 'building';
+  }
+  return tickets.some((ticket) => unmerged(ticket, workspaces)) ? 'integrating' : 'judgement';
 }
 
+/** Passed, and its worktree's work is not recorded in the feature branch. */
+export const unmerged = (ticket: TicketState, workspaces: RunState['workspaces']): boolean =>
+  passed(ticket) && ticket.integrated === undefined && Boolean(workspaces[ticket.no]);
+
+/** Passed and in the feature branch: what a ticket it blocks waits for. */
+export const landed = (ticket: TicketState, workspaces: RunState['workspaces']): boolean => passed(ticket) && !unmerged(ticket, workspaces);
+
 /** The tickets that have not passed, by what each needs while no Task is out. A blocked one is in no list. */
-export function openWork(tickets: readonly TicketState[]) {
+export function openWork(tickets: readonly TicketState[], workspaces: RunState['workspaces']) {
   const left = tickets.filter((ticket) => !passed(ticket));
   const fix = left.filter((ticket) => asksChanges(ticket));
   const review = left.filter(({ build, checks }) => Object.keys(checks).length === 0 && build === 'implemented');
   const decide = left.filter((ticket) => ticket.report && !fix.includes(ticket) && !review.includes(ticket));
-  const done = new Set(tickets.filter((ticket) => passed(ticket)).map(({ no }) => no));
+  const done = new Set(tickets.filter((ticket) => landed(ticket, workspaces)).map(({ no }) => no));
   const build = left.filter(({ report, blockedBy }) => !report && blockedBy.every((no) => done.has(no)));
   return { decide, fix, review, build };
 }

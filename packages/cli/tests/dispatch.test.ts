@@ -203,6 +203,8 @@ void test("a review covers the ticket's own branch, also on rework after a pass"
   onPlan(async (run) => {
     await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
     await sendAndReport(run, 'reviewer', '01', 'pass');
+    // `record` reports without `team submit`, which would have merged it.
+    await run.team('integrate', '--ticket', '01');
     await sendAndReport(run, 'builder', '02', 'implemented', 'c2');
     await sendAndReport(run, 'reviewer', '02', 'pass', 'c2');
     assert.match(specOf(run), /Range: `start:1\.\.c2`/);
@@ -480,7 +482,7 @@ void test('ticket-blocked warns until the blocker passed', () =>
   onPlan(async (run) => {
     const early = await run.dispatch('builder', '02');
     assert.equal(early.code, 0);
-    assert.match(early.err, /\[ticket-blocked\] ticket 02 is blocked by tickets that have not passed: 01/);
+    assert.match(early.err, /\[ticket-blocked\] ticket 02 is blocked by tickets that have not passed and merged: 01/);
   }));
 
 void test('review-without-build warns for every role that reviews', () =>

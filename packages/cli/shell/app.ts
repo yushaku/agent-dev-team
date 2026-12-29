@@ -6,6 +6,7 @@ import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
 import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
+import { integrate } from '../usecases/integrate.ts';
 import { log, logLine } from '../usecases/log.ts';
 import { next } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
@@ -178,6 +179,22 @@ const submitCommand = buildCommand<SubmitFlags, [], AppContext>({
   docs: { brief: 'For a worker: hand in your Task and wake the Orchestrator. Again with the same flags: only wakes it again' },
 });
 
+const integrateCommand = buildCommand<CommandFlags & { readonly ticket: string }, [], AppContext>({
+  func(flags) {
+    return reported(this, () => runCommand(this.deps, integrate, { ticket: flags.ticket }, options(flags)));
+  },
+  parameters: {
+    flags: { ...commandFlags, ticket: { kind: 'parsed', parse: String, brief: 'A passed ticket, e.g. 01', placeholder: 'NN' } },
+  },
+  docs: {
+    brief: "Merge a passed ticket's branch into the feature branch, without a checkout",
+    fullDescription:
+      "Merge a passed ticket's branch into the feature branch, without a checkout. Every command that records does this itself; run it when team next lists it. " +
+      'Refused on a conflict (dispatch the builder), or while the feature branch is checked out somewhere. ' +
+      'Denied when the ticket worktree is gone (worker-worktree-gone): override it once its branch is merged by hand.',
+  },
+});
+
 const closeCommand = buildCommand<CommandFlags & { readonly 'remove-worktree'?: boolean }, [], AppContext>({
   func(flags) {
     return reported(this, () => runCommand(this.deps, close, { removeWorktree: flags['remove-worktree'] ?? false }, options(flags)));
@@ -187,13 +204,19 @@ const closeCommand = buildCommand<CommandFlags & { readonly 'remove-worktree'?: 
       ...commandFlags,
       'remove-worktree': {
         kind: 'boolean',
-        brief: 'Then remove the worker worktree, with its untracked .team/ reports; refused over other uncommitted changes',
+        brief: 'Then remove the ticket worktrees, with their untracked .team/ reports; refused over other uncommitted changes',
         optional: true,
         withNegated: false,
       },
     },
   },
-  docs: { brief: "Fast-forward the feature branch to the workers' commits and close the Run; never merges into the base branch" },
+  docs: {
+    brief: 'Close the Run once every passed ticket is in the feature branch; never merges into the base branch',
+    fullDescription:
+      'Close the Run; never merges into the base branch. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), ' +
+      'and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). ' +
+      '--remove-worktree is refused from inside a ticket worktree or over uncommitted changes.',
+  },
 });
 
 type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string };
@@ -219,6 +242,7 @@ const app = buildApplication(
       init: initCommand,
       dispatch: dispatchCommand,
       submit: submitCommand,
+      integrate: integrateCommand,
       close: closeCommand,
       status: statusCommand,
       next: nextCommand,

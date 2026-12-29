@@ -1,11 +1,12 @@
 // `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the ticket's own worktree.
 import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
+import { worktreeOfTicket } from '../domain/integrate.ts';
 import { type Picked, pickAlias } from '../domain/pick-alias.ts';
 import { plan, refuse, startCommitKey, type PlannedLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
-import { allPass, asksChanges, builder, changesRequested, dispatchedType, holderOf, passed, type Report, type RunState, ticketNo } from '../domain/state.ts';
+import { allPass, asksChanges, builder, changesRequested, dispatchedType, holderOf, landed, type Report, type RunState, ticketNo } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
@@ -52,11 +53,11 @@ const ticketBlocked: Policy<DispatchInput> = {
   severity: 'warn',
   check: ({ state }, input) => {
     const ticket = ticketOf(state, input);
-    const done = new Set(state.tickets.filter((known) => passed(known)).map(({ no }) => no));
+    const done = new Set(state.tickets.filter((known) => landed(known, state.workspaces)).map(({ no }) => no));
     const waitsFor = ticket?.blockedBy.filter((no) => !done.has(no)) ?? [];
     return ticket && input.role === builder && waitsFor.length > 0
       ? {
-          message: `ticket ${ticket.no} is blocked by tickets that have not passed: ${waitsFor.join(', ')}`,
+          message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(', ')}`,
           fix: 'finish those first (team next lists what to do)',
         }
       : undefined;
@@ -116,23 +117,29 @@ function rejectionOf(events: readonly TeamEvent[]): string | undefined {
   return last?.type === 'gate.resolved' && last.data.approved === false ? field(last, 'answer') : undefined;
 }
 
+function reviewOf(snapshot: Snapshot, reviewed: string, no: string): Work {
+  const built = snapshot.state.reports.findLast((report) => report.ticket === no && report.role === reviewed);
+  const earlier = dispatchesOf(snapshot.events, no);
+  // The ticket's own branch: from where its worktree started. One not started yet starts at the feature branch;
+  // a ticket an older CLI dispatched has no recorded start, and no other commit stands in for it.
+  const start = earlier.length > 0 ? earlier.map((event) => field(event, 'start_commit')).find(Boolean) : snapshot.state.branch;
+  // After the ticket's branch merged the feature branch, a range from the start would hold other tickets' work too.
+  const worktree = worktreeOfTicket(snapshot.state, snapshot.delivery, no);
+  const from = start && worktree?.base && worktree.base !== worktree.head ? worktree.base : start;
+  return {
+    kind: 'review',
+    of: reviewed,
+    ...(from && { from }),
+    ...(built?.path && { report: built.path }),
+    ...(built?.commit && { commit: built.commit }),
+  };
+}
+
 /** What the worker is to do, from the reports so far. */
 function workOf(snapshot: Snapshot, role: string, no: string): Work {
-  const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== undefined) {
-    const built = reports.findLast((report) => report.role === reviewed);
-    const earlier = dispatchesOf(snapshot.events, no);
-    // The ticket's own branch: from where its worktree started. One not started yet starts at the feature branch;
-    // a ticket an older CLI dispatched has no recorded start, and no other commit stands in for it.
-    const from = earlier.length > 0 ? earlier.map((event) => field(event, 'start_commit')).find(Boolean) : snapshot.state.branch;
-    return {
-      kind: 'review',
-      of: reviewed,
-      ...(from && { from }),
-      ...(built?.path && { report: built.path }),
-      ...(built?.commit && { commit: built.commit }),
-    };
+    return reviewOf(snapshot, reviewed, no);
   }
   // The last build a check settled, so a retry in a fix round still finds its reviews, and work after a pass does not.
   const asked = settledChecks(snapshot.state, no)
@@ -140,7 +147,11 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
     .map(({ path }) => path);
   const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : undefined;
-  return reviews.length > 0 || poAnswer ? { kind: 'fix', reports: reviews, ...(poAnswer && { poAnswer }) } : { kind: 'ticket' };
+  const conflicts = role === builder && worktreeOfTicket(snapshot.state, snapshot.delivery, no)?.conflicts;
+  const merge = conflicts ? snapshot.state.branch : undefined;
+  return reviews.length > 0 || poAnswer || merge
+    ? { kind: 'fix', reports: reviews, ...(poAnswer && { poAnswer }), ...(merge && { merge }) }
+    : { kind: 'ticket' };
 }
 
 /** The worktree of the ticket's earlier Tasks, else a new one at the commit read under `startKey`. */

@@ -7398,6 +7398,7 @@ var eventTypes = [
   "gate.resolved",
   "task.dispatched",
   "report.submitted",
+  "ticket.integrated",
   "policy.overridden",
   "run.closed"
 ];
@@ -7615,8 +7616,29 @@ var gitCli = {
       throw error;
     }
   },
+  async mergeBase(cwd, one, other) {
+    try {
+      return await exec("git", ["merge-base", one, other], cwd);
+    } catch (error) {
+      if (error.code === 1) {
+        return;
+      }
+      throw error;
+    }
+  },
+  async mergeTree(cwd, ours, theirs) {
+    try {
+      return await exec("git", ["merge-tree", "--write-tree", "--no-messages", ours, theirs], cwd);
+    } catch (error) {
+      if (error.code === 1) {
+        return;
+      }
+      throw error;
+    }
+  },
+  commitTree: (cwd, tree, parents, message) => exec("git", ["commit-tree", tree, ...parents.flatMap((parent) => ["-p", parent]), "-m", message], cwd),
   async moveBranch(cwd, branch, from, to) {
-    await exec("git", ["update-ref", "-m", "team close", `refs/heads/${branch}`, to, from], cwd);
+    await exec("git", ["update-ref", "-m", "team integrate", `refs/heads/${branch}`, to, from], cwd);
   },
   async changes(worktree) {
     const status2 = await exec("git", ["status", "--porcelain", "--untracked-files=normal"], worktree);
@@ -9141,12 +9163,12 @@ var text_en = {
   exceptionWhileRunningCommand(exc) {
     return `Command failed, ${(this.formatException ?? formatException)(exc)}`;
   },
-  exceptionWhileRunningIntegrationHook({ exception, hook, integration }) {
-    return `Unexpected exception thrown by '${integration}' integration during '${hook}' hook.
+  exceptionWhileRunningIntegrationHook({ exception, hook, integration: integration2 }) {
+    return `Unexpected exception thrown by '${integration2}' integration during '${hook}' hook.
 ${(this.formatException ?? formatException)(exception)}`;
   },
-  exceptionWhileRunningIntegrationFlag({ exception, integration }) {
-    return `Unexpected exception thrown by "--${integration}" flag from the '${integration}' integration.
+  exceptionWhileRunningIntegrationFlag({ exception, integration: integration2 }) {
+    return `Unexpected exception thrown by "--${integration2}" flag from the '${integration2}' integration.
 ${(this.formatException ?? formatException)(exception)}`;
   },
   commandErrorResult(err) {
@@ -9264,8 +9286,8 @@ function version({
   };
 }
 async function runHook(integrations, hookName, context, args) {
-  for (const [name, integration] of Object.entries(integrations)) {
-    const hook = integration.hooks?.[hookName];
+  for (const [name, integration2] of Object.entries(integrations)) {
+    const hook = integration2.hooks?.[hookName];
     if (hook) {
       try {
         await hook.call(context, args);
@@ -9290,7 +9312,7 @@ function checkIntegrationsForCollisions(integrations, caseStyle) {
   let routeMapDefault;
   const flagNames = new Set(Object.keys(integrations));
   const aliases = /* @__PURE__ */ new Map();
-  for (const [name, integration] of Object.entries(integrations)) {
+  for (const [name, integration2] of Object.entries(integrations)) {
     if (caseStyle === "allow-kebab-for-camel") {
       const camelCase = convertKebabCaseToCamelCase(name);
       if (camelCase !== name && flagNames.has(camelCase)) {
@@ -9299,8 +9321,8 @@ function checkIntegrationsForCollisions(integrations, caseStyle) {
         );
       }
     }
-    if (integration.flag) {
-      if (integration.flag.defaultForRouteMap) {
+    if (integration2.flag) {
+      if (integration2.flag.defaultForRouteMap) {
         if (routeMapDefault) {
           throw new InternalError(
             `Multiple integrations provide a default flag for route maps: '${routeMapDefault}' and '${name}'`
@@ -9308,7 +9330,7 @@ function checkIntegrationsForCollisions(integrations, caseStyle) {
         }
         routeMapDefault = name;
       }
-      for (const alias of integration.flag.aliases ?? []) {
+      for (const alias of integration2.flag.aliases ?? []) {
         const flagForAlias = aliases.get(alias);
         if (flagForAlias) {
           throw new InternalError(
@@ -9348,17 +9370,17 @@ function checkIntegrationsForFlagNameConflicts(root, additionalFlags, caseStyle)
 }
 function gatherAdditionalFlagsFromIntegrations(integrations) {
   const flags = [];
-  for (const [name, integration] of Object.entries(integrations)) {
-    if (integration.flag) {
-      flags.push({ ...integration.flag, name });
+  for (const [name, integration2] of Object.entries(integrations)) {
+    if (integration2.flag) {
+      flags.push({ ...integration2.flag, name });
     }
   }
   return flags;
 }
 function validateIntegrations(integrations, root, config) {
-  for (const [name, integration] of Object.entries(integrations)) {
+  for (const [name, integration2] of Object.entries(integrations)) {
     try {
-      integration.validate?.(root, config);
+      integration2.validate?.(root, config);
     } catch (exc) {
       throw new InternalError(`Integration '${name}' failed validation: ${String(exc)}`, { cause: exc });
     }
@@ -10148,114 +10170,14 @@ async function run2(app2, inputs, context) {
 // domain/plan.ts
 var workspaceKey = (workerKey) => `${workerKey}:workspace`;
 var startCommitKey = (workerKey) => `${workerKey}:start`;
-var isStartCommit = (key) => key.endsWith(":start");
+var integrateKey = (feature, ticket, buildSeq) => `integrate:${feature}:${ticket}:${String(buildSeq)}`;
+var isGitKey = (key) => key.endsWith(":start") || key.startsWith("integrate:");
 var plan = (events, options2 = {}) => ({
   ...options2,
   kind: "plan",
   record: typeof events === "function" ? events : () => events
 });
 var refuse = (message, fix) => ({ kind: "refusal", message, fix });
-
-// usecases/close.ts
-var closeBeforeGate2 = {
-  id: "close-before-gate2",
-  severity: "deny",
-  // Once the Run is closed there is nothing for a policy to protect.
-  check: ({ state }) => !state.closed && state.gates.gate2 !== "approved" ? {
-    message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
-    fix: "team next lists what comes before it"
-  } : void 0
-};
-var workerRunning = {
-  id: "worker-running",
-  severity: "deny",
-  check: ({ state, tasks }) => {
-    const running = tasks.filter(({ status: status2 }) => status2 === "dispatched");
-    return !state.closed && running.length > 0 ? {
-      message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
-      fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
-    } : void 0;
-  }
-};
-var workerWorktreeGone = {
-  id: "worker-worktree-gone",
-  severity: "deny",
-  check: ({ state, delivery }) => !state.closed && delivery?.worker && !delivery.worker.head ? {
-    message: `the worker worktree ${delivery.worker.path} is gone; commits that are not on ${delivery.branch} would be left behind`,
-    fix: `check that ${delivery.branch} has the work (team log lists the reported commits)`
-  } : void 0
-};
-var presentWorker = ({ worker }) => worker?.head ? { ...worker, head: worker.head } : void 0;
-function moveProblem({ branch, checkedOutAt }, from, { path, head, fastForward }) {
-  if (!fastForward) {
-    return {
-      message: `${branch} (${from}) does not fast-forward to the worker worktree's HEAD (${head})`,
-      fix: `in ${path}, git merge ${branch} (or git rebase ${branch}), then team close again`
-    };
-  }
-  return checkedOutAt ? { message: `${branch} is checked out at ${checkedOutAt}`, fix: `git -C '${checkedOutAt}' merge --ff-only ${head}, then team close again` } : void 0;
-}
-function moveOf(delivery, worker, base) {
-  const { branch, head: from } = delivery;
-  if (!from) {
-    return { message: `the feature branch ${branch} does not exist`, fix: `git branch ${branch} ${worker?.head ?? base}, then team close again` };
-  }
-  if (!worker || worker.delivered) {
-    return { effects: [], commit: from, note: `${branch} stays at ${from}` };
-  }
-  const { head: to } = worker;
-  return moveProblem(delivery, from, worker) ?? { effects: [{ kind: "git.moveBranch", branch, from, to }], commit: to, note: `${branch} moved to ${to}` };
-}
-function removalOf(worker) {
-  if (!worker) {
-    return { effects: [], notes: ["no worker worktree to remove"] };
-  }
-  const { path, isCurrent, changes, reports } = worker;
-  if (isCurrent) {
-    return { message: `team close runs inside the worktree it would remove: ${path}`, fix: "run team close from the main checkout" };
-  }
-  return changes.length > 0 ? {
-    message: `the worker worktree ${path} has uncommitted changes: ${changes.join(", ")}`,
-    fix: "commit or discard them there, or close without --remove-worktree"
-  } : { effects: [{ kind: "orca.removeWorktree", path, discardUntracked: reports }], notes: [`removed ${path}`] };
-}
-var close = {
-  name: "close",
-  policies: [closeBeforeGate2, workerRunning, workerWorktreeGone],
-  readsDelivery: true,
-  decide: ({ state, delivery }, { removeWorktree }) => {
-    const { feature, runId } = state;
-    if (!delivery) {
-      throw new Error("team close: the snapshot has no delivery");
-    }
-    const worker = presentWorker(delivery);
-    if (state.closed) {
-      return removeWorktree && worker ? refuse(`feature "${feature}" is already closed and kept its worktree`, `orca worktree rm --worktree 'path:${worker.path}'`) : plan([]);
-    }
-    const move = moveOf(delivery, worker, state.base);
-    if ("message" in move) {
-      return refuse(move.message, move.fix);
-    }
-    const removal = removeWorktree ? removalOf(worker) : { effects: [], notes: [] };
-    if ("message" in removal) {
-      return refuse(removal.message, removal.fix);
-    }
-    return plan(
-      [
-        {
-          type: "run.closed",
-          v: 1,
-          feature,
-          runId,
-          actor: "orchestrator",
-          idemKey: `close:${feature}`,
-          data: { merged: false, branch: delivery.branch, commit: move.commit, worktree_removed: removal.effects.length > 0 }
-        }
-      ],
-      { effects: [...move.effects, ...removal.effects], notes: [move.note, ...removal.notes] }
-    );
-  }
-};
 
 // domain/state.ts
 var dispatchedType = "task.dispatched";
@@ -10312,6 +10234,11 @@ function apply(facts, event) {
     case "report.submitted": {
       return withReport(facts, event);
     }
+    case "ticket.integrated": {
+      const no = field(event, "ticket");
+      const commit = field(event, "commit");
+      return { ...facts, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
+    }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
     }
@@ -10350,27 +10277,33 @@ function withReport(facts, event) {
   if (!ticket?.taskOut) {
     return facts;
   }
-  const { taskOut, ...rest } = ticket;
+  const { taskOut, integrated, ...rest } = ticket;
   const report = { role: taskOut.role, verdict: field(event, "verdict") };
   const isCheck = facts.checkRoles.includes(report.role);
   const isBuild = report.role === builder;
   const before = isBuild ? {} : ticket.checks;
   const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
   const newRound = !asksChanges(ticket) && asksChanges({ checks });
-  const after = { ...rest, ...isBuild && { build: report.verdict }, report, checks, round: newRound ? ticket.round + 1 : ticket.round };
+  const after = {
+    ...rest,
+    ...!isBuild && integrated !== void 0 && { integrated },
+    ...isBuild && { build: report.verdict },
+    report,
+    checks,
+    round: newRound ? ticket.round + 1 : ticket.round
+  };
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
     reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
   };
 }
-var workerWorktree = (events) => events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")).findLast(Boolean);
 var builder = "builder";
 var changesRequested = "changes requested";
 var allPass = (verdicts2) => Object.keys(verdicts2).length > 0 && Object.values(verdicts2).every((verdict) => verdict === "pass");
 var passed = ({ checks }) => allPass(checks);
 var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
-function stageOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2 }) {
+function stageOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2, workspaces }) {
   if (closed) {
     return "closed";
   }
@@ -10384,10 +10317,10 @@ function stageOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2 }) {
   if (gates2.gate2 === "rejected") {
     return "judgement";
   }
-  if (tickets.every((ticket) => passed(ticket))) {
+  if (tickets.every((ticket) => landed(ticket, workspaces))) {
     return gates2.gate2 === "approved" ? "closing" : "gate2";
   }
-  const { decide, fix, review, build } = openWork(tickets);
+  const { decide, fix, review, build } = openWork(tickets, workspaces);
   if (decide.length > 0) {
     return "judgement";
   }
@@ -10397,17 +10330,158 @@ function stageOf({ closed, gates: gates2, tickets, checkRoles: checkRoles2 }) {
   if (review.length > 0) {
     return "reviewing";
   }
-  return build.length > 0 ? "building" : "judgement";
+  if (build.length > 0) {
+    return "building";
+  }
+  return tickets.some((ticket) => unmerged(ticket, workspaces)) ? "integrating" : "judgement";
 }
-function openWork(tickets) {
+var unmerged = (ticket, workspaces) => passed(ticket) && ticket.integrated === void 0 && Boolean(workspaces[ticket.no]);
+var landed = (ticket, workspaces) => passed(ticket) && !unmerged(ticket, workspaces);
+function openWork(tickets, workspaces) {
   const left = tickets.filter((ticket) => !passed(ticket));
   const fix = left.filter((ticket) => asksChanges(ticket));
   const review = left.filter(({ build: build2, checks }) => Object.keys(checks).length === 0 && build2 === "implemented");
   const decide = left.filter((ticket) => ticket.report && !fix.includes(ticket) && !review.includes(ticket));
-  const done = new Set(tickets.filter((ticket) => passed(ticket)).map(({ no }) => no));
+  const done = new Set(tickets.filter((ticket) => landed(ticket, workspaces)).map(({ no }) => no));
   const build = left.filter(({ report, blockedBy }) => !report && blockedBy.every((no) => done.has(no)));
   return { decide, fix, review, build };
 }
+
+// domain/integrate.ts
+var worktreeOfTicket = ({ workspaces }, delivery, no) => delivery?.worktrees.find(({ path }) => path === workspaces[no]);
+var dueTickets = (state) => (state.closed ? [] : state.tickets).filter(
+  (ticket) => unmerged(ticket, state.workspaces) && !ticket.lost && !holderOf(state, ticket.no) && state.tickets.every((other) => state.workspaces[other.no] !== state.workspaces[ticket.no] || passed(other))
+);
+function integratedEvent({ feature, runId }, no, key, commit, head) {
+  return { type: "ticket.integrated", v: 1, feature, runId, actor: "orchestrator", idemKey: key, data: { ticket: no, commit, head } };
+}
+function keyOf({ feature, reports }, no) {
+  const build = reports.findLast((report) => report.ticket === no && report.role === builder);
+  return integrateKey(feature, no, build?.seq ?? 0);
+}
+function integration(state, delivery, no) {
+  const { branch, head: from, checkedOutAt } = delivery;
+  const worktree = worktreeOfTicket(state, delivery, no);
+  if (!from) {
+    return { on: "no-branch", branch };
+  }
+  if (!worktree?.head) {
+    return { on: "gone", path: state.workspaces[no] ?? "" };
+  }
+  const { head, merged, tree } = worktree;
+  const key = keyOf(state, no);
+  if (merged) {
+    return { effects: [], record: () => integratedEvent(state, no, key, from, head) };
+  }
+  if (!tree) {
+    return { on: "conflict" };
+  }
+  if (checkedOutAt) {
+    return { on: "checked-out", branch, at: checkedOutAt };
+  }
+  return {
+    effects: [{ kind: "git.merge", key, branch, from, commit: head, tree, message: `merge: ticket ${no} into ${branch}` }],
+    record: (made) => integratedEvent(state, no, key, made.get(key) ?? "", head)
+  };
+}
+
+// usecases/close.ts
+var closeBeforeGate2 = {
+  id: "close-before-gate2",
+  severity: "deny",
+  // Once the Run is closed there is nothing for a policy to protect.
+  check: ({ state }) => !state.closed && state.gates.gate2 !== "approved" ? {
+    message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
+    fix: "team next lists what comes before it"
+  } : void 0
+};
+var workerRunning = {
+  id: "worker-running",
+  severity: "deny",
+  check: ({ state, tasks }) => {
+    const running = tasks.filter(({ status: status2 }) => status2 === "dispatched");
+    return !state.closed && running.length > 0 ? {
+      message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
+      fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
+    } : void 0;
+  }
+};
+var ticketNotIntegrated = {
+  id: "ticket-not-integrated",
+  severity: "deny",
+  check: ({ state, delivery }) => {
+    if (state.closed || !delivery) {
+      return;
+    }
+    const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces));
+    if (missing) {
+      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
+    }
+    const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeOfTicket(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
+    return ahead ? {
+      message: `the worktree ${ahead.worktree?.path ?? ""} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
+      fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`
+    } : void 0;
+  }
+};
+function removalOf(worktrees) {
+  const present = worktrees.filter(({ head }) => head);
+  const current = present.find(({ isCurrent }) => isCurrent);
+  if (current) {
+    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: "run team close from the main checkout" };
+  }
+  const dirty = present.find(({ changes }) => changes.length > 0);
+  if (dirty) {
+    return {
+      message: `the worktree ${dirty.path} has uncommitted changes: ${dirty.changes.join(", ")}`,
+      fix: "commit or discard them there, or close without --remove-worktree"
+    };
+  }
+  return present.length > 0 ? {
+    effects: present.map(({ path, reports }) => ({ kind: "orca.removeWorktree", path, discardUntracked: reports })),
+    notes: present.map(({ path }) => `removed ${path}`)
+  } : { effects: [], notes: ["no ticket worktree to remove"] };
+}
+var close = {
+  name: "close",
+  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated],
+  readsChanges: true,
+  decide: ({ state, delivery }, { removeWorktree }) => {
+    const { feature, runId, base } = state;
+    if (!delivery) {
+      throw new Error("team close: the snapshot has no delivery");
+    }
+    const { branch, head, worktrees } = delivery;
+    if (state.closed) {
+      const kept = removeWorktree ? worktrees.filter((worktree) => worktree.head) : [];
+      return kept.length > 0 ? refuse(
+        `feature "${feature}" is already closed and kept its worktrees`,
+        kept.map(({ path }) => `orca worktree rm --worktree 'path:${path}'`).join(" && ")
+      ) : plan([]);
+    }
+    if (!head) {
+      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
+    }
+    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
+    if ("message" in removal) {
+      return refuse(removal.message, removal.fix);
+    }
+    return plan(
+      [
+        {
+          type: "run.closed",
+          v: 1,
+          feature,
+          runId,
+          actor: "orchestrator",
+          idemKey: `close:${feature}`,
+          data: { merged: false, branch, commit: head, worktree_removed: removal.effects.length > 0 }
+        }
+      ],
+      { effects: removal.effects, notes: [`${branch} is at ${head}`, ...removal.notes] }
+    );
+  }
+};
 
 // domain/next.ts
 var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
@@ -10468,8 +10542,37 @@ var endedItems = (tickets, { claim }) => tickets.flatMap(({ no, lost }) => lost 
   const line = `${no} ${role}: worker ended without team submit (${status2}); read: ${readWorker(dispatchId)}, ${retry}`;
   return { kind: "ended", line, ticket: no, role };
 });
-var sendsOut = /* @__PURE__ */ new Set(["fix", "review", "build"]);
-function nextSteps(state, maxAgents) {
+var integrate = (ticket) => `team integrate --ticket ${ticket}`;
+function obstacleLine(no, obstacle) {
+  switch (obstacle.on) {
+    case "checked-out": {
+      return `ticket ${no} passed but ${obstacle.branch} is checked out at ${obstacle.at}; switch that worktree to another branch, then: ${integrate(no)}`;
+    }
+    case "no-branch": {
+      return `ticket ${no} passed but ${obstacle.branch} does not exist; restore it, then: ${integrate(no)}`;
+    }
+    case "gone": {
+      return `ticket ${no} passed but its worktree ${obstacle.path} is gone; merge its branch by hand, then: ${integrate(no)} --override worker-worktree-gone --because "<how>"`;
+    }
+  }
+}
+function mergeItems(state, delivery, { claim }) {
+  if (!delivery) {
+    return [];
+  }
+  return dueTickets(state).flatMap(({ no }) => {
+    const step = integration(state, delivery, no);
+    if (!("on" in step)) {
+      return [{ kind: "integrate", line: integrate(no), ticket: no }];
+    }
+    if (step.on !== "conflict") {
+      return [{ kind: "integrate", line: obstacleLine(no, step), ticket: no }];
+    }
+    return claim(no) ? [] : [{ kind: "conflict", line: dispatch(builder, no), ticket: no, role: builder }];
+  });
+}
+var sendsOut = /* @__PURE__ */ new Set(["integrate", "conflict", "fix", "review", "build"]);
+function nextSteps(state, maxAgents, delivery) {
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
   }
@@ -10479,20 +10582,21 @@ function nextSteps(state, maxAgents) {
   const free = slots(state, maxAgents);
   const fromOrca = [...state.waiting.map((waiting2) => waitingItem(waiting2, state.runId)), ...endedItems(state.tickets, free)];
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate) }));
-  const rest = actionable(state, free).filter(({ line }) => waiting.every((gate) => gate.line !== line));
+  const rest = actionable(state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === "judgement" || state.tasksOut.length === 0);
   return [...fromOrca, ...allowed, ...waiting];
 }
-function actionable(state, free) {
+function actionable(state, free, delivery) {
   if (state.gates.gate1 !== "approved") {
     return [gate1Item(state)];
   }
+  const merges = mergeItems(state, delivery, free);
   if (state.gates.gate2 === "rejected") {
     const rescope = `re-scope (${openGate1})`;
     const choice = free.free() === 0 ? `${rescope}; ${noSlot}, dispatch fixes later` : `dispatch fixes (${dispatch(builder, "<no>")}) or ${rescope}`;
-    return [{ kind: "judgement", line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
+    return [...merges, { kind: "judgement", line: `decide on the PO's answer to gate2 (team log): ${choice}` }];
   }
-  return state.tickets.every((ticket) => passed(ticket)) ? [gate2Item(state)] : ticketItems(state, free);
+  return state.tickets.every((ticket) => landed(ticket, state.workspaces)) ? [gate2Item(state)] : [...merges, ...ticketItems(state, free)];
 }
 function gate1Item({ gates: gates2 }) {
   if (gates2.gate1 === "open") {
@@ -10506,8 +10610,8 @@ function gate2Item({ gates: gates2 }) {
   }
   return { kind: "gate", line: gates2.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>" };
 }
-function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut }, { claim }) {
-  const work = openWork(tickets);
+function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut, workspaces }, { claim }) {
+  const work = openWork(tickets, workspaces);
   const sendOut = (kind, role, list) => (
     // A lost ticket's own item carries its dispatch; one with a worker out takes no second one.
     list.filter(({ lost, taskOut, no }) => !lost && !taskOut && !claim(no)).map(({ no }) => ({ kind, line: dispatch(role, no), ticket: no, role }))
@@ -10516,7 +10620,8 @@ function ticketItems({ tickets, checkRoles: checkRoles2, tasksOut }, { claim }) 
   const decide = work.decide.filter((ticket) => !ticket.taskOut && !ticket.lost).map((ticket) => judgement(ticket, claim(ticket.no)));
   const items = [...decide, ...sent];
   const stuck = `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
-  return items.length > 0 || tasksOut.length > 0 || tickets.some(({ lost }) => lost) ? items : [{ kind: "judgement", line: stuck }];
+  const moving = tasksOut.length > 0 || tickets.some((ticket) => ticket.lost ?? unmerged(ticket, workspaces));
+  return items.length > 0 || moving ? items : [{ kind: "judgement", line: stuck }];
 }
 function judgement({ no, checks, build, report }, busy) {
   const [role, verdict] = Object.entries(checks).find(([, given]) => given !== "pass") ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? ""]);
@@ -10604,7 +10709,8 @@ function workText(work) {
 ${work.poAnswer.replaceAll(/^/gm, "> ")}`;
       const reports = work.reports.map((path) => `\`${path}\``).join(", ");
       const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      return [answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
+      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
+      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
     }
     case "review": {
       const to = work.commit ?? "HEAD";
@@ -10650,10 +10756,10 @@ var ticketBlocked = {
   severity: "warn",
   check: ({ state }, input) => {
     const ticket = ticketOf(state, input);
-    const done = new Set(state.tickets.filter((known) => passed(known)).map(({ no }) => no));
+    const done = new Set(state.tickets.filter((known) => landed(known, state.workspaces)).map(({ no }) => no));
     const waitsFor = ticket?.blockedBy.filter((no) => !done.has(no)) ?? [];
     return ticket && input.role === builder && waitsFor.length > 0 ? {
-      message: `ticket ${ticket.no} is blocked by tickets that have not passed: ${waitsFor.join(", ")}`,
+      message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(", ")}`,
       fix: "finish those first (team next lists what to do)"
     } : void 0;
   }
@@ -10699,25 +10805,31 @@ function rejectionOf(events) {
   const last = events.findLast((event) => event.type === "tickets.planned" || event.type === "gate.resolved" && field(event, "gate") === "gate2");
   return last?.type === "gate.resolved" && last.data.approved === false ? field(last, "answer") : void 0;
 }
+function reviewOf(snapshot, reviewed, no) {
+  const built = snapshot.state.reports.findLast((report) => report.ticket === no && report.role === reviewed);
+  const earlier = dispatchesOf(snapshot.events, no);
+  const start = earlier.length > 0 ? earlier.map((event) => field(event, "start_commit")).find(Boolean) : snapshot.state.branch;
+  const worktree = worktreeOfTicket(snapshot.state, snapshot.delivery, no);
+  const from = start && worktree?.base && worktree.base !== worktree.head ? worktree.base : start;
+  return {
+    kind: "review",
+    of: reviewed,
+    ...from && { from },
+    ...built?.path && { report: built.path },
+    ...built?.commit && { commit: built.commit }
+  };
+}
 function workOf(snapshot, role, no) {
-  const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== void 0) {
-    const built = reports.findLast((report) => report.role === reviewed);
-    const earlier = dispatchesOf(snapshot.events, no);
-    const from = earlier.length > 0 ? earlier.map((event) => field(event, "start_commit")).find(Boolean) : snapshot.state.branch;
-    return {
-      kind: "review",
-      of: reviewed,
-      ...from && { from },
-      ...built?.path && { report: built.path },
-      ...built?.commit && { commit: built.commit }
-    };
+    return reviewOf(snapshot, reviewed, no);
   }
   const asked = settledChecks(snapshot.state, no).filter(({ verdict }) => verdict === changesRequested).map(({ path }) => path);
   const reviews = role === builder ? asked : [];
   const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
-  return reviews.length > 0 || poAnswer ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer } } : { kind: "ticket" };
+  const conflicts = role === builder && worktreeOfTicket(snapshot.state, snapshot.delivery, no)?.conflicts;
+  const merge = conflicts ? snapshot.state.branch : void 0;
+  return reviews.length > 0 || poAnswer || merge ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer }, ...merge && { merge } } : { kind: "ticket" };
 }
 function worktreeOf({ state }, no, startKey) {
   const path = state.workspaces[no];
@@ -10950,21 +11062,71 @@ var init = {
   }
 };
 
+// usecases/integrate.ts
+var workerWorktreeGone = {
+  id: "worker-worktree-gone",
+  severity: "deny",
+  check: ({ state, delivery }, input) => {
+    const no = ticketNo(input.ticket);
+    const worktree = worktreeOfTicket(state, delivery, no);
+    const ticket = state.tickets.find((known) => known.no === no);
+    return ticket && unmerged(ticket, state.workspaces) && worktree && !worktree.head ? {
+      message: `the worktree ${worktree.path} of ticket ${no} is gone; commits that are not on ${delivery?.branch ?? ""} would be left behind`,
+      fix: `merge its branch into ${delivery?.branch ?? ""} by hand`
+    } : void 0;
+  }
+};
+function refusal(no, obstacle) {
+  switch (obstacle.on) {
+    case "conflict": {
+      return refuse(`ticket ${no} conflicts with the feature branch; nothing was merged`, `team dispatch builder --ticket ${no}`);
+    }
+    case "no-branch": {
+      return refuse(`the feature branch ${obstacle.branch} does not exist`, `restore it, then team integrate --ticket ${no}`);
+    }
+    case "checked-out": {
+      return refuse(
+        `${obstacle.branch} is checked out at ${obstacle.at}`,
+        `switch that worktree to another branch (git -C '${obstacle.at}' switch --detach), then team integrate --ticket ${no}`
+      );
+    }
+  }
+}
+var integrate2 = {
+  name: "integrate",
+  policies: [workerWorktreeGone],
+  decide: ({ state, delivery }, input) => {
+    const no = ticketNo(input.ticket);
+    const ticket = state.tickets.find((known) => known.no === no);
+    if (ticket?.integrated !== void 0) {
+      return plan([]);
+    }
+    if (!delivery || !ticket || !dueTickets(state).includes(ticket)) {
+      return refuse(`ticket ${no} is not waiting to be merged: it has not passed, or a worker is still on it`, "team next lists what to do");
+    }
+    const step = integration(state, delivery, no);
+    if (!("on" in step)) {
+      return plan((made) => [step.record(made)], { effects: step.effects });
+    }
+    return step.on === "gone" ? plan([integratedEvent(state, no, keyOf(state, no), delivery.head ?? "", "")]) : refusal(no, step);
+  }
+};
+
 // usecases/log.ts
 var log = ({ events }) => events;
 var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
 
 // usecases/next.ts
-var next = ({ state, config }) => nextSteps(state, config.maxAgents);
+var next = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery);
 
 // usecases/status.ts
-var status = ({ state, tasks, config }) => ({
+var status = ({ state, tasks, config, delivery }) => ({
   feature: state.feature,
   runId: state.runId,
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextSteps(state, config.maxAgents)
+  next: nextSteps(state, config.maxAgents, delivery)
 });
 
 // domain/policy.ts
@@ -11052,6 +11214,7 @@ var required = {
     workspace: "string"
   },
   "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
+  "ticket.integrated": { ticket: "string", commit: "string", head: "string" },
   "policy.overridden": { policy: "string", because: "string", command: "string" },
   "run.closed": { merged: "boolean", branch: "string", commit: "string", worktree_removed: "boolean" }
 };
@@ -11093,26 +11256,31 @@ function resolveFeature(deps2, store, branch, flag2) {
 var only = (runs) => runs.length === 1 ? runs[0] : void 0;
 
 // shell/delivery.ts
-async function deliveryOf(git, { mainCheckout: cwd, worktree }, events) {
+async function deliveryOf(git, context, events, changes) {
   const started = events.find(({ type }) => type === "run.started");
   if (!started) {
     return void 0;
   }
   const branch = field(started, "branch");
-  const path = workerWorktree(events);
-  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf2(git, path, worktree) : void 0]);
-  if (!worker?.head || !feature) {
-    return { branch, ...feature, ...worker && { worker: { ...worker, delivered: false, fastForward: false } } };
-  }
-  const [delivered, fastForward] = await Promise.all([git.isAncestor(cwd, worker.head, feature.head), git.isAncestor(cwd, feature.head, worker.head)]);
-  return { branch, ...feature, worker: { ...worker, delivered, fastForward } };
+  const paths = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")));
+  paths.delete("");
+  const feature = await git.findBranch(context.mainCheckout, branch);
+  const worktrees = await Promise.all([...paths].map((path) => worktreeOf2(git, context, { branch, head: feature?.head }, path, changes)));
+  return { branch, ...feature, worktrees };
 }
-async function workerOf2(git, path, worktree) {
+async function worktreeOf2(git, { mainCheckout, worktree }, feature, path, withChanges) {
   const head = await git.commit(path, "HEAD");
-  const lines = head ? await git.changes(path) : [];
+  const lines = head && withChanges ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
-  const isCurrent = head !== void 0 && await git.worktree(path) === worktree;
-  return { path, isCurrent, ...head && { head }, changes, reports: changes.length < lines.length };
+  const isCurrent = head !== void 0 && withChanges && await git.worktree(path) === worktree;
+  const found2 = { path, ...head && { head }, isCurrent, changes, reports: changes.length < lines.length };
+  if (!head || !feature.head) {
+    return { ...found2, merged: false, conflicts: false };
+  }
+  const base = await git.mergeBase(mainCheckout, feature.head, head);
+  const merged = await git.isAncestor(mainCheckout, head, feature.head);
+  const tree = merged ? void 0 : await git.mergeTree(mainCheckout, feature.head, head);
+  return { ...found2, ...base && { base }, merged, ...tree && { tree }, conflicts: !merged && !tree };
 }
 
 // shell/executor.ts
@@ -11167,8 +11335,11 @@ async function applyOne(deps2, context, runId, effect, made) {
       made.set(workspaceKey(effect.key), workspace);
       return;
     }
-    case "git.moveBranch": {
-      await deps2.git.moveBranch(context.mainCheckout, effect.branch, effect.from, effect.to);
+    case "git.merge": {
+      const { branch, from, commit, tree, message } = effect;
+      const merge = await deps2.git.commitTree(context.mainCheckout, tree, [from, commit], message);
+      await deps2.git.moveBranch(context.mainCheckout, branch, from, merge);
+      made.set(effect.key, merge);
       return;
     }
     case "orca.removeWorktree": {
@@ -11200,6 +11371,42 @@ async function notify(deps2, context, config, events) {
   }, Promise.resolve());
 }
 
+// shell/integrate.ts
+var attempts = 3;
+async function mergeOne(deps2, run3, no, left) {
+  const { context, store, checkRoles: checkRoles2, orcaView } = run3;
+  const events = store.read(context.feature);
+  const state = reconcile(fold(context.feature, events, checkRoles2), events, orcaView);
+  const delivery = await deliveryOf(deps2.git, context, events, false);
+  if (!delivery || !dueTickets(state).some((ticket) => ticket.no === no)) {
+    return [];
+  }
+  const step = integration(state, delivery, no);
+  if ("on" in step) {
+    return [];
+  }
+  try {
+    const made = await applyEffects(deps2, context, state.runId, step.effects);
+    return store.append([step.record(made)]).recorded;
+  } catch (error) {
+    if (left > 1) {
+      return mergeOne(deps2, run3, no, left - 1);
+    }
+    deps2.io.err(`team: ticket ${no} is not merged: ${error.message.replaceAll(/\s+/g, " ")}
+  fix: team integrate --ticket ${no}
+`);
+    return [];
+  }
+}
+async function integrateDue(deps2, run3) {
+  const { context, store, checkRoles: checkRoles2 } = run3;
+  const due = dueTickets(fold(context.feature, store.read(context.feature), checkRoles2));
+  return due.reduce(
+    async (done, { no }) => [...await done, ...await mergeOne(deps2, run3, no, attempts)],
+    Promise.resolve([])
+  );
+}
+
 // shell/pipeline.ts
 async function viewOf(orca, runId) {
   if (runId === "-") {
@@ -11209,7 +11416,7 @@ async function viewOf(orca, runId) {
   const prompts = workers.some(({ attention }) => attention.includes("approval")) ? await orca.prompts(runId) : [];
   return { tasks, workers, questions, prompts };
 }
-async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
+async function withSnapshot(deps2, { feature, readsChanges = false }, work) {
   const place = await resolvePlace(deps2);
   const store = deps2.openStore(place.storePath);
   try {
@@ -11219,7 +11426,7 @@ async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
     const orcaView = await viewOf(deps2.orca, fold(context.feature, store.read(context.feature), roles).runId);
     const events = store.read(context.feature);
     const state = reconcile(fold(context.feature, events, roles), events, orcaView);
-    const delivery = readsDelivery ? await deliveryOf(deps2.git, context, events) : void 0;
+    const delivery = await deliveryOf(deps2.git, context, events, readsChanges);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
     return await work({
@@ -11240,7 +11447,7 @@ function runCommand2(deps2, useCase, input, options2) {
   return deps2.telemetry.span(`team.${useCase.name}`, {}, async () => {
     const outcome = await withSnapshot(
       deps2,
-      { feature: options2.feature, readsDelivery: useCase.readsDelivery },
+      { feature: options2.feature, readsChanges: useCase.readsChanges },
       async ({ context, snapshot, orcaView, store }) => {
         if (!useCase.startsRun && snapshot.state.runId === "-") {
           return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
@@ -11264,9 +11471,13 @@ function runCommand2(deps2, useCase, input, options2) {
           throw new Error(`event shape: ${malformed.join(", ")}`);
         }
         const appended = store.append(toRecord);
+        const { checkRoles: roles } = snapshot.state;
+        const merged = await integrateDue(deps2, { context, store, checkRoles: roles, orcaView });
         const events = store.read(context.feature);
-        const after = reconcile(fold(context.feature, events, snapshot.state.checkRoles), events, orcaView);
-        return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, decision };
+        const after = reconcile(fold(context.feature, events, roles), events, orcaView);
+        const delivery = await deliveryOf(deps2.git, context, events, false);
+        const recorded = [...appended.recorded, ...merged];
+        return { ...appended, recorded, context, snapshot, after, delivery, made, warnings: verdict.warnings, decision };
       }
     );
     if (typeof outcome === "number") {
@@ -11282,7 +11493,7 @@ function runCommand2(deps2, useCase, input, options2) {
       return 1;
     }
     const { next: next2 } = outcome.decision;
-    deps2.io.out(next2 === void 0 ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents)) : `next: ${next2}
+    deps2.io.out(next2 === void 0 ? itemLines(nextSteps(outcome.after, outcome.snapshot.config.maxAgents, outcome.delivery)) : `next: ${next2}
 `);
     return 0;
   });
@@ -11318,8 +11529,8 @@ function printRecorded(deps2, { warnings, recorded, existing, made, decision }) 
   if (recorded.length + existing.length === 0) {
     deps2.io.out("no change: already recorded\n");
   }
-  if (existing.length > 0 && made.size > 0) {
-    const stray = [...made].filter(([key]) => !isStartCommit(key)).map(([, id]) => id);
+  const stray = [...made].filter(([key]) => !isGitKey(key)).map(([, id]) => id);
+  if (existing.length > 0 && stray.length > 0) {
     deps2.io.err(`team: another call did this step first; what this one made is not recorded: ${stray.join(", ")}
   fix: stop it in Orca
 `);
@@ -11549,6 +11760,18 @@ var submitCommand = buildCommand({
   },
   docs: { brief: "For a worker: hand in your Task and wake the Orchestrator. Again with the same flags: only wakes it again" }
 });
+var integrateCommand = buildCommand({
+  func(flags) {
+    return reported(this, () => runCommand2(this.deps, integrate2, { ticket: flags.ticket }, options(flags)));
+  },
+  parameters: {
+    flags: { ...commandFlags, ticket: { kind: "parsed", parse: String, brief: "A passed ticket, e.g. 01", placeholder: "NN" } }
+  },
+  docs: {
+    brief: "Merge a passed ticket's branch into the feature branch, without a checkout",
+    fullDescription: "Merge a passed ticket's branch into the feature branch, without a checkout. Every command that records does this itself; run it when team next lists it. Refused on a conflict (dispatch the builder), or while the feature branch is checked out somewhere. Denied when the ticket worktree is gone (worker-worktree-gone): override it once its branch is merged by hand."
+  }
+});
 var closeCommand = buildCommand({
   func(flags) {
     return reported(this, () => runCommand2(this.deps, close, { removeWorktree: flags["remove-worktree"] ?? false }, options(flags)));
@@ -11558,13 +11781,16 @@ var closeCommand = buildCommand({
       ...commandFlags,
       "remove-worktree": {
         kind: "boolean",
-        brief: "Then remove the worker worktree, with its untracked .team/ reports; refused over other uncommitted changes",
+        brief: "Then remove the ticket worktrees, with their untracked .team/ reports; refused over other uncommitted changes",
         optional: true,
         withNegated: false
       }
     }
   },
-  docs: { brief: "Fast-forward the feature branch to the workers' commits and close the Run; never merges into the base branch" }
+  docs: {
+    brief: "Close the Run once every passed ticket is in the feature branch; never merges into the base branch",
+    fullDescription: "Close the Run; never merges into the base branch. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
+  }
 });
 var initCommand = buildCommand({
   func({ objective, branch, base }, feature) {
@@ -11586,6 +11812,7 @@ var app = buildApplication(
       init: initCommand,
       dispatch: dispatchCommand,
       submit: submitCommand,
+      integrate: integrateCommand,
       close: closeCommand,
       status: statusCommand,
       next: nextCommand,
