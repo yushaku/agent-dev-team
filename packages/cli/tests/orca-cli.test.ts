@@ -45,7 +45,7 @@ void test('startWorker in a new worktree returns the Dispatch and the path of it
   withOrca(started, async ({ orca, args }) => {
     const launch = { worktree: { newChild: 'f', base: 'abc123' }, agent: 'claude', model: 'sonnet', effort: 'low' };
     assert.deepEqual(await orca.startWorker('run_1', 'task_1', launch), { dispatchId: 'ctx_1', workspace: '/w/f' });
-    const worktree = ['--worktree', 'new-child', '--name', 'f', '--base-branch', 'abc123'];
+    const worktree = ['--worktree', 'new-child', '--name', 'f', '--base-branch', 'abc123', '--setup', 'run'];
     const agent = ['--agent', 'claude', '--model', 'sonnet', '--effort', 'low'];
     assert.deepEqual(await args(), ['orchestration', 'worker-start', '--run', 'run_1', '--task', 'task_1', ...worktree, ...agent, ...local]);
   }));

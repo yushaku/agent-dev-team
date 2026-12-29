@@ -73,6 +73,10 @@ hooks:
   run.closed: [pr.draft, .team/scripts/done]
 `;
 
+void test('a file with the retired worktree_links key still loads', async () => {
+  assert.equal((await load('branches: {base: develop}\nworktree_links: [.env]\n')).base, 'develop');
+});
+
 void test('a full file, without its disabled entry', async () => {
   assert.deepEqual(await load(full), {
     base: 'develop',

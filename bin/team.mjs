@@ -7720,7 +7720,10 @@ function workspacePath(workspace) {
 var orchestration = "orchestration";
 var flag = (name, value) => value === void 0 ? [] : [name, value];
 var atPath = (path) => ["--worktree", `path:${path}`];
-var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.base];
+var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : (
+  // `--setup run`: the repo's orca.yaml setup runs without the PO's approval. Orca rejects it for an existing worktree.
+  ["--worktree", "new-child", "--name", worktree.newChild, "--base-branch", worktree.base, "--setup", "run"]
+);
 var failure = (error) => {
   const { message, stdout } = error;
   return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
