@@ -49,10 +49,11 @@ Downloaded skills are never edited in place. Add one by running `npx skills add 
 
 ## Layout
 
-- `cli/`: source of the `team` CLI; `bin/team` runs its committed bundle `bin/team.mjs`. Start at `cli/README.md`.
+- `packages/`: the pnpm workspace (one lockfile and one tool version per name, `catalog:` in `pnpm-workspace.yaml`). `pnpm install` at the root installs every package; `pnpm check` runs every package's checks.
+  - `packages/cli/`: source of the `team` CLI; `bin/team` runs its committed bundle `bin/team.mjs`. Start at `packages/cli/README.md`.
 - `skills/`: this team's skills. `skills/orchestrator/SKILL.md` is the Orchestrator's flow; `skills/init-team/references/` holds the config schema and presets; `skills/qc/kit/` pins the `/qc` area skills.
-- `orca-plugin/`: the Orca plugin `local.team-dashboard` (history ledger, dashboard panel, Run reports). See `orca-plugin/README.md`.
-- `bin/setup`, `bin/e2e-live` (live smoke Run of `team` with cheap models), `bin/tests/` (end-to-end tests through `bin/team`).
+  - `packages/orca-plugin/`: the Orca plugin `local.team-dashboard` (history ledger, dashboard panel, Run reports). See `packages/orca-plugin/README.md`.
+- `bin/setup` (skills, `team` on PATH, git hooks).
 - `templates/`: files copied into projects.
 
 ## Metrics

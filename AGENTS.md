@@ -1,6 +1,6 @@
 # Agent team
 
-This repo is a process for a team of coding agents in Orca: skills hold the judgement, the `team` CLI (`cli/`, run as `bin/team`) holds the mechanics, `orca-plugin/` shows the Runs. The direction of every change: move mechanical Orchestrator work out of skill prose and into `team`, until `skills/orchestrator/SKILL.md` says only *when* and *why*, never *how*.
+This repo is a process for a team of coding agents in Orca: skills hold the judgement, the `team` CLI (`packages/cli/`, run as `bin/team`) holds the mechanics, `packages/orca-plugin/` shows the Runs. The direction of every change: move mechanical Orchestrator work out of skill prose and into `team`, until `skills/orchestrator/SKILL.md` says only *when* and *why*, never *how*.
 
 ## What to automate
 
@@ -21,8 +21,8 @@ Automating a step means:
 
 The CLI will be rewritten piece by piece many times. Keep each piece cheap to replace:
 
-- The contract is the CLI surface: commands, flags, output, refusals, tested end to end in `bin/tests/*.test.sh` and `cli/tests/`. Everything behind it (run.json shape, module layout, helpers) is internal: change it freely and update every reader in the same commit.
-- Module boundaries are enforced by `cli/eslint.config.mjs`. When a boundary blocks the right design, change the boundary and the module README together.
+- The contract is the CLI surface (commands, flags, output, refusals) and the `event` table with its event types. Everything behind them (module layout, projections, helpers) is internal: change it freely and update every reader in the same commit.
+- Module boundaries are enforced by `packages/cli/eslint.config.mjs`. When a boundary blocks the right design, change the boundary and `packages/cli/README.md` together.
 - Delete what has no user: a command, flag, state field or helper that no skill, test or reader needs goes, along with its docs.
 
 ## Fix the root
@@ -35,4 +35,4 @@ Skills, READMEs and this file are read by agents every run. Each line must chang
 
 ## Working on the CLI
 
-Load the `team-cli-dev` skill. Checks are listed in `cli/README.md`. `bin/team.mjs` is a generated bundle: the pre-commit hook (`.githooks/`, enabled by `bin/setup`) rebuilds it from `cli/`.
+Load the `team-cli-dev` skill. Checks are listed in `packages/cli/README.md`. `bin/team.mjs` is a generated bundle: the pre-commit hook (`.githooks/`, enabled by `bin/setup`) rebuilds it from `packages/cli/`.
