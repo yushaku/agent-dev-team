@@ -32,7 +32,8 @@ function rows(db: DatabaseSync, table: string, time: string, filter: ReadFilter)
   const conditions: [string, SQLInputValue | undefined][] = [
     [`t.${time} >= ?`, filter.fromNs],
     [`t.${time} < ?`, filter.toNs],
-    ['t.trace_id = ?', filter.traceId],
+    // A caller's shared ReadFilter may carry a trace id; metric_points has no such column.
+    ['t.trace_id = ?', table === 'metric_points' ? undefined : filter.traceId],
     ...Object.entries(FILTER_ATTRIBUTES).map(([key, name]): [string, string | undefined] => [
       `${attributeSql(name).replace('attributes', 't.attributes')} = ?`,
       filter[key as keyof typeof FILTER_ATTRIBUTES],

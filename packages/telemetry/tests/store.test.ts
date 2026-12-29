@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { test } from 'node:test';
-import { appendTelemetry, readLogs, readMetricPoints, readSpans, type LogRecord, type MetricPoint } from '../src/index.ts';
+import { appendTelemetry, readLogs, readMetricPoints, readSpans, type LogRecord, type MetricPoint, type ReadFilter } from '../src/index.ts';
 import { freshDb, resource, span } from './fixtures.ts';
 
 test('a span comes back with its events, links, resource and nanosecond times', () => {
@@ -73,6 +73,18 @@ test('the same filters apply to logs and metric points', () => {
   assert.equal(readLogs(db, { ticket: '02' }).length, 0);
   assert.equal(readMetricPoints(db, { ticket: '01', fromNs: 1n }).length, 1);
   assert.equal(readMetricPoints(db, { ticket: '02' }).length, 0);
+});
+
+test('one filter variable serves all three reads; a trace id does not narrow metric points', () => {
+  const db = freshDb();
+  const point = (name: string, ticket: string): MetricPoint => ({ name, kind: 'gauge', timeNs: 1n, value: 1, attributes: { 'team.ticket': ticket } });
+  appendTelemetry(db, { resource, metrics: [point('mine', '01'), point('other', '02')] });
+  const filter: ReadFilter = { ticket: '01', traceId: 'abc' };
+  assert.deepEqual([readSpans(db, filter), readLogs(db, filter)], [[], []]);
+  assert.deepEqual(
+    readMetricPoints(db, filter).map((m) => m.name),
+    ['mine'],
+  );
 });
 
 test('a failed write is returned, not thrown, and leaves nothing of the batch', () => {

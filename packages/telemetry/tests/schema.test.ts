@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -37,6 +37,19 @@ test('reads by time, trace, feature, run and ticket use an index', () => {
     const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM spans WHERE ${where}`).all();
     assert.match(String(plan[0]?.['detail']), /USING INDEX/, where);
   }
+});
+
+test('a database that can never be written fails at once, without waiting for a lock', () => {
+  const path = freshDb();
+  mkdirSync(dirname(path), { recursive: true });
+  const empty = new DatabaseSync(path);
+  empty.exec('CREATE TABLE unrelated (a)');
+  empty.close();
+  chmodSync(path, 0o444);
+  const started = Date.now();
+  const result = appendTelemetry(path, { resource });
+  assert.match(result.ok ? '' : result.error, /readonly/);
+  assert.ok(Date.now() - started < 1000);
 });
 
 test('an older database is upgraded in place and keeps its rows', () => {

@@ -8,19 +8,6 @@ export const FILTER_ATTRIBUTES = { project: 'team.project', feature: 'team.featu
 /** A query must spell the expression exactly as the index does, so both take it from here. */
 export const attributeSql = (name: string): string => `json_extract(attributes, '$."${name}"')`;
 
-const indexes = (table: string, time: string): string =>
-  [
-    ['time', time],
-    ['trace', 'trace_id'],
-    ['feature', attributeSql(FILTER_ATTRIBUTES.feature)],
-    ['run', attributeSql(FILTER_ATTRIBUTES.runId)],
-    ['ticket', attributeSql(FILTER_ATTRIBUTES.ticket)],
-  ]
-    // Metric points belong to no trace.
-    .filter(([key]) => !(table === 'metric_points' && key === 'trace'))
-    .map(([key, column]) => `CREATE INDEX ${table}_${key} ON ${table} (${column});`)
-    .join('\n');
-
 /**
  * Migration n takes the database from `user_version` n to n + 1. A released one never changes: append the next.
  * Readers and writers of an older release refuse a newer database.
@@ -47,13 +34,27 @@ export const MIGRATIONS: readonly string[] = [
     name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('counter', 'gauge', 'histogram')), time_ns INTEGER NOT NULL,
     value REAL NOT NULL, attributes TEXT NOT NULL, resource_id INTEGER NOT NULL REFERENCES resources
   );
-  ${indexes('spans', 'start_ns')}
-  ${indexes('logs', 'time_ns')}
-  ${indexes('metric_points', 'time_ns')}
+  CREATE INDEX spans_time ON spans (start_ns);
+  CREATE INDEX spans_trace ON spans (trace_id);
+  CREATE INDEX spans_feature ON spans (json_extract(attributes, '$."team.feature"'));
+  CREATE INDEX spans_run ON spans (json_extract(attributes, '$."team.run_id"'));
+  CREATE INDEX spans_ticket ON spans (json_extract(attributes, '$."team.ticket"'));
+  CREATE INDEX logs_time ON logs (time_ns);
+  CREATE INDEX logs_trace ON logs (trace_id);
+  CREATE INDEX logs_feature ON logs (json_extract(attributes, '$."team.feature"'));
+  CREATE INDEX logs_run ON logs (json_extract(attributes, '$."team.run_id"'));
+  CREATE INDEX logs_ticket ON logs (json_extract(attributes, '$."team.ticket"'));
+  CREATE INDEX metric_points_time ON metric_points (time_ns);
+  CREATE INDEX metric_points_feature ON metric_points (json_extract(attributes, '$."team.feature"'));
+  CREATE INDEX metric_points_run ON metric_points (json_extract(attributes, '$."team.run_id"'));
+  CREATE INDEX metric_points_ticket ON metric_points (json_extract(attributes, '$."team.ticket"'));
   `,
 ];
 
 const BUSY_MS = 2000;
+
+/** SQLITE_BUSY or SQLITE_LOCKED, extended codes included. */
+const contended = (error: unknown): boolean => [5, 6].includes((error as { errcode: number }).errcode % 256);
 
 const userVersion = (db: DatabaseSync): number => Number(db.prepare('PRAGMA user_version').get()?.['user_version']);
 
@@ -88,7 +89,7 @@ function useWal(db: DatabaseSync): void {
       db.exec('PRAGMA journal_mode = WAL');
       return;
     } catch (error) {
-      if (Date.now() > giveUp) {
+      if (!contended(error) || Date.now() > giveUp) {
         throw error;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);

@@ -61,5 +61,27 @@ const PRICES = new Map<string, ModelPrice>(
   }),
 );
 
+// Dated ids from https://platform.claude.com/docs/en/about-claude/model-deprecations (read 2026-12-30).
+const SNAPSHOTS = new Map([
+  ['claude-opus-4-5-20251101', 'claude-opus-4-5'],
+  ['claude-opus-4-1-20250805', 'claude-opus-4-1'],
+  ['claude-opus-4-20250514', 'claude-opus-4'],
+  ['claude-sonnet-4-5-20250929', 'claude-sonnet-4-5'],
+  ['claude-sonnet-4-20250514', 'claude-sonnet-4'],
+  ['claude-haiku-4-5-20251001', 'claude-haiku-4-5'],
+]);
+
+// Pi records `provider/model`. Only a vendor's own providers bill at these prices.
+const PROVIDERS = new Map([
+  ['anthropic', 'claude-'],
+  ['openai', 'gpt-'],
+  ['openai-codex', 'gpt-'],
+]);
+
 /** The price of a model id as agent sessions record it; undefined means unknown. */
-export const priceOf = (model: string): ModelPrice | undefined => PRICES.get(model.replace(/\[1m\]$/, '').replace(/-\d{8}$/, ''));
+export function priceOf(model: string): ModelPrice | undefined {
+  const slash = model.indexOf('/');
+  const id = model.slice(slash + 1).replace(/\[1m\]$/, '');
+  const family = slash === -1 ? '' : PROVIDERS.get(model.slice(0, slash));
+  return family !== undefined && id.startsWith(family) ? PRICES.get(SNAPSHOTS.get(id) ?? id) : undefined;
+}
