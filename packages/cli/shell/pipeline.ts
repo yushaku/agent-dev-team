@@ -4,11 +4,12 @@
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
 import { checkRoles } from '../domain/config.ts';
 import type { NewEvent, TeamEvent } from '../domain/events.ts';
+import { inboxFeature, type InboxItem, inboxItems } from '../domain/inbox.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
 import { type Decision, isGitKey, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { reconcile } from '../domain/reconcile.ts';
-import { shapeErrors } from '../domain/event-data.ts';
+import { assertShape } from '../domain/event-data.ts';
 import type { OrcaView, Snapshot } from '../domain/snapshot.ts';
 import { fold } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
@@ -18,6 +19,7 @@ import { type Context, resolveFeature, resolvePlace } from './context.ts';
 import { deliveryOf } from './delivery.ts';
 import type { Deps } from './deps.ts';
 import { applyAfter, applyEffects, notify, traced } from './executor.ts';
+import { withInboxStore } from './inbox-store.ts';
 import { integrateDue } from './integrate.ts';
 
 export type RunOptions = {
@@ -63,8 +65,8 @@ async function load(deps: Deps, context: Context, store: EventStore, readsChange
   const state = reconcile(fold(context.feature, events, roles), events, orcaView);
   const delivery = await deliveryOf(deps.git, context, events, state, readsChanges);
   const { worktree, mainCheckout, branch } = context;
-  const { teamBin, skillsDir } = deps;
-  const snapshot = { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir };
+  const { teamBin, skillsDir, teamHome } = deps;
+  const snapshot = { state, events, tasks: orcaView.tasks, delivery, worktree, mainCheckout, branch, config, teamBin, skillsDir, teamHome };
   return { context, snapshot, orcaView, store };
 }
 
@@ -115,6 +117,36 @@ export function readEvents(deps: Deps, name: string, { feature, all }: { feature
   });
 }
 
+/** The team repo's inbox, whatever worktree the caller is in. */
+function itemsOf(deps: Deps, store: EventStore): InboxItem[] {
+  const runs = store.runs();
+  const features = new Set([inboxFeature, ...runs.map(({ feature }) => feature)]);
+  const events = [...features].flatMap((feature) => store.read(feature)).toSorted((a, b) => a.seq - b.seq);
+  return inboxItems(events, new Set(runs.filter(({ closed }) => closed).map(({ feature }) => feature)), deps.teamHome);
+}
+
+export function readInbox(deps: Deps): Promise<readonly InboxItem[]> {
+  return deps.telemetry.span('team.inbox', {}, () => withInboxStore(deps, (store) => itemsOf(deps, store)));
+}
+
+/** A write that belongs to no Run, so no policy and no next list. Exit code: 0 done, 1 refused. */
+export function runInbox(deps: Deps, name: string, decide: (items: readonly InboxItem[]) => Decision): Promise<number> {
+  return deps.telemetry.span(`team.${name}`, {}, () =>
+    withInboxStore(deps, (store) => {
+      const decision = decide(itemsOf(deps, store));
+      if (decision.kind === 'refusal') {
+        return refused(deps, decision.message, decision.fix);
+      }
+      const events = traced(deps, decision.record(new Map()));
+      assertShape(events);
+      for (const event of store.append(events).recorded) {
+        deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
+      }
+      return 0;
+    }),
+  );
+}
+
 /** Exit code: 0 done, 1 refused. */
 export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
@@ -139,11 +171,7 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
           ...decision.record(made),
           ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
         ]);
-        // A malformed event is a bug in the use case, not the caller's mistake: fail before anything is recorded.
-        const malformed = toRecord.flatMap((event) => shapeErrors(event).map((error) => `${event.type} ${error}`));
-        if (malformed.length > 0) {
-          throw new Error(`event shape: ${malformed.join(', ')}`);
-        }
+        assertShape(toRecord);
         const appended = store.append(toRecord);
         // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
         await notify(deps, context, snapshot.config, appended.recorded);

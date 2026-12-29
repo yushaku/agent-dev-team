@@ -1,9 +1,11 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
+import { assertShape } from '../domain/event-data.ts';
 import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { type AfterEffect, type Effect, type Made, type PlannedLaunch, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
+import { withInboxStore } from './inbox-store.ts';
 
 /** Every recorded event names the trace of the command that recorded it. */
 export function traced(deps: Deps, events: readonly NewEvent[]): readonly NewEvent[] {
@@ -80,14 +82,24 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
 
 /** After the commit. Throws at the first that fails: the caller runs the command again. */
 export async function applyAfter(deps: Deps, effects: readonly AfterEffect[]): Promise<void> {
-  await effects.reduce(async (previous, { done }) => {
+  await effects.reduce(async (previous, effect) => {
     await previous;
-    try {
-      await deps.orca.workerDone(done);
-    } catch (error) {
-      throw new Error(`worker_done not sent (${(error as Error).message})`, { cause: error });
-    }
+    await applyOneAfter(deps, effect);
   }, Promise.resolve());
+}
+
+async function applyOneAfter(deps: Deps, effect: AfterEffect): Promise<void> {
+  const failed = effect.kind === 'orca.workerDone' ? 'worker_done not sent' : 'not in the team inbox';
+  try {
+    if (effect.kind === 'orca.workerDone') {
+      await deps.orca.workerDone(effect.done);
+    } else {
+      assertShape([effect.event]);
+      await withInboxStore(deps, (store) => store.append(traced(deps, [effect.event])));
+    }
+  } catch (error) {
+    throw new Error(`${failed} (${(error as Error).message})`, { cause: error });
+  }
 }
 
 /** After the commit, from the main checkout: `.team/scripts/` is only there. A failing hook is reported, never undoes the command. */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isFile } from '../adapters/files.ts';
+import { isDirectory, isFile } from '../adapters/files.ts';
 import { noTracker, scriptHooks } from '../adapters/integrations.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
@@ -31,6 +31,8 @@ type Options = {
   readonly orca?: Partial<Orca>;
   readonly git?: Partial<Git>;
   readonly telemetry?: Deps['telemetry'];
+  /** The team repo; the project itself by default, never the real one. */
+  readonly teamHome?: string;
   /** TEAM_FEATURE is not set; else it is `f`. */ readonly noEnv?: boolean;
   /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
 };
@@ -38,7 +40,7 @@ type Options = {
 /** A feature `f` after `team init`. */
 export async function onFeature(
   work: (team: Team) => Promise<void>,
-  { config = {}, orca = {}, git = {}, telemetry = noopTelemetry, noEnv = false, prepare }: Options = {},
+  { config = {}, orca = {}, git = {}, telemetry = noopTelemetry, teamHome, noEnv = false, prepare }: Options = {},
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
   const notUsed = () => Promise.reject(new Error('not used'));
@@ -50,6 +52,7 @@ export async function onFeature(
       featureFromEnv: noEnv ? undefined : 'f',
       teamBin: '/bin/team',
       skillsDir: '/skills',
+      teamHome: teamHome ?? dir,
       git: {
         worktree: () => Promise.resolve(worktree),
         commonDir: () => Promise.resolve(join(dir, '.git')),
@@ -84,6 +87,7 @@ export async function onFeature(
       hooks: scriptHooks,
       openStore: openSqliteStore,
       isFile,
+      isDirectory,
       io: { out: (text) => out.push(text), err: (text) => err.push(text) },
     };
     await runApp(deps, argv);

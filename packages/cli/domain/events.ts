@@ -10,6 +10,8 @@ export const eventTypes = [
   'ticket.integrated',
   'policy.overridden',
   'retro.finding',
+  'feedback.received',
+  'feedback.triaged',
   'run.closed',
 ] as const;
 export type EventType = (typeof eventTypes)[number];
