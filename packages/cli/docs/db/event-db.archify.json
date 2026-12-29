@@ -98,7 +98,7 @@
   {
    "id": "tickets_planned",
    "label": "tickets.planned",
-   "sublabel": "không phải bảng · ghi bởi PO duyệt gate1",
+   "sublabel": "không phải bảng · ghi bởi gate resolve gate1",
    "tag": "JSON trong event.data",
    "row": 1,
    "col": 1,
@@ -124,7 +124,7 @@
      "type": "tickets:<feature>:<gate seq>"
     }
    ],
-   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'tickets.planned'. Ghi bởi: PO duyệt gate1."
+   "detail": "Không phải bảng: là các trường JSON trong cột event.data khi type = 'tickets.planned'. Ghi bởi: team gate resolve gate1 --approve."
   },
   {
    "id": "gate_opened",
@@ -163,6 +163,10 @@
     },
     {
      "name": "answer",
+     "type": "JSON"
+    },
+    {
+     "name": "approved",
      "type": "JSON"
     },
     {

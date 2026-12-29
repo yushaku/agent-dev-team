@@ -1,7 +1,7 @@
 // What `team` itself knows about a Run, folded from its events. Orca's Tasks are not copied here.
 import { field, type TeamEvent } from './events.ts';
 
-type GateStatus = 'open' | 'resolved';
+type GateStatus = 'open' | 'approved' | 'rejected';
 
 type TicketState = {
   /** Two digits, as in the ticket's file name and `--ticket`: '01'. */
@@ -15,7 +15,7 @@ type TicketState = {
   readonly report?: { readonly role: string; readonly verdict: string };
 };
 
-/** Where the Run stands, with the ticket the next step is about. A `judgement` without a ticket: no ticket can start. */
+/** Where the Run stands, with the ticket the next step is about. A `judgement` without a ticket: gate 2 was rejected, or no ticket can start. */
 type Position =
   | { readonly stage: 'planning' | 'gate1' | 'gate2' | 'closing' | 'closed' }
   | { readonly stage: 'building' | 'reviewing' | 'fixing'; readonly ticket: TicketState }
@@ -54,18 +54,16 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       return { ...facts, runId: event.runId };
     }
     case 'tickets.planned': {
-      return { ...facts, tickets: planned(facts.tickets, event) };
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
     }
     case 'gate.opened': {
       return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: 'open' } };
     }
     case 'gate.resolved': {
-      return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: 'resolved' } };
+      return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: event.data.approved === true ? 'approved' : 'rejected' } };
     }
     case 'task.dispatched': {
-      // Gate 2 covers only what was built before it: work sent out later needs a new one.
-      const gates = Object.fromEntries(Object.entries(facts.gates).filter(([gate]) => gate !== 'gate2'));
-      return { ...facts, gates, tickets: dispatched(facts.tickets, event) };
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case 'report.submitted': {
       return { ...facts, tickets: facts.tickets.map((ticket) => reported(ticket, event)) };
@@ -79,8 +77,11 @@ function apply(facts: Facts, event: TeamEvent): Facts {
   }
 }
 
+/** Gate 2 covers only what was planned and built before it: a new plan or work sent out later needs a new one. */
+const withoutGate2 = (gates: Facts['gates']): Facts['gates'] => Object.fromEntries(Object.entries(gates).filter(([gate]) => gate !== 'gate2'));
+
 /** `tickets.planned` numbers tickets 1, 2; `task.dispatched` names them '01', '02'. */
-const ticketNo = (no: number | string): string => String(no).padStart(2, '0');
+export const ticketNo = (no: number | string): string => String(no).padStart(2, '0');
 
 const inOrder = (tickets: readonly TicketState[]): TicketState[] => tickets.toSorted((a, b) => a.no.localeCompare(b.no, 'en', { numeric: true }));
 
@@ -131,11 +132,14 @@ function positionOf({ closed, gates, tickets }: Facts): Position {
   if (out) {
     return { stage: out.taskOut?.role === 'reviewer' ? 'reviewing' : 'building', ticket: out };
   }
-  // Gate 1 resolved without a ticket list: the PO sent the plan back.
-  if (gates.gate1 !== 'resolved' || tickets.length === 0) {
+  if (gates.gate1 !== 'approved') {
     return { stage: gates.gate1 === 'open' ? 'gate1' : 'planning' };
   }
-  return ticketPosition(tickets) ?? { stage: gates.gate2 === 'resolved' ? 'closing' : 'gate2' };
+  // Before the tickets: they all passed, and the PO still wants something else.
+  if (gates.gate2 === 'rejected') {
+    return { stage: 'judgement' };
+  }
+  return ticketPosition(tickets) ?? { stage: gates.gate2 === 'approved' ? 'closing' : 'gate2' };
 }
 
 /** With no Task out: decide, fix and review what was started, then start a ticket. Undefined when every ticket passed. */

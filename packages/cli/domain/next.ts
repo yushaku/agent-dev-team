@@ -2,13 +2,17 @@
 import type { RunState } from './state.ts';
 
 const endTurn = 'end the turn; the worker wakes you with team submit';
-const askPo = (gate: string): string => `wait for the PO, then: team gate resolve ${gate} --answer "<answer>"`;
+/** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
+export const resolveGate = (gate: string): string =>
+  `team gate resolve ${gate} --approve --answer "<answer>"${gate === 'gate1' ? ' --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)' : ''}, or --reject --answer "<answer>"`;
+const askPo = (gate: string): string => `wait for the PO, then: ${resolveGate(gate)}`;
+const openGate1 = 'team gate open gate1 --material <spec>';
 const dispatch = (role: string, ticket: string): string => `team dispatch ${role} --ticket ${ticket}`;
 
 export function nextStep(state: RunState): string {
   switch (state.stage) {
     case 'planning': {
-      return 'team gate open gate1 --material <spec>';
+      return state.gates.gate1 === 'rejected' ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
     }
     case 'gate1': {
       return askPo('gate1');
@@ -21,7 +25,9 @@ export function nextStep(state: RunState): string {
       return state.ticket.taskOut ? endTurn : dispatch('reviewer', state.ticket.no);
     }
     case 'judgement': {
-      return judgement(state.ticket);
+      return state.gates.gate2 === 'rejected'
+        ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch('builder', '<no>')}) or re-scope (${openGate1})`
+        : judgement(state.ticket);
     }
     case 'gate2': {
       return state.gates.gate2 === 'open' ? askPo('gate2') : 'team gate open gate2 --material <delivery notes>';
@@ -37,8 +43,8 @@ export function nextStep(state: RunState): string {
 
 function judgement(ticket: Extract<RunState, { stage: 'judgement' }>['ticket']): string {
   if (!ticket?.report) {
-    return 'decide: every ticket left is blocked by one that cannot pass; re-scope (team gate open gate1 --material <spec>) or ask the PO';
+    return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
   }
   const { role, verdict } = ticket.report;
-  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (team gate open gate1 --material <spec>) or ask the PO`;
+  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
 }

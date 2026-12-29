@@ -1,6 +1,7 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run } from '@stricli/core';
 import { gateOpen } from '../usecases/gate-open.ts';
+import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
 import { log, logLine } from '../usecases/log.ts';
 import { status } from '../usecases/status.ts';
@@ -79,6 +80,38 @@ const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string 
   docs: { brief: 'Open a PO gate' },
 });
 
+type GateResolveFlags = CommandFlags & {
+  readonly approve?: boolean;
+  readonly reject?: boolean;
+  readonly answer: string;
+  readonly ticket?: readonly string[];
+};
+
+const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>({
+  func(flags, gate) {
+    const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
+    return reported(this, () => runCommand(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      approve: { kind: 'boolean', brief: 'The PO said yes', optional: true, withNegated: false },
+      reject: { kind: 'boolean', brief: 'The PO said no', optional: true, withNegated: false },
+      answer: { kind: 'parsed', parse: String, brief: "The PO's answer, in short" },
+      ticket: {
+        kind: 'parsed',
+        parse: String,
+        brief: 'gate1 --approve: a ticket of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01',
+        placeholder: 'path[:blocked-by,...]',
+        optional: true,
+        variadic: true,
+      },
+    },
+    positional: { kind: 'tuple', parameters: [{ brief: 'gate1 or gate2', parse: String, placeholder: 'gate' }] },
+  },
+  docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" },
+});
+
 type InitFlags = { readonly objective: string; readonly branch?: string; readonly base?: string };
 
 const initCommand = buildCommand<InitFlags, [string], AppContext>({
@@ -102,7 +135,7 @@ const app = buildApplication(
       init: initCommand,
       status: statusCommand,
       log: logCommand,
-      gate: buildRouteMap({ routes: { open: gateOpenCommand }, docs: { brief: 'PO gates' } }),
+      gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),
     },
     docs: { brief: 'team: run a dev team Run through Orca' },
   }),

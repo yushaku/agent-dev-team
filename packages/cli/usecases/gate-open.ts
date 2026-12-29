@@ -1,4 +1,5 @@
 // `team gate open <gate> --material <path>`: the reference use case; copy its shape for a new command.
+import { resolveGate } from '../domain/next.ts';
 import { plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { UseCase } from '../domain/use-case.ts';
@@ -10,8 +11,7 @@ export type GateOpenInput = { readonly gate: string; readonly material: string }
 const notOpenAlready: Policy<GateOpenInput> = {
   id: 'gate-open-once',
   severity: 'warn',
-  check: ({ state }, { gate }) =>
-    state.gates[gate] === 'open' ? { message: `${gate} is already open`, fix: `team gate resolve ${gate} --answer "<answer>"` } : undefined,
+  check: ({ state }, { gate }) => (state.gates[gate] === 'open' ? { message: `${gate} is already open`, fix: resolveGate(gate) } : undefined),
 };
 
 export const gateOpen: UseCase<GateOpenInput> = {

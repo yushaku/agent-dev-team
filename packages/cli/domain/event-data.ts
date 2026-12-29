@@ -8,7 +8,7 @@ const required: Readonly<Record<EventType, Readonly<Record<string, Kind>>>> = {
   'run.started': { objective: 'string', branch: 'string', worktree: 'string', base: 'string' },
   'tickets.planned': { tickets: 'array' },
   'gate.opened': { gate: 'string', material: 'string' },
-  'gate.resolved': { gate: 'string', answer: 'string' },
+  'gate.resolved': { gate: 'string', answer: 'string', approved: 'boolean' },
   'task.dispatched': {
     ticket: 'string',
     role: 'string',

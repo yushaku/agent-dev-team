@@ -12,8 +12,8 @@ Một Run thật trông như sau (`team log` in đúng các hàng này):
 |---|---|---|---|---|
 | 1 | `run.started` | orchestrator | `run:csv-export` | `{"objective":"Xuất CSV","branch":"feat/csv-export",…}` |
 | 2 | `gate.opened` | orchestrator | | `{"gate":"gate1","material":"spec.md"}` |
-| 3 | `gate.resolved` | po | | `{"gate":"gate1","answer":"duyệt"}` |
-| 4 | `tickets.planned` | orchestrator | `tickets:csv-export:3` | `{"tickets":[{"no":1,"path":"01-api.md"},{"no":2,"path":"02-ui.md","blocked_by":[1]}]}` |
+| 3 | `gate.resolved` | po | | `{"gate":"gate1","answer":"duyệt","approved":true}` |
+| 4 | `tickets.planned` | orchestrator | `tickets:csv-export:2` | `{"tickets":[{"no":1,"slug":"api","path":"01-api.md","blocked_by":[]},{"no":2,"slug":"ui","path":"02-ui.md","blocked_by":[1]}]}` |
 | 5 | `task.dispatched` | orchestrator | `task:csv-export:01:builder:1:1` | `{"ticket":"01","role":"builder","round":1,"orca_task_id":"task_ab12",…}` |
 | 6 | `report.submitted` | worker | `report:task_ab12` | `{"verdict":"implemented","commit":"8128c41","report_path":"reports/01-builder.md",…}` |
 | 7 | `task.dispatched` | orchestrator | `task:csv-export:01:reviewer:1:1` | `{"ticket":"01","role":"reviewer","round":1,"orca_task_id":"task_cd34",…}` |
@@ -77,9 +77,9 @@ Mỗi bước trong chu trình là một type:
 | type | Ghi bởi | data | idem_key |
 |---|---|---|---|
 | `run.started` | `team init` | `objective, branch, worktree, base` | `run:<feature>` |
-| `tickets.planned` | PO duyệt gate1 | `tickets[]: {no, slug, path, blocked_by}` | `tickets:<feature>:<gate seq>` |
+| `tickets.planned` | `team gate resolve gate1 --approve` | `tickets[]: {no, slug, path, blocked_by}`, lấy từ các flag `--ticket` | `tickets:<feature>:<seq của gate.opened được trả lời>` |
 | `gate.opened` | `team gate open` | `gate, material` | — |
-| `gate.resolved` | `team gate resolve` | `gate, answer` | — |
+| `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, tier, retry_reason` | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `orca_task_id, verdict, commit, report_path` | `report:<orca_task_id>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
@@ -90,8 +90,8 @@ Mỗi bước trong chu trình là một type:
 | Câu hỏi của CLI | Trả lời từ |
 |---|---|
 | Feature này có Run chưa | `run.started` |
-| Ticket nào còn lại, cái nào bị chặn | `tickets.planned` trừ đi các ticket đã có `report.submitted` với verdict `pass` |
-| Ticket đang ở round mấy | Trường `round` của `task.dispatched` gần nhất của ticket |
+| Ticket nào còn lại, cái nào bị chặn | `tickets.planned` mới nhất trừ đi các ticket đã có `report.submitted` với verdict `pass` |
+| Ticket đang ở round mấy | `round` bắt đầu từ 1, do `team dispatch` ghi vào `task.dispatched`, và tăng 1 khi reviewer báo `changes requested` |
 | Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
 | Lần trước dùng catalog nào | `task.dispatched` trước đó |
 | Còn worker đang chạy không | Orca |

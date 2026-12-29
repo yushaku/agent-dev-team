@@ -9975,6 +9975,49 @@ async function run2(app2, inputs, context) {
   context.process.exitCode ??= exitCode;
 }
 
+// domain/next.ts
+var endTurn = "end the turn; the worker wakes you with team submit";
+var resolveGate = (gate) => `team gate resolve ${gate} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
+var askPo = (gate) => `wait for the PO, then: ${resolveGate(gate)}`;
+var openGate1 = "team gate open gate1 --material <spec>";
+var dispatch = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
+function nextStep(state) {
+  switch (state.stage) {
+    case "planning": {
+      return state.gates.gate1 === "rejected" ? `revise the spec for the PO's answer (team log), then: ${openGate1}` : openGate1;
+    }
+    case "gate1": {
+      return askPo("gate1");
+    }
+    case "building":
+    case "fixing": {
+      return state.ticket.taskOut ? endTurn : dispatch("builder", state.ticket.no);
+    }
+    case "reviewing": {
+      return state.ticket.taskOut ? endTurn : dispatch("reviewer", state.ticket.no);
+    }
+    case "judgement": {
+      return state.gates.gate2 === "rejected" ? `decide on the PO's answer to gate2 (team log): dispatch fixes (${dispatch("builder", "<no>")}) or re-scope (${openGate1})` : judgement(state.ticket);
+    }
+    case "gate2": {
+      return state.gates.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>";
+    }
+    case "closing": {
+      return "team close";
+    }
+    case "closed": {
+      return "-";
+    }
+  }
+}
+function judgement(ticket) {
+  if (!ticket?.report) {
+    return `decide: every ticket left is blocked by one that cannot pass; re-scope (${openGate1}) or ask the PO`;
+  }
+  const { role, verdict } = ticket.report;
+  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (${openGate1}) or ask the PO`;
+}
+
 // domain/plan.ts
 var plan = (events, effects = []) => ({
   kind: "plan",
@@ -9988,7 +10031,7 @@ var gates = /* @__PURE__ */ new Set(["gate1", "gate2"]);
 var notOpenAlready = {
   id: "gate-open-once",
   severity: "warn",
-  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: `team gate resolve ${gate} --answer "<answer>"` } : void 0
+  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate) } : void 0
 };
 var gateOpen = {
   name: "gate open",
@@ -10004,147 +10047,6 @@ var gateOpen = {
     }
   ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
 };
-
-// usecases/init.ts
-var slug = /^[a-z0-9][a-z0-9-]*$/;
-var init = {
-  name: "init",
-  policies: [],
-  decide: ({ state, worktree, config }, input) => {
-    if (!slug.test(input.feature)) {
-      return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');
-    }
-    if (state.runId !== "-") {
-      return plan([]);
-    }
-    const branch = input.branch ?? `feat/${input.feature}`;
-    const base = input.base ?? config.base;
-    return plan(
-      (made) => [
-        {
-          type: "run.started",
-          v: 1,
-          feature: input.feature,
-          runId: made.get("run") ?? "-",
-          actor: "orchestrator",
-          idemKey: `run:${input.feature}`,
-          data: { objective: input.objective, branch, worktree, base }
-        }
-      ],
-      [
-        { kind: "git.ensureBranch", key: `branch:${branch}`, branch, base },
-        { kind: "orca.createRun", key: "run", objective: input.objective }
-      ]
-    );
-  }
-};
-
-// usecases/log.ts
-var log = ({ events }) => events;
-var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
-
-// domain/next.ts
-var endTurn = "end the turn; the worker wakes you with team submit";
-var askPo = (gate) => `wait for the PO, then: team gate resolve ${gate} --answer "<answer>"`;
-var dispatch = (role, ticket) => `team dispatch ${role} --ticket ${ticket}`;
-function nextStep(state) {
-  switch (state.stage) {
-    case "planning": {
-      return "team gate open gate1 --material <spec>";
-    }
-    case "gate1": {
-      return askPo("gate1");
-    }
-    case "building":
-    case "fixing": {
-      return state.ticket.taskOut ? endTurn : dispatch("builder", state.ticket.no);
-    }
-    case "reviewing": {
-      return state.ticket.taskOut ? endTurn : dispatch("reviewer", state.ticket.no);
-    }
-    case "judgement": {
-      return judgement(state.ticket);
-    }
-    case "gate2": {
-      return state.gates.gate2 === "open" ? askPo("gate2") : "team gate open gate2 --material <delivery notes>";
-    }
-    case "closing": {
-      return "team close";
-    }
-    case "closed": {
-      return "-";
-    }
-  }
-}
-function judgement(ticket) {
-  if (!ticket?.report) {
-    return "decide: every ticket left is blocked by one that cannot pass; re-scope (team gate open gate1 --material <spec>) or ask the PO";
-  }
-  const { role, verdict } = ticket.report;
-  return `decide on ticket ${ticket.no} (${role}: ${verdict}): send back (${dispatch(role, ticket.no)}), re-scope (team gate open gate1 --material <spec>) or ask the PO`;
-}
-
-// usecases/status.ts
-var status = ({ state, tasks }) => ({
-  feature: state.feature,
-  runId: state.runId,
-  stage: state.stage,
-  gates: state.gates,
-  tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextStep(state)
-});
-
-// domain/policy.ts
-function evaluate(policies, snapshot, input, overrides) {
-  const warnings = [];
-  const overridden = [];
-  for (const policy of policies) {
-    const severity = snapshot.config.policies[policy.id] ?? policy.severity;
-    const found = severity === "off" ? void 0 : policy.check(snapshot, input);
-    if (!found) {
-      continue;
-    }
-    const warning = { policy: policy.id, ...found };
-    if (severity === "deny" && !overrides.has(policy.id)) {
-      return { warnings, denied: warning, overridden };
-    }
-    if (severity === "deny") {
-      overridden.push(policy.id);
-    }
-    warnings.push(warning);
-  }
-  return { warnings, overridden };
-}
-
-// domain/event-data.ts
-var required = {
-  "run.started": { objective: "string", branch: "string", worktree: "string", base: "string" },
-  "tickets.planned": { tickets: "array" },
-  "gate.opened": { gate: "string", material: "string" },
-  "gate.resolved": { gate: "string", answer: "string" },
-  "task.dispatched": {
-    ticket: "string",
-    role: "string",
-    round: "number",
-    attempt: "number",
-    orca_task_id: "string",
-    dispatch_id: "string",
-    catalog: "string"
-  },
-  "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
-  "policy.overridden": { policy: "string", because: "string", command: "string" },
-  "run.closed": { merged: "boolean" }
-};
-var kindOf = (value) => {
-  if (Array.isArray(value)) {
-    return "array";
-  }
-  const kind = typeof value;
-  return kind === "string" || kind === "number" || kind === "boolean" ? kind : "other";
-};
-function shapeErrors(event) {
-  return Object.entries(required[event.type]).filter(([name, kind]) => kindOf(event.data[name]) !== kind).map(([name, kind]) => `${name}: ${kind}`);
-}
 
 // domain/state.ts
 var noFacts = (feature) => ({
@@ -10165,17 +10067,16 @@ function apply(facts, event) {
       return { ...facts, runId: event.runId };
     }
     case "tickets.planned": {
-      return { ...facts, tickets: planned(facts.tickets, event) };
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
     }
     case "gate.opened": {
       return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "open" } };
     }
     case "gate.resolved": {
-      return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "resolved" } };
+      return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: event.data.approved === true ? "approved" : "rejected" } };
     }
     case "task.dispatched": {
-      const gates2 = Object.fromEntries(Object.entries(facts.gates).filter(([gate]) => gate !== "gate2"));
-      return { ...facts, gates: gates2, tickets: dispatched(facts.tickets, event) };
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
       return { ...facts, tickets: facts.tickets.map((ticket) => reported(ticket, event)) };
@@ -10188,6 +10089,7 @@ function apply(facts, event) {
     }
   }
 }
+var withoutGate2 = (gates2) => Object.fromEntries(Object.entries(gates2).filter(([gate]) => gate !== "gate2"));
 var ticketNo = (no) => String(no).padStart(2, "0");
 var inOrder = (tickets) => tickets.toSorted((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
 function planned(tickets, event) {
@@ -10229,10 +10131,13 @@ function positionOf({ closed, gates: gates2, tickets }) {
   if (out) {
     return { stage: out.taskOut?.role === "reviewer" ? "reviewing" : "building", ticket: out };
   }
-  if (gates2.gate1 !== "resolved" || tickets.length === 0) {
+  if (gates2.gate1 !== "approved") {
     return { stage: gates2.gate1 === "open" ? "gate1" : "planning" };
   }
-  return ticketPosition(tickets) ?? { stage: gates2.gate2 === "resolved" ? "closing" : "gate2" };
+  if (gates2.gate2 === "rejected") {
+    return { stage: "judgement" };
+  }
+  return ticketPosition(tickets) ?? { stage: gates2.gate2 === "approved" ? "closing" : "gate2" };
 }
 function ticketPosition(tickets) {
   const left = tickets.filter((ticket) => !passed(ticket));
@@ -10254,6 +10159,186 @@ function ticketPosition(tickets) {
   const done = new Set(tickets.filter(passed).map(({ no }) => no));
   const ready = left.find(({ blockedBy }) => blockedBy.every((no) => done.has(no)));
   return ready ? { stage: "building", ticket: ready } : { stage: "judgement" };
+}
+
+// usecases/gate-resolve.ts
+var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
+function readTickets(flags) {
+  const tickets = [];
+  for (const flag of flags) {
+    const { path, no, slug: slug2, blockers } = ticketFlag.exec(flag)?.groups ?? {};
+    if (!path) {
+      return {
+        message: `--ticket "${flag}" does not name a NN-slug.md file`,
+        fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
+      };
+    }
+    const same = tickets.find((ticket) => ticket.no === Number(no));
+    if (same) {
+      return { message: `ticket ${no} is given twice: ${same.path} and ${path}`, fix: "give each ticket its own number and one --ticket" };
+    }
+    const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
+    tickets.push({ no: Number(no), slug: slug2, path, blocked_by });
+  }
+  const numbers = new Set(tickets.map(({ no }) => no));
+  const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
+  return stray ? {
+    message: `ticket ${ticketNo(stray.no)} is blocked by a ticket that is not in the plan`,
+    fix: `after the colon of ${stray.path}, use numbers from: ${[...numbers].map(ticketNo).join(", ")}; or add the missing --ticket`
+  } : tickets;
+}
+var isProblem = (read) => "message" in read;
+var dropsTicketInFlight = {
+  id: "plan-drops-ticket-in-flight",
+  severity: "warn",
+  check: ({ state }, { gate, approve, tickets }) => {
+    const read = readTickets(tickets);
+    if (gate !== "gate1" || !approve || isProblem(read)) {
+      return;
+    }
+    const kept = new Set(read.map(({ no }) => ticketNo(no)));
+    const dropped = state.tickets.filter(({ no, taskOut }) => taskOut && !kept.has(no));
+    return dropped.length > 0 ? {
+      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ no, taskOut }) => `${no} (${taskOut?.role ?? ""} ${taskOut?.id ?? ""})`).join(", ")}`,
+      fix: "keep it in the plan with its --ticket, or stop its worker"
+    } : void 0;
+  }
+};
+function flagProblem({ gate, approve, reject, tickets }) {
+  if (approve === reject) {
+    return { message: approve ? "--approve and --reject exclude each other" : "the PO's decision is missing", fix: "pass one of --approve or --reject" };
+  }
+  const plans = gate === "gate1" && approve;
+  if (plans && tickets.length === 0) {
+    return { message: "approving gate1 needs the tickets of the plan", fix: "add --ticket <path>/NN-slug.md[:<blocked-by>,...] for each ticket" };
+  }
+  return !plans && tickets.length > 0 ? { message: `--ticket does not go with ${reject ? "a rejection" : gate}`, fix: "leave out --ticket; only gate1 --approve records tickets" } : void 0;
+}
+var gateResolve = {
+  name: "gate resolve",
+  policies: [dropsTicketInFlight],
+  decide: ({ state, events }, input) => {
+    const { gate, approve, answer } = input;
+    const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
+    if (state.gates[gate] !== "open" || !opened) {
+      return refuse(`${gate} is not open`, "open it first: team gate open <gate1 or gate2> --material <path>");
+    }
+    const tickets = readTickets(input.tickets);
+    const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : void 0);
+    if (problem) {
+      return refuse(problem.message, problem.fix);
+    }
+    const base = { v: 1, feature: state.feature, runId: state.runId };
+    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer, approved: approve } };
+    const planned2 = {
+      ...base,
+      type: "tickets.planned",
+      actor: "orchestrator",
+      idemKey: `tickets:${state.feature}:${String(opened.seq)}`,
+      data: { tickets }
+    };
+    return plan(gate === "gate1" && approve ? [resolved, planned2] : [resolved]);
+  }
+};
+
+// usecases/init.ts
+var slug = /^[a-z0-9][a-z0-9-]*$/;
+var init = {
+  name: "init",
+  policies: [],
+  decide: ({ state, worktree, config }, input) => {
+    if (!slug.test(input.feature)) {
+      return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');
+    }
+    if (state.runId !== "-") {
+      return plan([]);
+    }
+    const branch = input.branch ?? `feat/${input.feature}`;
+    const base = input.base ?? config.base;
+    return plan(
+      (made) => [
+        {
+          type: "run.started",
+          v: 1,
+          feature: input.feature,
+          runId: made.get("run") ?? "-",
+          actor: "orchestrator",
+          idemKey: `run:${input.feature}`,
+          data: { objective: input.objective, branch, worktree, base }
+        }
+      ],
+      [
+        { kind: "git.ensureBranch", key: `branch:${branch}`, branch, base },
+        { kind: "orca.createRun", key: "run", objective: input.objective }
+      ]
+    );
+  }
+};
+
+// usecases/log.ts
+var log = ({ events }) => events;
+var logLine = (event) => [`#${String(event.seq)}`, event.at.slice(0, 19), event.type, event.actor, JSON.stringify(event.data)].join("  ");
+
+// usecases/status.ts
+var status = ({ state, tasks }) => ({
+  feature: state.feature,
+  runId: state.runId,
+  stage: state.stage,
+  gates: state.gates,
+  tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
+  next: nextStep(state)
+});
+
+// domain/policy.ts
+function evaluate(policies, snapshot, input, overrides) {
+  const warnings = [];
+  const overridden = [];
+  for (const policy of policies) {
+    const severity = snapshot.config.policies[policy.id] ?? policy.severity;
+    const found = severity === "off" ? void 0 : policy.check(snapshot, input);
+    if (!found) {
+      continue;
+    }
+    const warning = { policy: policy.id, ...found };
+    if (severity === "deny" && !overrides.has(policy.id)) {
+      return { warnings, denied: warning, overridden };
+    }
+    if (severity === "deny") {
+      overridden.push(policy.id);
+    }
+    warnings.push(warning);
+  }
+  return { warnings, overridden };
+}
+
+// domain/event-data.ts
+var required = {
+  "run.started": { objective: "string", branch: "string", worktree: "string", base: "string" },
+  "tickets.planned": { tickets: "array" },
+  "gate.opened": { gate: "string", material: "string" },
+  "gate.resolved": { gate: "string", answer: "string", approved: "boolean" },
+  "task.dispatched": {
+    ticket: "string",
+    role: "string",
+    round: "number",
+    attempt: "number",
+    orca_task_id: "string",
+    dispatch_id: "string",
+    catalog: "string"
+  },
+  "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
+  "policy.overridden": { policy: "string", because: "string", command: "string" },
+  "run.closed": { merged: "boolean" }
+};
+var kindOf = (value) => {
+  if (Array.isArray(value)) {
+    return "array";
+  }
+  const kind = typeof value;
+  return kind === "string" || kind === "number" || kind === "boolean" ? kind : "other";
+};
+function shapeErrors(event) {
+  return Object.entries(required[event.type]).filter(([name, kind]) => kindOf(event.data[name]) !== kind).map(([name, kind]) => `${name}: ${kind}`);
 }
 
 // shell/context.ts
@@ -10461,6 +10546,30 @@ var gateOpenCommand = buildCommand({
   },
   docs: { brief: "Open a PO gate" }
 });
+var gateResolveCommand = buildCommand({
+  func(flags, gate) {
+    const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
+    return reported2(this, () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      approve: { kind: "boolean", brief: "The PO said yes", optional: true, withNegated: false },
+      reject: { kind: "boolean", brief: "The PO said no", optional: true, withNegated: false },
+      answer: { kind: "parsed", parse: String, brief: "The PO's answer, in short" },
+      ticket: {
+        kind: "parsed",
+        parse: String,
+        brief: "gate1 --approve: a ticket of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01",
+        placeholder: "path[:blocked-by,...]",
+        optional: true,
+        variadic: true
+      }
+    },
+    positional: { kind: "tuple", parameters: [{ brief: "gate1 or gate2", parse: String, placeholder: "gate" }] }
+  },
+  docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" }
+});
 var initCommand = buildCommand({
   func({ objective, branch, base }, feature) {
     return reported2(this, () => runCommand2(this.deps, init, { feature, objective, branch, base }, { feature }));
@@ -10481,7 +10590,7 @@ var app = buildApplication(
       init: initCommand,
       status: statusCommand,
       log: logCommand,
-      gate: buildRouteMap({ routes: { open: gateOpenCommand }, docs: { brief: "PO gates" } })
+      gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })
     },
     docs: { brief: "team: run a dev team Run through Orca" }
   }),

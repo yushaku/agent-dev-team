@@ -10,13 +10,16 @@ type Step = readonly [EventType, Readonly<Record<string, unknown>>];
 const endTurn = 'end the turn; the worker wakes you with team submit';
 const openGate1 = 'team gate open gate1 --material <spec>';
 const changes = 'changes requested';
+const askGate1 =
+  'wait for the PO, then: team gate resolve gate1 --approve --answer "<answer>" --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket), or --reject --answer "<answer>"';
+const askGate2 = 'wait for the PO, then: team gate resolve gate2 --approve --answer "<answer>", or --reject --answer "<answer>"';
 const openGate2 = 'team gate open gate2 --material <delivery notes>';
 const build = (ticket: string) => `team dispatch builder --ticket ${ticket}`;
 const review = (ticket: string) => `team dispatch reviewer --ticket ${ticket}`;
 
 const started: Step = ['run.started', { objective: 'o', branch: 'feat/f', worktree: '/w', base: 'main' }];
 const opened = (gate: string): Step => ['gate.opened', { gate, material: 'm.md' }];
-const resolved = (gate: string): Step => ['gate.resolved', { gate, answer: 'ok' }];
+const resolved = (gate: string, approved = true): Step => ['gate.resolved', { gate, answer: 'ok', approved }];
 const planned = (...tickets: { no: number | string; blocked_by?: (number | string)[] }[]): Step => ['tickets.planned', { tickets }];
 const sent = (role: string, ticket: string, round = 1, attempt = 1): Step => [
   'task.dispatched',
@@ -48,11 +51,24 @@ function expectStep(steps: Step[], stage: string, next: string) {
 void test('planning until gate1 opens, then the PO answers', () => {
   expectStep([], 'planning', openGate1);
   expectStep([started], 'planning', openGate1);
-  expectStep([started, opened('gate1')], 'gate1', 'wait for the PO, then: team gate resolve gate1 --answer "<answer>"');
+  expectStep([started, opened('gate1')], 'gate1', askGate1);
 });
 
-void test('gate1 answered without tickets goes back to planning', () => {
-  expectStep([started, opened('gate1'), resolved('gate1')], 'planning', openGate1);
+void test('a rejected gate1 goes back to planning, also when an earlier plan was approved', () => {
+  const revise = `revise the spec for the PO's answer (team log), then: ${openGate1}`;
+  expectStep([started, opened('gate1'), resolved('gate1', false)], 'planning', revise);
+  expectStep([...approved, opened('gate1'), resolved('gate1', false)], 'planning', revise);
+  expectStep([started, opened('gate1'), resolved('gate1', false), opened('gate1')], 'gate1', askGate1);
+});
+
+void test('a rejected gate2 is for the Orchestrator to decide, until a fix or a new plan', () => {
+  const rejected = [...oneTicket, ...passed('01'), opened('gate2'), resolved('gate2', false)];
+  expectStep(rejected, 'judgement', `decide on the PO's answer to gate2 (team log): dispatch fixes (${build('<no>')}) or re-scope (${openGate1})`);
+  expectStep([...rejected, sent('builder', '01', 1, 2)], 'building', endTurn);
+  expectStep([...rejected, sent('builder', '01', 1, 2), report('implemented', 'builder', '01', 1, 2)], 'reviewing', review('01'));
+  const rescoped = [...rejected, opened('gate1'), resolved('gate1')];
+  expectStep([...rescoped, planned({ no: 1 }, { no: 2 })], 'building', build('02'));
+  expectStep([...rescoped, planned({ no: 1 })], 'gate2', openGate2);
 });
 
 void test('a ticket goes builder, reviewer, pass, then the next ticket', () => {
@@ -112,7 +128,7 @@ void test('a retry replaces the Task: only its report counts', () => {
 void test('a Task that is out comes before an open gate', () => {
   const reopened = [...approved, sent('builder', '01'), opened('gate1')];
   expectStep(reopened, 'building', endTurn);
-  expectStep([...reopened, report('implemented', 'builder', '01')], 'gate1', 'wait for the PO, then: team gate resolve gate1 --answer "<answer>"');
+  expectStep([...reopened, report('implemented', 'builder', '01')], 'gate1', askGate1);
   expectStep([...approved, ...built('01'), sent('reviewer', '01'), opened('gate1')], 'reviewing', endTurn);
 });
 
@@ -130,7 +146,7 @@ void test('every ticket passed: gate2, close, closed', () => {
   const done = [...approved, ...passed('01'), ...passed('02')];
   const answered = [...done, opened('gate2'), resolved('gate2')];
   expectStep(done, 'gate2', openGate2);
-  expectStep([...done, opened('gate2')], 'gate2', 'wait for the PO, then: team gate resolve gate2 --answer "<answer>"');
+  expectStep([...done, opened('gate2')], 'gate2', askGate2);
   expectStep(answered, 'closing', 'team close');
   expectStep([...answered, ['run.closed', { merged: false }]], 'closed', '-');
 });
