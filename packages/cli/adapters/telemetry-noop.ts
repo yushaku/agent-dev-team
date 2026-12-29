@@ -1,8 +1,20 @@
-// The telemetry when OTEL_EXPORTER_OTLP_ENDPOINT is unset. An OTLP adapter, loaded lazily, replaces it when set.
+// The telemetry of TEAM_TELEMETRY=off.
 import type { Telemetry } from '../ports/telemetry.ts';
 
 export const noopTelemetry: Telemetry = {
-  span: (_name, _attributes, work) => work(),
+  command: (_name, work) => work(),
+  effect: (_name, work) => work(),
+  set: () => {
+    // Nothing is kept.
+  },
+  log: () => {
+    // Nothing is kept.
+  },
+  count: () => {
+    // Nothing is kept.
+  },
+  link: () => {
+    // Nothing is kept.
+  },
   traceId: () => '',
-  flush: () => Promise.resolve(),
 };

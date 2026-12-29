@@ -1,8 +1,26 @@
-/** Observation only: nothing `team` decides reads it back, and a failing exporter never fails a command. */
+/** Team facts by attribute name (packages/telemetry/README.md). */
+export type Facts = Readonly<Record<string, string | number | string[]>>;
+
+export type Severity = 'warn' | 'error';
+
+/** The provider session ids of the process, by agent: a worker's usage is found by its. */
+export type Sessions = Readonly<Partial<Record<'claude' | 'codex', string>>>;
+
+/**
+ * Observation only: nothing `team` decides reads it back, and a failing write never fails a command.
+ * One command is one trace; what is added inside `command` is written when it ends.
+ */
 export interface Telemetry {
-  span<T>(name: string, attributes: Readonly<Record<string, string>>, work: () => Promise<T>): Promise<T>;
-  /** The current trace ('' when none), stored on each event so a row leads to its trace. */
+  /** The root span `team <name>`; a throw or an exit code other than 0 is its error status. */
+  command(name: string, work: () => Promise<number>): Promise<number>;
+  /** A child span of the command for one call out of the process, a promise or not; a throw or a rejection is its error. */
+  effect<T>(name: string, work: () => T): T;
+  /** Facts of the command, put on everything it writes; a list is added to, anything else replaced. */
+  set(facts: Facts): void;
+  log(severity: Severity, body: string, facts?: Facts): void;
+  count(name: string, facts?: Facts): void;
+  /** Links the command's span to the command that had `traceId`. */
+  link(traceId: string): void;
+  /** The command's trace ('' when none), stored on each event so a row leads to its trace. */
   traceId(): string;
-  /** Bounded wait for export before the process exits. */
-  flush(): Promise<void>;
 }

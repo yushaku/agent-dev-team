@@ -15,7 +15,9 @@ import { findingLines, retroList } from '../usecases/retro-list.ts';
 import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
-import { readEvents, readInbox, refused, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
+import { instrumented } from './instrument.ts';
+import { complain, refused } from './observe.ts';
+import { readEvents, readInbox, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
 import { runSubmit, type SubmitFlags } from './submit.ts';
 
 type AppContext = CommandContext & { readonly deps: Deps };
@@ -50,20 +52,24 @@ function options(flags: CommandFlags) {
   return { feature: flags.feature, overrides };
 }
 
-/** A failing Orca, git or store call ends the command with one line, not a stack trace. */
-async function reported(context: AppContext, work: () => Promise<number | undefined>): Promise<void> {
-  try {
-    process.exitCode = (await work()) ?? 0;
-  } catch (error) {
-    context.deps.io.err(`team: ${(error as Error).message}\n`);
-    process.exitCode = 1;
-  }
+/**
+ * One command, one trace, `team <name>`. A failing Orca, git or store call ends the command with one line, not a stack trace.
+ */
+async function reported(context: AppContext, name: string, work: () => Promise<number | undefined>): Promise<void> {
+  process.exitCode = await context.deps.telemetry.command(name, async () => {
+    try {
+      return (await work()) ?? 0;
+    } catch (error) {
+      complain(context.deps, { message: (error as Error).message });
+      return 1;
+    }
+  });
 }
 
 const statusCommand = buildCommand<QueryFlags, [], AppContext>({
   func(flags) {
-    return reported(this, async () => {
-      const view = await runQuery(this.deps, 'status', status, { feature: flags.feature });
+    return reported(this, 'status', async () => {
+      const view = await runQuery(this.deps, status, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(view)}\n` : `${view.feature} (${view.runId}): ${view.stage}\n${itemLines(view.next)}`);
       return 0;
     });
@@ -74,11 +80,11 @@ const statusCommand = buildCommand<QueryFlags, [], AppContext>({
 
 /** Every open Run's items under its own heading; a Run with none is left out. */
 async function nextOfAll(deps: Deps, json: boolean): Promise<number> {
-  const runs = await runQueryAll(deps, 'next', nextNamed);
+  const runs = await runQueryAll(deps, nextNamed);
   const listed = runs.flatMap((run) => ('view' in run && run.view.length > 0 ? [run] : []));
   const failed = runs.flatMap((run) => ('error' in run ? [run] : []));
   for (const { feature, error } of failed) {
-    deps.io.err(`team: feature "${feature}": ${error}\n  fix: team next --feature ${feature}\n`);
+    complain(deps, { message: `feature "${feature}": ${error}`, fix: `team next --feature ${feature}` });
   }
   if (json) {
     deps.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}\n`);
@@ -92,13 +98,13 @@ async function nextOfAll(deps: Deps, json: boolean): Promise<number> {
 
 const nextCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], AppContext>({
   func(flags) {
-    return reported(this, async () => {
+    return reported(this, 'next', async () => {
       if (flags.all) {
         return flags.feature === undefined
           ? nextOfAll(this.deps, flags.json ?? false)
           : refused(this.deps, '--all lists every open Run', 'leave out --feature, or --all');
       }
-      const items = await runQuery(this.deps, 'next', next, { feature: flags.feature });
+      const items = await runQuery(this.deps, next, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(items)}\n` : itemLines(items));
       return 0;
     });
@@ -111,8 +117,8 @@ const nextCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], Ap
 
 const logCommand = buildCommand<QueryFlags, [], AppContext>({
   func(flags) {
-    return reported(this, async () => {
-      const events = await runQuery(this.deps, 'log', log, { feature: flags.feature });
+    return reported(this, 'log', async () => {
+      const events = await runQuery(this.deps, log, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(events)}\n` : events.map((event) => `${logLine(event)}\n`).join(''));
       return 0;
     });
@@ -128,7 +134,7 @@ const text = (brief: string) => ({ kind: 'parsed', parse: String, brief }) as co
 const retroAddCommand = buildCommand<RetroAddFlags, [], AppContext>({
   func(flags) {
     const { scope, key, problem, evidence, proposal } = flags;
-    return reported(this, () => runCommand(this.deps, retroAdd, { scope, key, problem, evidence, proposal }, { feature: flags.feature }));
+    return reported(this, 'retro add', () => runCommand(this.deps, retroAdd, { scope, key, problem, evidence, proposal }, { feature: flags.feature }));
   },
   parameters: {
     flags: {
@@ -151,11 +157,11 @@ const retroAddCommand = buildCommand<RetroAddFlags, [], AppContext>({
 
 const retroListCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], AppContext>({
   func(flags) {
-    return reported(this, async () => {
+    return reported(this, 'retro list', async () => {
       if (flags.all && flags.feature !== undefined) {
         return refused(this.deps, '--all lists every feature', 'leave out --feature, or --all');
       }
-      const events = await readEvents(this.deps, 'retro list', { feature: flags.feature, all: flags.all });
+      const events = await readEvents(this.deps, { feature: flags.feature, all: flags.all });
       if (typeof events === 'number') {
         return events;
       }
@@ -172,7 +178,7 @@ const retroListCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [
 
 const inboxListCommand = buildCommand<{ readonly json?: boolean }, [], AppContext>({
   func(flags) {
-    return reported(this, async () => {
+    return reported(this, 'inbox', async () => {
       const items = inboxList(await readInbox(this.deps));
       this.deps.io.out(flags.json ? `${JSON.stringify(items)}\n` : inboxLines(items));
       return 0;
@@ -192,7 +198,7 @@ type TriageFlags = { readonly feature?: string; readonly decline?: boolean; read
 const inboxTriageCommand = buildCommand<TriageFlags, [string], AppContext>({
   func({ feature, decline = false, because }, key) {
     const input: TriageInput = { key, feature, decline, because };
-    return reported(this, () => runInbox(this.deps, 'inbox triage', (items) => inboxTriage(items, input)));
+    return reported(this, 'inbox triage', () => runInbox(this.deps, (items) => inboxTriage(items, input)));
   },
   parameters: {
     flags: {
@@ -212,7 +218,7 @@ const inboxTriageCommand = buildCommand<TriageFlags, [string], AppContext>({
 
 const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string }, [string], AppContext>({
   func(flags, gate) {
-    return reported(this, () => runCommand(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
+    return reported(this, 'gate open', () => runCommand(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
   },
   parameters: {
     flags: { ...commandFlags, material: { kind: 'parsed', parse: String, brief: 'What the PO decides on' } },
@@ -231,7 +237,7 @@ type GateResolveFlags = CommandFlags & {
 const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>({
   func(flags, gate) {
     const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
-    return reported(this, () => runCommand(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+    return reported(this, 'gate resolve', () => runCommand(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
   },
   parameters: {
     flags: {
@@ -258,7 +264,7 @@ type DispatchFlags = CommandFlags & { readonly ticket: string; readonly catalog?
 const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
   func(flags, role) {
     const { ticket, catalog, tier } = flags;
-    return reported(this, () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier }, options(flags)));
+    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier }, options(flags)));
   },
   parameters: {
     flags: {
@@ -280,7 +286,7 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
 
 const submitCommand = buildCommand<SubmitFlags, [], AppContext>({
   func(flags) {
-    return reported(this, () => runSubmit(this.deps, flags));
+    return reported(this, 'submit', () => runSubmit(this.deps, flags));
   },
   parameters: {
     flags: {
@@ -299,7 +305,7 @@ const submitCommand = buildCommand<SubmitFlags, [], AppContext>({
 
 const integrateCommand = buildCommand<CommandFlags & { readonly ticket: string }, [], AppContext>({
   func(flags) {
-    return reported(this, () => runCommand(this.deps, integrate, { ticket: flags.ticket }, options(flags)));
+    return reported(this, 'integrate', () => runCommand(this.deps, integrate, { ticket: flags.ticket }, options(flags)));
   },
   parameters: {
     flags: { ...commandFlags, ticket: { kind: 'parsed', parse: String, brief: 'A passed ticket, e.g. 01', placeholder: 'NN' } },
@@ -315,7 +321,7 @@ const integrateCommand = buildCommand<CommandFlags & { readonly ticket: string }
 
 const closeCommand = buildCommand<CommandFlags & { readonly 'remove-worktree'?: boolean }, [], AppContext>({
   func(flags) {
-    return reported(this, () => runCommand(this.deps, close, { removeWorktree: flags['remove-worktree'] ?? false }, options(flags)));
+    return reported(this, 'close', () => runCommand(this.deps, close, { removeWorktree: flags['remove-worktree'] ?? false }, options(flags)));
   },
   parameters: {
     flags: {
@@ -341,7 +347,7 @@ type InitFlags = { readonly objective: string; readonly branch?: string; readonl
 
 const initCommand = buildCommand<InitFlags, [string], AppContext>({
   func({ objective, branch, base }, feature) {
-    return reported(this, () => runCommand(this.deps, init, { feature, objective, branch, base }, { feature }));
+    return reported(this, 'init', () => runCommand(this.deps, init, { feature, objective, branch, base }, { feature }));
   },
   parameters: {
     flags: {
@@ -380,5 +386,5 @@ const app = buildApplication(
 );
 
 export async function runApp(deps: Deps, argv: readonly string[]): Promise<void> {
-  await run(app, argv, { process, deps });
+  await run(app, argv, { process, deps: instrumented(deps) });
 }

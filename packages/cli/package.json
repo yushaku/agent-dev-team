@@ -36,6 +36,7 @@
   },
   "dependencies": {
     "@stricli/core": "catalog:",
+    "telemetry": "workspace:*",
     "yaml": "catalog:"
   }
 }
