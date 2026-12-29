@@ -44,7 +44,7 @@ Downloaded skills are never edited in place. Add one by running `npx skills add 
 ## Roles
 
 - **Workers** (dispatched by the Orchestrator, one session and Orca Task each; they end with `team submit`): `team-builder`, `team-reviewer`, `team-support-engineer`. Role ids `builder`, `reviewer`, `support-engineer` name Tasks, `models.roles` and dashboard rows.
-- **Commands the PO starts:** `/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`, `/qc [scope]` (`team solo --role qc` tracks it as a Task).
+- **Commands the PO starts:** `/orchestrator`, `/researcher`, `/solution-architect`, `/init-team`, `/project-health`, `/qc [scope]` (`team dispatch qc` tracks it when the config defines a `qc` role).
 - **Solution research:** read-only subagents (`skills/researcher/references/solution-research.md`), not a role.
 
 ## Layout

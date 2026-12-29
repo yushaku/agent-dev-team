@@ -6,7 +6,7 @@ Schema and defaults for `.team/config.yaml`, written by `init-team`.
 
 - Lookup: `.team/config.yaml` in the main checkout, then the defaults below.
 - `.team/` stays local; only `.team/config.yaml` may be shared when the PO explicitly asks. Initialization handles ignore rules (`skills/init-team/SKILL.md`).
-- Workers never read `config.yaml`: the Orchestrator puts what each needs (resolved skills, `commands.verify`, branch and delivery rules, `human_only`) in its Task spec. Agents used directly follow it through `~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md`.
+- Workers read it from the main checkout: `commands`, `skills`, `ui_rules`, `worktree_links`, `human_only`. The Task spec `team dispatch` writes carries none of it. Agents used directly follow it through `~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md`.
 - Repo rules in `AGENTS.md` / `CLAUDE.md` win; the config only maps them to team settings.
 
 Values shown are the defaults; `e.g.` marks an example.
@@ -37,7 +37,6 @@ commands:
   verify: ["<format --check>", "<lint>", "<typecheck>", "<test>", "<build>"]   # or the one entry command /project-health sets up
   install: "<install deps>"  # run once in each new worktree
   serial: false              # true = one verify at a time across workers (shared cache or device)
-  parallel: false            # true = `team verify` runs the commands at the same time; only when they share no files
 e2e: []                      # optional; heavy E2E commands, run only on request
 worktree_links: [.env]       # untracked local files linked from the main checkout
 gortex: on                   # on = agents search code through the gortex MCP ("Code search setup" below)
@@ -51,7 +50,7 @@ ui_rules:                    # optional; UI Builders and prototype Tasks, Review
   dont: ["hardcoded colours or px sizes"]   # e.g.
   gate: on                   # G-UI: on = a wholly new screen gets a prototype and the PO picks; off = prototype only when the PO asks
   visual_loop: off           # on = Builder screenshot loop per UI slice; off = only when the PO asks
-                             # other keys (screens, platform, copy) pass as-is to the Task spec
+                             # other keys (screens, platform, copy) are free-form notes for the Builder
 ui_viewports: []             # e.g. ["desktop 1280x800", "mobile 390x844"]; set when there is a UI
 ui_screenshots: false        # true = capture shots for the visual loop and prototypes
 perf_metrics: "latency and memory of the changed path, measured before and after"
@@ -72,7 +71,7 @@ matt:                        # Matt Pocock skills (`grill-with-docs`, `to-spec`,
 models:
   catalog: {}                # required before dispatch; named agent/model/effort entries
   tiers: {}                  # fast | work | top -> ordered catalog aliases
-  roles: {}                  # optional role -> {tier: work, prefer: [alias]}
+  roles: {}                  # optional role -> {tier: work, prefer: [alias], reviews: <role>}
 ```
 
 ## Models
@@ -103,13 +102,14 @@ models:
     top: [deep-review]
   roles:
     builder: {tier: work, prefer: [implementation]}
-    support-engineer: {tier: fast}   # override: role skill default is work
+    support-engineer: {tier: fast}   # override: the default is work
+    qc: {tier: top, reviews: builder}   # an added role; `reviews` gives it review verdicts and the Builder's range
 ```
 
 - `catalog.<alias>`: required `agent`; `model` and `effort` are strings or null. Null/omitted means omit that launch flag and use the agent's setting, not a guessed model. Optional `enabled: false` removes the entry from routing. Provider/account configuration and secrets stay in the agent; `provider` describes the intended backend without switching it.
-- `matt.*`: `glossary` and `adr` are committed repo docs; `tracker` is local `.team/` scratch. The Orchestrator passes all three to the Matt skills in Task Constraints.
+- `matt.*`: `glossary` and `adr` are committed repo docs; `tracker` is local `.team/` scratch. The Orchestrator passes all three to the Matt skills.
 - `tiers`: ordered alias lists, cheapest/preferred first as chosen by the PO. Every alias must exist in `catalog`; supported tier names are `fast`, `work`, `top`. Use separate aliases for different effort settings. Model names and provider names do not establish quality, price or availability.
-- `roles`: optional role-id mappings; ids are the worker skills `skills/team-*` without the `team-` prefix (`builder`, `reviewer`, `support-engineer`); the same ids prefix Task titles and the dashboard role. A check (`anti-ai`, a reviewer or builder reference) runs inside its host worker's Task and takes that Task's tier. Retired ids `support` and `investigator`: rename to `support-engineer`; `tech-lead` and `designer`: delete the entry. `tier` overrides the role's default; `prefer` reorders eligible entries within that tier. Missing keys retain the role default and tier order. A referenced alias must belong to the selected tier.
+- `roles`: optional role-id mappings; the built-in ids are the worker skills `skills/team-*` without the `team-` prefix (`builder`, `reviewer`, `support-engineer`); the same ids prefix Task titles and the dashboard role. A check (`anti-ai`, a reviewer or builder reference) runs inside its host worker's Task and takes that Task's tier. Retired ids `support` and `investigator`: rename to `support-engineer`; `tech-lead` and `designer`: delete the entry. `tier` overrides the role's default; `prefer` reorders eligible entries within that tier. Missing keys retain the role default and tier order. A referenced alias must belong to the selected tier.
 - Existing `models.agents` and per-agent tier maps are legacy inputs to the interview, not dispatch settings. Show their proposed translation for PO agreement; preserve explicit disabled-agent choices. Missing old model/effort values remain unanswered rather than being filled from a deleted registry.
 
 ## Code search setup

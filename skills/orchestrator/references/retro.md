@@ -1,6 +1,6 @@
 # Retro
 
-Inputs: `node $AGENT_TEAM_HOME/packages/orca-plugin/ledger/run-report.ts <run-id>`, `run.json` (`processed` on each Task), `handoff.md` (`Retry` lines), `routing.jsonl`, `decisions.md` (`Gate 2 finding` lines), your hand-step notes, and the `retro.md` of earlier Runs in `.team/*/`.
+Inputs: `node $AGENT_TEAM_HOME/packages/orca-plugin/ledger/run-report.ts <run-id>`, `team log` (Run id, catalog and attempt per dispatch, verdicts, gate answers, overrides with their reason), the reports it names, `decisions.md` (`Gate 2 finding` lines), your hand-step notes, and the `retro.md` of earlier Runs in `.team/*/`.
 
 Write three short sections, each item with its evidence (file, line, count):
 
@@ -22,8 +22,8 @@ Build the scripts yourself, no ticket or PO pick needed (they are session toolin
   | <the moment you need it> | `.team/scripts/<name> <args>` | <feature>, <date> |
   ```
 
-- A script that would help in every project, or needs Run state `team` owns, is also a process item for the PO (a `team` subcommand in the team repo).
+- A script that would help in every project, or needs Run state `team` owns, is also a process item for the PO (a new command in the team repo).
 
-Process changes stay the PO's pick. For a deeper read (more than one fix round, a Gate 2 finding, a high-severity close issue) also dispatch the Run's Reviewer read-only with `--kind other` and the `retro` skill, output `reports/NN-reviewer-retro.md`.
+Process changes stay the PO's pick. For a deeper read (more than one fix round, a Gate 2 finding, a high-severity close issue) also run a read-only subagent with the `retro` skill on the Run's reports and `team log`.
 
 Close message: the new or changed scripts and the top process items.

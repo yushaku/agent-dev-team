@@ -4,10 +4,10 @@ Read when the interview reaches `models`. Offer one preset as the starting point
 
 ## Discover ids first
 
-Copy no id from this file without checking it on the PO's machine: `team agents` lists what each Orca agent can launch (sources: `claude --help` and its documented aliases, `~/.codex/models_cache.json`, `pi --list-models`, `opencode models`, each agent's own config). `team agents --check` validates the written catalog against it.
+Copy no id from this file without checking it on the PO's machine: `orca agent installed` lists the agent ids, `orca agent models [--agent <id>]` the model ids each can launch.
 
 - Claude Code: aliases `haiku`, `sonnet`, `opus` follow the latest release; a full model name pins one. Orca refuses an effort the model lacks (haiku takes none): use `effort: null` there.
-- Pi: `provider/id`; effort becomes the thinking level. OpenCode: no effort. Hermes and agents without a probe launch with their own config: `model: null, effort: null`.
+- Pi: `provider/id`; effort becomes the thinking level. OpenCode: no effort. Hermes and agents `orca agent models` does not list launch with their own config: `model: null, effort: null`.
 - A listed model proves neither login nor quota. Which model goes in which tier is the PO's call; a name does not tell quality or price.
 
 ## A. Agent defaults (smallest)
@@ -22,7 +22,7 @@ models:
   tiers:
     fast: [codex, claude]
     work: [codex, claude]
-    top:  [claude, codex]   # Reviewer: a tier above the Builder
+    top:  [claude, codex]
 ```
 
 ## B. One agent, tiers by model and effort
@@ -43,7 +43,7 @@ models:
 
 ## C. Two agents
 
-Work tier (Builder, Support Engineer) on one agent, top tier (Reviewer) on the other, for cost or quota; every tier falls back to the other agent on a launch failure (rate limit, auth). Codex ids are examples: replace them with discovered ids the PO places.
+Work tier (Builder, Support Engineer) on one agent, top tier (Reviewer) on the other, for cost or quota; on a launch failure (rate limit, auth) the Orchestrator dispatches again with the tier's other alias (`--catalog`). Codex ids are examples: replace them with discovered ids the PO places.
 
 ```yaml
 models:
@@ -62,9 +62,8 @@ models:
 
 ## Choosing
 
-- Tier order already routes roles: role defaults come from each role skill's "Runs on". Add `roles` only for a real exception, e.g. `support-engineer: {prefer: [claude-work]}` when the PO prefers one agent for investigation; never restate a default.
+- Tier order already routes roles: Builder and Support Engineer default to `work`, Reviewer to `top`. `team dispatch` takes the first alias of the role's tier (`prefer` first); an empty tier falls back to `work`, `top`, then `fast`. Add `roles` only for a real exception, e.g. `support-engineer: {prefer: [claude-work]}` when the PO prefers one agent for investigation; never restate a default.
 - Give every tier at least two agents when the PO has them; a single-entry tier blocks on one rate limit.
 - One alias per agent/model/effort combination; the same model at two efforts is two aliases.
 - Top tier is the expensive one (Reviewer runs every Run); keep its effort at `high`, not the maximum, unless the PO asks.
-- The Reviewer's tier is above the Builder's (top when the Builder runs top), on any agent; `team` refuses otherwise.
 - Disable an entry with `enabled: false` instead of deleting it, so the PO's choice stays visible.

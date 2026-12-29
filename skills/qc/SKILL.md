@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Test a change like a user and report reproduced defects. Scope is the argument; default: the current branch against its merge-base.
 
-- **Track:** `team solo <feature> --role qc --goal "QC <scope>"` (feature: the scope's `.team/<feature>` or a branch slug; rerun to resume). Finish: fill the printed report, `team submit <report> --verdict <word>`.
+- **Track:** as a role, when `models.roles` in `.team/config.yaml` defines `qc` with `reviews: builder`: the Orchestrator runs `team dispatch qc --ticket <NN>` before the ticket's Reviewer, since a later QC report would replace the Reviewer's `pass`. Without that role, or when the PO runs `/qc`, the run is untracked: write `.team/<feature>/qc/report.md` and tell the PO.
 - **Intent** comes from the PR body, `.team/<feature>/` spec and tickets, and the commits. Matt skills: `diagnosing-bugs` to explain a failure, `grilling` (one question) when the intent is unclear.
 - **Areas:** decide which apply to the diff and load only their skills, from `$AGENT_TEAM_HOME/skills/qc/kit/.agents/skills/<name>/SKILL.md`. Missing: `cd $AGENT_TEAM_HOME/skills/qc/kit && npx -y skills experimental_install -a codex --frozen-lockfile </dev/null`.
 
@@ -27,4 +27,4 @@ Test a change like a user and report reproduced defects. Scope is the argument; 
 
 ## Report
 
-Pass the verdict as `--verdict`: `ship`, `fix first` (any blocker), `needs human` or `blocked`.
+End with the verdict: `ship`, `fix first` (any blocker), `needs human` or `blocked`. In a dispatched Task, submit them as `pass`, `changes requested`, `inconclusive` and `inconclusive`.
