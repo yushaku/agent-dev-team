@@ -7685,7 +7685,11 @@ function orcaCli(bin) {
     },
     async removeWorktree(path, discardUntracked) {
       const args = [...atPath(path), ...discardUntracked ? ["--force"] : [], "--environment", "local"];
-      await request("rm", args, void 0, "worktree");
+      const { removed, removing } = await request("rm", args, void 0, "worktree");
+      if (removed !== true) {
+        const why = removing === true ? "Orca is still removing it, and that can fail" : "the reply does not confirm the removal";
+        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then team close again`);
+      }
     }
   };
 }
@@ -10128,7 +10132,10 @@ function removalOf(worker) {
   if (!worker) {
     return { effects: [], notes: ["no worker worktree to remove"] };
   }
-  const { path, changes, reports } = worker;
+  const { path, isCurrent, changes, reports } = worker;
+  if (isCurrent) {
+    return { message: `team close runs inside the worktree it would remove: ${path}`, fix: "run team close from the main checkout" };
+  }
   return changes.length > 0 ? {
     message: `the worker worktree ${path} has uncommitted changes: ${changes.join(", ")}`,
     fix: "commit or discard them there, or close without --remove-worktree"
@@ -10821,25 +10828,26 @@ async function resolveContext(deps2, feature) {
 }
 
 // shell/delivery.ts
-async function deliveryOf(git, cwd, events) {
+async function deliveryOf(git, { mainCheckout: cwd, worktree }, events) {
   const started = events.find(({ type }) => type === "run.started");
   if (!started) {
     return void 0;
   }
   const branch = field(started, "branch");
   const path = workerWorktree(events);
-  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf(git, path) : void 0]);
+  const [feature, worker] = await Promise.all([git.findBranch(cwd, branch), path ? workerOf(git, path, worktree) : void 0]);
   if (!worker?.head || !feature) {
     return { branch, ...feature, ...worker && { worker: { ...worker, delivered: false, fastForward: false } } };
   }
   const [delivered, fastForward] = await Promise.all([git.isAncestor(cwd, worker.head, feature.head), git.isAncestor(cwd, feature.head, worker.head)]);
   return { branch, ...feature, worker: { ...worker, delivered, fastForward } };
 }
-async function workerOf(git, path) {
+async function workerOf(git, path, worktree) {
   const head = await git.commit(path, "HEAD");
   const lines = head ? await git.changes(path) : [];
   const changes = lines.filter((line) => !/^\?\? "?\.team\//.test(line));
-  return { path, ...head && { head }, changes, reports: changes.length < lines.length };
+  const isCurrent = head !== void 0 && await git.worktree(path) === worktree;
+  return { path, isCurrent, ...head && { head }, changes, reports: changes.length < lines.length };
 }
 
 // shell/executor.ts
@@ -10918,7 +10926,7 @@ async function withSnapshot(deps2, { feature, readsDelivery = false }, work) {
     const [tasks, config, delivery] = await Promise.all([
       state.runId === "-" ? [] : deps2.orca.tasks(state.runId),
       deps2.config.load(context.mainCheckout),
-      readsDelivery ? deliveryOf(deps2.git, context.mainCheckout, events) : void 0
+      readsDelivery ? deliveryOf(deps2.git, context, events) : void 0
     ]);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;

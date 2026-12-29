@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { exec } from '../adapters/exec.ts';
 import { gitCli } from '../adapters/git-cli.ts';
+import { orcaCli } from '../adapters/orca-cli.ts';
 import type { ProjectConfig } from '../domain/config.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
+import type { Orca } from '../ports/orca.ts';
 import { onFeature, type Team } from './on-feature.ts';
 
 const branch = 'feat/f';
@@ -88,12 +90,18 @@ async function commit(cwd: string, name: string): Promise<string> {
   return git(cwd, 'rev-parse', 'HEAD');
 }
 
-type Repo = Team & { readonly worker: string; readonly removed: { readonly path: string; readonly force: boolean }[] };
+type Remove = Orca['removeWorktree'];
+type Repo = Team & {
+  readonly worker: string;
+  readonly removed: { readonly path: string; readonly force: boolean }[];
+  /** Replaces the fake that only keeps the calls in `removed`. */
+  readonly removeWith: (remove: Remove) => void;
+};
 
 /** Gate 2 approved; the main checkout is on `main`, the worker's on `f` with one commit that `feat/f` does not have. */
 const onRepo = (work: (repo: Repo) => Promise<void>, config: Partial<ProjectConfig> = {}): Promise<void> => {
   const removed: Repo['removed'] = [];
-  const removeWorktree = (path: string, force: boolean) => {
+  let remove: Remove = (path, force) => {
     removed.push({ path, force });
     return Promise.resolve();
   };
@@ -108,9 +116,12 @@ const onRepo = (work: (repo: Repo) => Promise<void>, config: Partial<ProjectConf
       await commit(worker, 'one.txt');
       await dispatched(team, worker);
       await approveGate2(team);
-      await work({ ...team, worker, removed });
+      const removeWith: Repo['removeWith'] = (other) => {
+        remove = other;
+      };
+      await work({ ...team, worker, removed, removeWith });
     },
-    { config, orca: { removeWorktree }, git: gitCli, prepare },
+    { config, orca: { removeWorktree: (path, force) => remove(path, force) }, git: gitCli, prepare },
   );
 };
 
@@ -194,6 +205,34 @@ void test('--remove-worktree: refused over uncommitted work, but untracked .team
     assert.deepEqual({ code: done.code, err: done.err }, { code: 0, err: '' });
     assert.match(done.out, /\nremoved .*worker\nnext: -\n$/);
     assert.deepEqual(removed, [{ path: worker, force: true }]);
+    assert.equal((await closedEvents(repo))[0].data.worktree_removed, true);
+  }));
+
+void test('--remove-worktree from inside the worker worktree is refused before anything moves', () =>
+  onRepo(async (repo) => {
+    const { dir, worker, teamIn, removed } = repo;
+    const before = await git(dir, 'rev-parse', branch);
+    const { code, err } = await teamIn(worker, 'close', removeFlag);
+    assert.equal(code, 1);
+    assert.match(err, /runs inside the worktree it would remove: .*worker\n {2}fix: run team close from the main checkout\n/);
+    assert.deepEqual([removed, await closedEvents(repo), await git(dir, 'rev-parse', branch)], [[], [], before]);
+  }));
+
+void test('a removal Orca only started records nothing; closing again finishes', () =>
+  onRepo(async (repo) => {
+    const { dir, worker, team } = repo;
+    const orca = join(dir, '.git', 'orca');
+    const answer = (result: unknown) => writeFile(orca, `#!/bin/sh\necho '${JSON.stringify({ ok: true, result })}'\n`, { mode: 0o755 });
+    repo.removeWith((path, force) => orcaCli(orca).removeWorktree(path, force));
+    await answer({ removed: false, removing: true, stopsCaller: true });
+    const early = await team('close', removeFlag);
+    assert.deepEqual({ code: early.code, out: early.out }, { code: 1, out: '' });
+    assert.match(early.err, /worker is not removed yet: Orca is still removing it.*nothing was recorded/);
+    assert.deepEqual(await closedEvents(repo), []);
+    assert.equal(await git(dir, 'rev-parse', branch), await git(worker, 'rev-parse', 'HEAD'));
+
+    await answer({ removed: true });
+    assert.equal((await team('close', removeFlag)).code, 0);
     assert.equal((await closedEvents(repo))[0].data.worktree_removed, true);
   }));
 

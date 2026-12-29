@@ -63,13 +63,25 @@ void test('workerDone settles the Task by its ids, with the body on stdin', () =
   }));
 
 void test('removeWorktree names the path, and forces only to discard untracked files', () =>
-  withOrca({ ok: true, result: {} }, async ({ orca, args }) => {
+  withOrca({ ok: true, result: { removed: true } }, async ({ orca, args }) => {
     const command = 'worktree rm --worktree path:/w/f'.split(' ');
     await orca.removeWorktree('/w/f', false);
     assert.deepEqual(await args(), [...command, ...local]);
     await orca.removeWorktree('/w/f', true);
     assert.deepEqual(await args(), [...command, '--force', ...local]);
   }));
+
+void test('removeWorktree fails unless Orca confirms the worktree is gone', async () => {
+  const replies: [unknown, RegExp][] = [
+    [{ removed: false, removing: true, stopsCaller: true }, /\/w\/f is not removed yet: Orca is still removing it/],
+    [{ removed: false, removing: true }, /still removing it/],
+    [{ removed: false }, /does not confirm the removal/],
+    [{}, /does not confirm the removal/],
+  ];
+  await Promise.all(
+    replies.map(([result, message]) => withOrca({ ok: true, result }, ({ orca }) => assert.rejects(orca.removeWorktree('/w/f', false), message))),
+  );
+});
 
 void test('a reply without the ids is an error', async () => {
   const launch = { worktree: { path: '/w' }, agent: 'pi' };

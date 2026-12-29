@@ -36,7 +36,7 @@ async function withSnapshot<T>(
     const [tasks, config, delivery] = await Promise.all([
       state.runId === '-' ? [] : deps.orca.tasks(state.runId),
       deps.config.load(context.mainCheckout),
-      readsDelivery ? deliveryOf(deps.git, context.mainCheckout, events) : undefined,
+      readsDelivery ? deliveryOf(deps.git, context, events) : undefined,
     ]);
     const { worktree, mainCheckout, branch } = context;
     const { teamBin, skillsDir } = deps;

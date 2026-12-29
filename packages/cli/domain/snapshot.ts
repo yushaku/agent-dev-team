@@ -22,6 +22,8 @@ export type Delivery = {
   /** Absent when nothing was dispatched. */
   readonly worker?: {
     readonly path: string;
+    /** The command runs inside it. */
+    readonly isCurrent: boolean;
     /** Absent when the worktree is gone. */
     readonly head?: string;
     /** The branch already has `head`. */

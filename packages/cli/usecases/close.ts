@@ -91,7 +91,11 @@ function removalOf(worker: Worker | undefined): Removal | Refusal {
   if (!worker) {
     return { effects: [], notes: ['no worker worktree to remove'] };
   }
-  const { path, changes, reports } = worker;
+  const { path, isCurrent, changes, reports } = worker;
+  if (isCurrent) {
+    // Orca stops the sessions of the worktree it removes, this command with them.
+    return { message: `team close runs inside the worktree it would remove: ${path}`, fix: 'run team close from the main checkout' };
+  }
   return changes.length > 0
     ? {
         message: `the worker worktree ${path} has uncommitted changes: ${changes.join(', ')}`,
