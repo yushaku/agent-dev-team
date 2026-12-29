@@ -1,9 +1,21 @@
 // Applies a Plan's effects through the ports, then runs the hooks of the recorded events.
 import type { ProjectConfig } from '../domain/config.ts';
 import type { TeamEvent } from '../domain/events.ts';
-import { type AfterEffect, type Effect, type Made, workspaceKey } from '../domain/plan.ts';
+import { type AfterEffect, type Effect, type Made, type PlannedLaunch, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Context } from './context.ts';
 import type { Deps } from './deps.ts';
+
+/** The ids and commits of earlier effects, in place of their keys. */
+function launchOf({ worktree, ...agent }: PlannedLaunch, made: Made): WorkerLaunch {
+  if ('path' in worktree) {
+    return { ...agent, worktree };
+  }
+  const base = made.get(worktree.baseKey);
+  if (!base) {
+    throw new Error(`plan: the worktree ${worktree.newChild} needs ${worktree.baseKey} first`);
+  }
+  return { ...agent, worktree: { newChild: worktree.newChild, base } };
+}
 
 /** In order: a later effect may name an earlier one's `key`. Returns the ids the effects made. */
 export async function applyEffects(deps: Deps, context: Context, runId: string, effects: readonly Effect[]): Promise<Made> {
@@ -42,7 +54,7 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       if (!taskId) {
         throw new Error(`plan: ${effect.key} needs ${effect.taskKey} first`);
       }
-      const { dispatchId, workspace } = await deps.orca.startWorker(runId, taskId, effect.launch);
+      const { dispatchId, workspace } = await deps.orca.startWorker(runId, taskId, launchOf(effect.launch, made));
       made.set(effect.key, dispatchId);
       made.set(workspaceKey(effect.key), workspace);
       return;

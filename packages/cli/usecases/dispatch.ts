@@ -2,7 +2,7 @@
 import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
 import { type Picked, pickAlias } from '../domain/pick-alias.ts';
-import { plan, refuse, startCommitKey, type WorkerLaunch, workspaceKey } from '../domain/plan.ts';
+import { plan, refuse, startCommitKey, type PlannedLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
 import { allPass, asksChanges, builder, changesRequested, dispatchedType, holderOf, passed, type Report, type RunState, ticketNo } from '../domain/state.ts';
@@ -143,10 +143,10 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
   return reviews.length > 0 || poAnswer ? { kind: 'fix', reports: reviews, ...(poAnswer && { poAnswer }) } : { kind: 'ticket' };
 }
 
-/** The worktree of the ticket's earlier Tasks, else a new one off the feature branch. */
-function worktreeOf({ state }: Snapshot, no: string): WorkerLaunch['worktree'] {
+/** The worktree of the ticket's earlier Tasks, else a new one at the commit read under `startKey`. */
+function worktreeOf({ state }: Snapshot, no: string, startKey: string): PlannedLaunch['worktree'] {
   const path = state.workspaces[no];
-  return path ? { path } : { newChild: `${state.feature}-${no}`, baseBranch: state.branch };
+  return path ? { path } : { newChild: `${state.feature}-${no}`, baseKey: startKey };
 }
 
 function pickNote(config: ProjectConfig, role: string, { alias, tier, fallback }: Picked): string {
@@ -182,8 +182,8 @@ export const dispatch: UseCase<DispatchInput> = {
     const key = `task:${feature}:${no}:${role}:${String(round)}:${String(attempt)}`;
     const workerKey = `worker:${key}`;
     const { alias, agent, model, effort, tier, fallback } = picked;
-    const worktree = worktreeOf(snapshot, no);
     const startKey = startCommitKey(workerKey);
+    const worktree = worktreeOf(snapshot, no, startKey);
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -222,8 +222,8 @@ export const dispatch: UseCase<DispatchInput> = {
       ],
       {
         effects: [
-          // First, so that a failed lookup leaves nothing in Orca and no commit of the worker moves it.
-          ...('newChild' in worktree ? [{ kind: 'git.readCommit' as const, key: startKey, branch: worktree.baseBranch }] : []),
+          // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
+          ...('newChild' in worktree ? [{ kind: 'git.readCommit' as const, key: startKey, branch: state.branch }] : []),
           { kind: 'orca.createTask', key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
           {
             kind: 'orca.startWorker',

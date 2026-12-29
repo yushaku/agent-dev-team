@@ -31,9 +31,9 @@ const dispatchType = 'task.dispatched';
 const hung = 'it hung';
 const perTicket = 'one-task-per-ticket';
 const override = '--override';
-const newWorktree = { newChild: 'f-01', baseBranch: 'feat/f' };
 /** Where the feature branch is when ticket 01 starts, as the fake Git reads it. */
 const start = 'start:0';
+const newWorktree = { newChild: 'f-01', base: start };
 
 type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch };
 type Run = Team & {
@@ -361,7 +361,7 @@ void test('independent tickets run at once, each in its own worktree and reviewe
     await buildThree(run);
     assert.deepEqual(
       run.sent.map(({ launch }) => launch?.worktree),
-      ['f-01', 'f-02', 'f-03'].map((newChild) => ({ newChild, baseBranch: 'feat/f' })),
+      ['f-01', 'f-02', 'f-03'].map((newChild, started) => ({ newChild, base: `start:${String(started)}` })),
     );
     // They report in another order than they started.
     await run.record(
@@ -379,6 +379,33 @@ void test('independent tickets run at once, each in its own worktree and reviewe
     await reviewed(2);
     await reviewed(3);
   }));
+
+void test('a branch that advances while the Task is created moves neither the start of the worktree nor the review range', () => {
+  let head = 'A';
+  const launches: WorkerLaunch[] = [];
+  const specs: string[] = [];
+  const orca = {
+    createTask: (_run: string, _title: string, spec: string) => {
+      head = 'B';
+      return Promise.resolve(`task_${String(specs.push(spec))}`);
+    },
+    startWorker: (_run: string, taskId: string, launch: WorkerLaunch) => {
+      launches.push(launch);
+      return Promise.resolve({ dispatchId: `ctx_of_${taskId}`, workspace: '/w/f-01' });
+    },
+  };
+  return onFeature(
+    async ({ team, record }) => {
+      await approvePlan(team, firstTicket);
+      await team('dispatch', 'builder', '--ticket', '01');
+      assert.deepEqual(launches[0].worktree, { newChild: 'f-01', base: 'A' });
+      await record({ type: reportType, data: { orca_task_id: 'task_1', verdict: 'implemented', report_path: 'r.md', commit: 'C' } });
+      await team('dispatch', 'reviewer', '--ticket', '01');
+      assert.ok(specs[1].includes('Range: `A..C`'), specs[1]);
+    },
+    { config, orca, git: { commit: () => Promise.resolve(head) } },
+  );
+});
 
 void test('max-concurrent-agents: next offers only the free slots, one more dispatch is refused and can be overridden', () =>
   onPlan(

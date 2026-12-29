@@ -143,3 +143,20 @@ void test('a project can deny that plan, and --override passes it with the reaso
     },
     { config: { policies: { 'plan-drops-ticket-in-flight': 'deny' } } },
   ));
+
+void test('a replaced worker still out on a dropped ticket is seen, and no longer once it ends', () => {
+  const workers: OrcaWorker[] = [];
+  return onFeature(
+    async (run) => {
+      await approvePlan(run, api, ui);
+      const replacement = { ...out('02'), data: { ...out('02').data, orca_task_id: 'retry-02' } };
+      await run.record(out('02'), replacement, { type: 'report.submitted', data: { orca_task_id: 'retry-02', verdict: 'partial', report_path: 'r.md' } });
+      const denied = await approvePlan(run, api);
+      assert.equal(denied.code, 1);
+      assert.match(denied.err, /still has: 02 \(builder builder-02\)\n {2}fix: keep it/);
+      workers.push({ taskId: 'builder-02', dispatchId: 'ctx', state: 'stopped', attention: [] });
+      assert.deepEqual(await resolve(run, 'gate1', '--approve', ...flags([api])).then(({ code, err }) => ({ code, err })), { code: 0, err: '' });
+    },
+    { config: { policies: { 'plan-drops-ticket-in-flight': 'deny' } }, orca: { workers: () => Promise.resolve(workers) } },
+  );
+});

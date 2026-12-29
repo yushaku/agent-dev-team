@@ -43,9 +43,9 @@ void test('createTask sends the spec on stdin, byte for byte', () =>
 
 void test('startWorker in a new worktree returns the Dispatch and the path of its workspace', () =>
   withOrca(started, async ({ orca, args }) => {
-    const launch = { worktree: { newChild: 'f', baseBranch: 'feat/f' }, agent: 'claude', model: 'sonnet', effort: 'low' };
+    const launch = { worktree: { newChild: 'f', base: 'abc123' }, agent: 'claude', model: 'sonnet', effort: 'low' };
     assert.deepEqual(await orca.startWorker('run_1', 'task_1', launch), { dispatchId: 'ctx_1', workspace: '/w/f' });
-    const worktree = ['--worktree', 'new-child', '--name', 'f', '--base-branch', 'feat/f'];
+    const worktree = ['--worktree', 'new-child', '--name', 'f', '--base-branch', 'abc123'];
     const agent = ['--agent', 'claude', '--model', 'sonnet', '--effort', 'low'];
     assert.deepEqual(await args(), ['orchestration', 'worker-start', '--run', 'run_1', '--task', 'task_1', ...worktree, ...agent, ...local]);
   }));

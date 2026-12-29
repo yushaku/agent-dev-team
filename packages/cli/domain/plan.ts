@@ -2,9 +2,14 @@
 import type { CatalogEntry } from './config.ts';
 import type { NewEvent } from './events.ts';
 
-/** What a worker starts with. `newChild` names a new worktree; `path` is an existing one. */
+/** What a worker starts with. `newChild` names a new worktree, started at the commit `base`; `path` is an existing one. */
 export type WorkerLaunch = CatalogEntry & {
-  readonly worktree: { readonly newChild: string; readonly baseBranch: string } | { readonly path: string };
+  readonly worktree: { readonly newChild: string; readonly base: string } | { readonly path: string };
+};
+
+/** A launch as a use case plans it: a new worktree starts at the commit the effect `baseKey` reads. */
+export type PlannedLaunch = CatalogEntry & {
+  readonly worktree: { readonly newChild: string; readonly baseKey: string } | { readonly path: string };
 };
 
 /** `key` names what an effect makes; one that makes nothing has none. Orca creates a new one each time: the recorded event is what stops a repeat. */
@@ -14,7 +19,7 @@ export type Effect =
   | { readonly kind: 'git.readCommit'; readonly key: string; readonly branch: string }
   | { readonly kind: 'git.ensureBranch'; readonly key: string; readonly branch: string; readonly base: string }
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
-  | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: WorkerLaunch }
+  | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: PlannedLaunch }
   /** Fast-forward only; fails when the branch is no longer at `from`. */
   | { readonly kind: 'git.moveBranch'; readonly branch: string; readonly from: string; readonly to: string }
   | { readonly kind: 'orca.removeWorktree'; readonly path: string; readonly discardUntracked: boolean };

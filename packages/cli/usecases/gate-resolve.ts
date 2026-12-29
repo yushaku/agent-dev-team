@@ -60,10 +60,12 @@ const dropsTicketInFlight: Policy<GateResolveInput> = {
       return;
     }
     const kept = new Set(read.map(({ no }) => ticketNo(no)));
-    const dropped = state.tickets.filter(({ no, taskOut }) => taskOut && !kept.has(no));
+    // Every Task out, replaced ones too: its worker runs until it reports or ends.
+    const removed = new Set(state.tickets.map(({ no }) => no).filter((no) => !kept.has(no)));
+    const dropped = state.tasksOut.filter(({ ticket }) => removed.has(ticket));
     return dropped.length > 0
       ? {
-          message: `the new plan drops a ticket a worker still has: ${dropped.map(({ no, taskOut }) => `${no} (${taskOut?.role ?? ''} ${taskOut?.id ?? ''})`).join(', ')}`,
+          message: `the new plan drops a ticket a worker still has: ${dropped.map(({ ticket, role, id }) => `${ticket} (${role} ${id})`).join(', ')}`,
           fix: 'keep it in the plan with its --ticket, or stop its worker',
         }
       : undefined;
