@@ -40,3 +40,12 @@ Mọi lệnh đều truyền `--json`, và là `orca orchestration <lệnh>` tr�
 | 11 | Worker chết không báo (đóng trong Orca): Dispatch `failed` nhưng Task trở lại `ready` để start lại (`run_5d5c129290ba`, đọc ngày 2026-12-29) | Task coi là kết thúc khi `task-list` báo `completed, failed, blocked`, **hoặc** mọi Dispatch của nó trong `worker-list` đã kết thúc |
 | 12 | Worktree con không có file untracked (`.env`…). `orca.yaml` đã commit có `scripts.setup` chạy khi Orca tạo worktree, với `ORCA_ROOT_PATH` (main checkout) và `ORCA_WORKTREE_PATH` (đã thử 2026-12-29: `worktree create --setup run` chạy setup symlink một file từ `$ORCA_ROOT_PATH`; chưa thử qua `worker-start`). Theo `worker-start --help`, không có `--setup` thì setup từ `orca.yaml` bị bỏ qua cho tới khi repo được duyệt trong Orca, và worktree đang có không chạy lại setup | `team dispatch` truyền `--setup run` khi tạo `new-child`; Orca từ chối flag này với `--worktree path:` |
 | 13 | Project secrets của Orca (cài trong project settings) có trong biến môi trường của terminal Orca mở ở child worktree của project, và chỉ của project đó (đã thử 2026-12-29: `DATABASE_URL` của repo teams có, secret của project khác không). Agent khởi chạy bằng cùng đường gộp env theo code của Orca; chưa thấy trực tiếp trong một worker | Biến môi trường của worker đi qua Project secrets, không cần file. `orca.yaml` (dòng 12) chỉ dành cho công cụ bắt buộc đọc file |
+
+## Session id của provider (nối Dispatch với usage)
+
+Kiểm tra ngày 2026-12-30 trên một worker `claude` (structured session). Không lệnh Orca nào trả id này thành một trường:
+
+- `worker-show --full`: `worker.effects[kind=terminal].sessionId` là session id **của Orca**, không phải của provider.
+- `worker-read --json`: `sourceIdentity` là chuỗi mờ, đổi giữa các lần đọc. Id của Claude chỉ nằm bên trong `transcript.messages[].id` và `turnItemId`, định dạng nội bộ: không parse.
+
+Nguồn dùng được là môi trường của lệnh mà agent tự chạy trong worker (`team submit`): Claude Code đặt `CLAUDE_CODE_SESSION_ID` (trùng `sessionId` trong transcript, [env-vars](https://code.claude.com/docs/en/env-vars)), Codex đặt `CODEX_THREAD_ID` (trùng id trong `session_meta` của rollout, [shell_environment.rs](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/shell_environment.rs)). Worker không chạy `team submit` thì session id là unknown. Một round fix gửi qua `send` chạy tiếp trong cùng session, nên usage của từng Dispatch phải cắt theo cửa sổ thời gian của nó.

@@ -4,6 +4,7 @@ The SQLite store the `team` CLI writes and the Orca plugin reads, one file per m
 
 - `appendTelemetry(path, batch)` writes a whole batch or nothing and returns the error: telemetry never fails a command.
 - `readSpans`, `readLogs`, `readMetricPoints` take a time range and the team facts; they throw on a database they cannot read.
+- `sessionUsage(ledgerHome, { agent, sessionId, fromNs?, toNs? })` is a session's tokens and cost (subagents included) from the agent history ledger (`ledgerHomePath(env)`); undefined is unknown. Pass the dispatch's window when one session served several. It reads what the dashboard's query worker has projected, so it is unknown or stale while none runs. Cache writes are priced at the shortest lifetime, so a Claude 1-hour write is under-counted.
 - `priceOf(model)` is the price table (`src/prices.ts`); undefined is unknown, never zero. It takes a bare id, a listed dated snapshot, or `anthropic/`, `openai/`, `openai-codex/` in front of that vendor's id.
 
 Times are `bigint` nanoseconds since the Unix epoch (`BigInt(Date.now()) * 1_000_000n`); they are not JSON-serializable.
