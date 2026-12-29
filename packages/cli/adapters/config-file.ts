@@ -1,7 +1,125 @@
-// `.team/config.yaml`. Reading roles, policies and hooks from the file comes with the first command that needs them.
-import { defaultConfig } from '../domain/config.ts';
+// `.team/config.yaml` into the domain's ProjectConfig. Keys `team` does not use are ignored;
+// a key it does use fails with the file and key when malformed, and takes its default when absent or null.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import { type CatalogEntry, defaultConfig, type ProjectConfig, type RoleSpec, severities, tierNames } from '../domain/config.ts';
+import { eventTypes } from '../domain/events.ts';
 import type { ConfigSource } from '../ports/config-source.ts';
 
 export const configFile: ConfigSource = {
-  load: () => Promise.resolve(defaultConfig),
+  load: async (worktree) => {
+    const file = join(worktree, '.team', 'config.yaml');
+    try {
+      return toConfig(parse(await readFile(file, 'utf8')));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return defaultConfig;
+      }
+      throw new Error(`${file}: ${(error as Error).message}`, { cause: error });
+    }
+  },
 };
+
+function toConfig(source: unknown): ProjectConfig {
+  const root = mapping(source, 'top level');
+  const models = mapping(root.models, 'models');
+  const everyEntry = entries(models.catalog, 'models.catalog', catalogEntry);
+  const isEnabled = (alias: string): boolean => everyEntry[alias].enabled;
+  /** Disabled aliases are dropped, unknown ones are a mistake. */
+  const aliases = (value: unknown, key: string): string[] => {
+    const listed = texts(value, key);
+    const unknown = listed.find((alias) => !Object.hasOwn(everyEntry, alias));
+    if (unknown !== undefined) {
+      throw new Error(`${key}: "${unknown}" is not in models.catalog`);
+    }
+    return listed.filter(isEnabled);
+  };
+  return {
+    base: text(mapping(root.branches, 'branches').base, 'branches.base') ?? defaultConfig.base,
+    catalog: Object.fromEntries(
+      Object.entries(everyEntry)
+        .filter(([alias]) => isEnabled(alias))
+        .map(([alias, { entry }]) => [alias, entry]),
+    ),
+    tiers: { ...defaultConfig.tiers, ...entries(models.tiers, 'models.tiers', aliases, tierNames) },
+    roles: {
+      ...defaultConfig.roles,
+      ...entries(models.roles, 'models.roles', (value, key, role) => roleSpec(value, key, defaultConfig.roles[role], aliases)),
+    },
+    policies: entries(root.policies, 'policies', (value, key) => oneOf(value, key, severities)),
+    hooks: entries(root.hooks, 'hooks', texts, eventTypes),
+  };
+}
+
+function catalogEntry(value: unknown, key: string): { entry: CatalogEntry; enabled: boolean } {
+  const { agent, model, effort, enabled = true } = mapping(value, key);
+  if (typeof enabled !== 'boolean') {
+    throw new TypeError(`${key}.enabled: expected true or false`);
+  }
+  const entry = { agent: text(agent, `${key}.agent`), model: text(model, `${key}.model`), effort: text(effort, `${key}.effort`) };
+  if (entry.agent === undefined) {
+    throw new Error(`${key}.agent: missing`);
+  }
+  return { enabled, entry: { agent: entry.agent, ...(entry.model && { model: entry.model }), ...(entry.effort && { effort: entry.effort }) } };
+}
+
+function roleSpec(value: unknown, key: string, base: RoleSpec | undefined, aliases: (value: unknown, key: string) => string[]): RoleSpec {
+  const { tier, prefer, reviews } = mapping(value, key);
+  const reviewed = text(reviews, `${key}.reviews`) ?? base?.reviews;
+  return {
+    tier: oneOf(tier ?? base?.tier, `${key}.tier`, tierNames),
+    ...(prefer !== undefined && prefer !== null && { prefer: aliases(prefer, `${key}.prefer`) }),
+    ...(reviewed !== undefined && { reviews: reviewed }),
+  };
+}
+
+/** Reads each value of a mapping; with `allowed`, any other name in it is an error. */
+function entries<T>(value: unknown, key: string, read: (value: unknown, key: string, name: string) => T, allowed?: readonly string[]): Record<string, T> {
+  const pairs = Object.entries(mapping(value, key)).map(([name, item]) => {
+    const itemKey = `${key}.${name}`;
+    if (allowed && !allowed.includes(name)) {
+      throw new Error(`${itemKey}: unknown, expected one of ${allowed.join(', ')}`);
+    }
+    return [name, read(item, itemKey, name)] as const;
+  });
+  return Object.fromEntries(pairs);
+}
+
+function mapping(value: unknown, key: string): Readonly<Record<string, unknown>> {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(`${key}: expected a mapping`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, key: string): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'string' || value === '') {
+    throw new TypeError(`${key}: expected a non-empty string`);
+  }
+  return value;
+}
+
+function texts(value: unknown, key: string): string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    throw new TypeError(`${key}: expected a list of strings`);
+  }
+  return value;
+}
+
+function oneOf<T extends string>(value: unknown, key: string, allowed: readonly T[]): T {
+  const found = allowed.find((item) => item === value);
+  if (found === undefined) {
+    throw new Error(`${key}: expected one of ${allowed.join(', ')}`);
+  }
+  return found;
+}

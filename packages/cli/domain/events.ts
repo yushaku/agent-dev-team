@@ -1,7 +1,16 @@
 // Domain events: the only record `team` owns. Rows are appended, never changed.
 // A new shape of an event bumps its `v` and adds an upcaster in upcast.ts.
-export type EventType =
-  'run.started' | 'tickets.planned' | 'gate.opened' | 'gate.resolved' | 'task.dispatched' | 'report.submitted' | 'policy.overridden' | 'run.closed';
+export const eventTypes = [
+  'run.started',
+  'tickets.planned',
+  'gate.opened',
+  'gate.resolved',
+  'task.dispatched',
+  'report.submitted',
+  'policy.overridden',
+  'run.closed',
+] as const;
+export type EventType = (typeof eventTypes)[number];
 
 export type Actor = 'orchestrator' | 'worker' | 'po';
 

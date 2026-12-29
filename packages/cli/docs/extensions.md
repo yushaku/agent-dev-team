@@ -5,8 +5,8 @@
 ```mermaid
 flowchart LR
     subgraph Config[".team/config.yaml"]
-        R["roles:<br/>builder, reviewer, qc..."]
-        H["hooks:<br/>review.passed → tracker.sync<br/>run.accepted → pr.draft"]
+        R["models.roles:<br/>builder, reviewer, qc..."]
+        H["hooks:<br/>report.submitted → tracker.sync<br/>run.closed → pr.draft"]
     end
     D["team dispatch &lt;role&gt;"] -- "đọc role" --> R
     D --> EV(("event được ghi"))
@@ -17,13 +17,12 @@ flowchart LR
 ```
 
 ```yaml
-roles:
-  builder:  { tier: work }
-  reviewer: { tier: top, reviews: builder }
-  qc:       { tier: fast, reviews: builder }   # thêm role = thêm dòng
-hooks:
-  review.passed: [tracker.sync]
-  run.accepted:  [pr.draft, .team/scripts/run-integration]
+models:
+  roles:                                       # builder, reviewer, support-engineer có sẵn mặc định
+    qc: { tier: fast, reviews: builder }       # thêm role = thêm dòng
+hooks:                                         # key là event type (docs/data.md)
+  report.submitted: [tracker.sync]
+  run.closed: [pr.draft, .team/scripts/run-integration]
 ```
 
 - Thêm một role không cần sửa code. Đây là lý do QC không còn phải gọi `orca` trực tiếp.
