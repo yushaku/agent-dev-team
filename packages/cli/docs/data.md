@@ -104,7 +104,7 @@ State hiện tại được tính khi đọc: `fold(events)` trong `domain/state
 
 - **Vị trí:** `$(git rev-parse --git-common-dir)/team/team.db`. Mọi worktree dùng chung một DB, git không track nó.
 - **Append-only:** trigger chặn `UPDATE` và `DELETE`.
-- **Đồng thời:** WAL, `busy_timeout = 10000`, mỗi lệnh chạy trong một `BEGIN IMMEDIATE`. Hai builder `submit` cùng lúc thì xếp hàng.
+- **Đồng thời:** WAL, `busy_timeout = 10000`, chỉ bước ghi event nằm trong một `BEGIN IMMEDIATE` ngắn. Đọc, quyết định và chạy effect không giữ lock, nên `submit` không bao giờ chờ một `dispatch`. Bước đã được lệnh khác ghi trước (trùng `idem_key`) thì lệnh báo lại và exit 0.
 - **Đổi shape của một type:** tăng `v` và thêm upcaster vào `domain/upcast.ts`. Dòng cũ vẫn đọc được mãi.
 - **Thêm bảng:** chỉ khi một lệnh thật cần truy vấn mà `fold` không đáp ứng. Bảng thêm vào là projection, rebuild được từ `event`.
 - **Sandbox của worker:** nếu không ghi được vào `.git` chung, worker báo qua Orca (`worker_done`), và lệnh của Orchestrator ghi event thay.

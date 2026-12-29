@@ -14,19 +14,36 @@ export type DispatchInput = { readonly role: string; readonly ticket: string; re
 const builder = 'builder';
 const implemented = 'implemented';
 const dispatchedType = 'task.dispatched';
+const taskIdField = 'orca_task_id';
 
 const ticketOf = (state: RunState, input: DispatchInput) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
 /** The role whose work `role` reviews; undefined for a role that does not review. */
 const reviewedRole = (config: ProjectConfig, role: string): string | undefined => (Object.hasOwn(config.roles, role) ? config.roles[role].reviews : undefined);
 
-const oneTaskPerTicket: Policy<DispatchInput> = {
-  id: 'one-task-per-ticket',
+type TaskOut = { readonly id: string; readonly role: string; readonly ticket: string };
+
+/** The Task a worker of the feature still has. The latest dispatch counts too when a new plan dropped its ticket. */
+function taskOutOf({ state, events }: Snapshot): TaskOut | undefined {
+  const ticket = state.tickets.find(({ taskOut }) => taskOut);
+  if (ticket?.taskOut) {
+    return { ...ticket.taskOut, ticket: ticket.no };
+  }
+  const latest = events.findLast(({ type }) => type === dispatchedType);
+  const id = latest && field(latest, taskIdField);
+  return !latest || !id || events.some((event) => event.type === 'report.submitted' && field(event, taskIdField) === id)
+    ? undefined
+    : { id, role: field(latest, 'role'), ticket: field(latest, 'ticket') };
+}
+
+/** The feature has one worker worktree. */
+const oneTaskPerWorktree: Policy<DispatchInput> = {
+  id: 'one-task-per-worktree',
   severity: 'deny',
-  check: ({ state }, input) => {
-    const ticket = ticketOf(state, input);
-    return ticket?.taskOut
+  check: (snapshot) => {
+    const out = taskOutOf(snapshot);
+    return out
       ? {
-          message: `ticket ${ticket.no} is still with a worker (${ticket.taskOut.role} ${ticket.taskOut.id}); two workers in one worktree corrupt it`,
+          message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the feature's worktree corrupt it`,
           fix: 'end the turn and wait for its team submit; if that worker is gone, stop it in Orca first',
         }
       : undefined;
@@ -55,13 +72,13 @@ const reviewWithoutBuild: Policy<DispatchInput> = {
   check: ({ state, config }, input) => {
     const reviewed = reviewedRole(config, input.role);
     const ticket = ticketOf(state, input);
-    if (reviewed === undefined || !ticket || isReport(ticket.report, reviewed, implemented)) {
+    if (reviewed === undefined || !ticket || isReport(ticket.report, reviewed, implemented) || isReport(ticket.report, 'reviewer', 'inconclusive')) {
       return;
     }
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : 'nothing was reported';
     return {
       message: `ticket ${ticket.no} has no new ${reviewed} work to review: ${latest}`,
-      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first, unless this repeats a review that did not finish`,
+      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first`,
     };
   },
 };
@@ -94,6 +111,12 @@ function reviewFrom({ state, events }: Snapshot, no: string, built: Report | und
     .findLast(Boolean);
 }
 
+/** What the PO said when gate 2 was rejected, until a new plan or an approval; undefined otherwise. */
+function rejectionOf(events: readonly TeamEvent[]): string | undefined {
+  const last = events.findLast((event) => event.type === 'tickets.planned' || (event.type === 'gate.resolved' && field(event, 'gate') === 'gate2'));
+  return last?.type === 'gate.resolved' && last.data.approved === false ? field(last, 'answer') : undefined;
+}
+
 /** What the worker is to do, from the reports so far. */
 function workOf(snapshot: Snapshot, role: string, no: string, base: string): Work {
   const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
@@ -110,7 +133,9 @@ function workOf(snapshot: Snapshot, role: string, no: string, base: string): Wor
   }
   // The last review that settled something, so a retry in a fix round still finds it, and work after a pass does not.
   const review = reports.findLast((report) => isPass(report) || isReport(report, 'reviewer', changesRequested));
-  return role === builder && review && !isPass(review) ? { kind: 'fix', report: review.path } : { kind: 'ticket' };
+  const report = role === builder && review && !isPass(review) ? review.path : undefined;
+  const poAnswer = role === builder ? rejectionOf(snapshot.events) : undefined;
+  return report || poAnswer ? { kind: 'fix', ...(report && { report }), ...(poAnswer && { poAnswer }) } : { kind: 'ticket' };
 }
 
 /** The worktree of the feature's earlier Tasks, else a new one off the feature branch. */
@@ -131,7 +156,7 @@ const absolute = (root: string, path: string): string => (path.startsWith('/') ?
 
 export const dispatch: UseCase<DispatchInput> = {
   name: 'dispatch',
-  policies: [oneTaskPerTicket, ticketBlocked, reviewWithoutBuild],
+  policies: [oneTaskPerWorktree, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
     const { state, events, config, mainCheckout, skillsDir, teamBin } = snapshot;
     const { feature, runId } = state;
@@ -185,7 +210,7 @@ export const dispatch: UseCase<DispatchInput> = {
             role,
             round,
             attempt,
-            orca_task_id: made.get(key),
+            [taskIdField]: made.get(key),
             dispatch_id: made.get(workerKey),
             catalog: alias,
             ...(tier && { tier }),

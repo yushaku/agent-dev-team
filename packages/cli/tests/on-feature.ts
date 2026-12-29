@@ -19,7 +19,7 @@ export type Team = {
   /** Runs one command line. */
   readonly team: (...argv: string[]) => Promise<Result>;
   /** Appends an event a command that does not exist yet would record; returns the feature's events. */
-  readonly record: (...events: Pick<NewEvent, 'type' | 'data'>[]) => Promise<readonly TeamEvent[]>;
+  readonly record: (...events: Pick<NewEvent, 'type' | 'data' | 'idemKey'>[]) => Promise<readonly TeamEvent[]>;
 };
 
 type Options = { readonly config?: Partial<ProjectConfig>; readonly orca?: Partial<Orca> };
@@ -55,13 +55,11 @@ export async function onFeature(work: (team: Team) => Promise<void>, { config = 
     process.exitCode = 0;
     return { code, out: out.join(''), err: err.join('') };
   };
-  const record: Team['record'] = async (...events) => {
+  const record: Team['record'] = (...events) => {
     const store = openSqliteStore(join(dir, '.git', 'team', 'team.db'));
     try {
-      return await store.transaction((tx) => {
-        tx.append(events.map((event) => ({ ...event, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator' })));
-        return Promise.resolve(tx.read('f'));
-      });
+      store.append(events.map((event) => ({ ...event, v: 1, feature: 'f', runId: 'run_1', actor: 'orchestrator' })));
+      return Promise.resolve(store.read('f'));
     } finally {
       store.close();
     }

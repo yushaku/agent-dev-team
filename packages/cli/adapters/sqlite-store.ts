@@ -5,12 +5,12 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Actor, EventType, NewEvent, TeamEvent } from '../domain/events.ts';
 import { upcast } from '../domain/upcast.ts';
-import type { EventStore, EventTx } from '../ports/event-store.ts';
+import type { EventStore } from '../ports/event-store.ts';
 
 // The table is the contract a rewrite keeps; projections, when added, are rebuilt from it.
 const schema = `
-PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 10000;
+PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS event (
   seq      INTEGER PRIMARY KEY AUTOINCREMENT,
   feature  TEXT NOT NULL,
@@ -38,36 +38,34 @@ export function openSqliteStore(path: string): EventStore {
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`,
   );
   const byKey = db.prepare('SELECT * FROM event WHERE idem_key = ?');
-  const tx: EventTx = {
-    read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
-    append: (events) =>
-      events.map((event: NewEvent) => {
-        const row = insert.get(
-          event.feature,
-          event.runId,
-          event.type,
-          event.v,
-          event.actor,
-          event.idemKey ?? null,
-          JSON.stringify(event.data),
-          event.traceId ?? null,
-          new Date().toISOString(),
-        );
-        // No row: the same step was recorded before; return that row.
-        const existing = row ?? (event.idemKey === undefined ? undefined : byKey.get(event.idemKey));
-        if (!existing) {
-          throw new Error('event store: insert returned no row');
-        }
-        return upcast(toEvent(existing));
-      }),
+  /** `existing` when the same step was recorded before. */
+  const add = (event: NewEvent): { event: TeamEvent; existing: boolean } => {
+    const row = insert.get(
+      event.feature,
+      event.runId,
+      event.type,
+      event.v,
+      event.actor,
+      event.idemKey ?? null,
+      JSON.stringify(event.data),
+      event.traceId ?? null,
+      new Date().toISOString(),
+    );
+    const found = row ?? (event.idemKey === undefined ? undefined : byKey.get(event.idemKey));
+    if (!found) {
+      throw new Error('event store: insert returned no row');
+    }
+    return { event: upcast(toEvent(found)), existing: !row };
   };
   return {
-    async transaction(work) {
+    read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
+    append(events) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        const result = await work(tx);
+        const added = events.map((event) => add(event));
         db.exec('COMMIT');
-        return result;
+        const rows = (existing: boolean) => added.filter((one) => one.existing === existing).map(({ event }) => event);
+        return { recorded: rows(false), existing: rows(true) };
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;

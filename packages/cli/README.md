@@ -24,6 +24,7 @@
 - **No session state.** `shell/context.ts` works out worktree and feature on every call; the Run comes from the feature's `run.started` event. Every Orca call passes `--run` and never `run-use`. What Orca does and returns: `docs/orca-contract.md`; rerun its spike before changing `adapters/orca-cli.ts`.
 - **Policy, not refusal.** Order and choice rules are `Policy` with `warn`; `deny` only where going on corrupts the Run or a worktree, and `--override <id> --because` records `policy.overridden`. A project sets severities in `.team/config.yaml` (`policies:`).
 - **Repeats are stopped by events.** Orca creates a new Run or Task on every call, so `decide` must see from the events that a step is done; Git effects reuse what exists. An effect's `key` names what it made for later effects and for the event.
+- **No lock while effects run.** The store is locked only for the append, so a worker's `team submit` never waits on a dispatch. When another call recorded the step meanwhile (`idem_key`), the command says so, names what it made for nothing, and exits 0.
 - **Integrations are hooks** on events (`hooks:` in config): the tracker, PR drafts and `.team/scripts/*` run after the commit; a failing hook is reported, never undoes the command.
 - **Telemetry observes only.** No decision reads it; unset `OTEL_EXPORTER_OTLP_ENDPOINT` means the no-op adapter. Each event stores the trace id.
 

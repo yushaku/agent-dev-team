@@ -7650,8 +7650,8 @@ function upcast(event) {
 
 // adapters/sqlite-store.ts
 var schema = `
-PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 10000;
+PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS event (
   seq      INTEGER PRIMARY KEY AUTOINCREMENT,
   feature  TEXT NOT NULL,
@@ -7678,34 +7678,33 @@ function openSqliteStore(path) {
      ON CONFLICT (idem_key) DO NOTHING RETURNING *`
   );
   const byKey = db.prepare("SELECT * FROM event WHERE idem_key = ?");
-  const tx = {
-    read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
-    append: (events) => events.map((event) => {
-      const row = insert.get(
-        event.feature,
-        event.runId,
-        event.type,
-        event.v,
-        event.actor,
-        event.idemKey ?? null,
-        JSON.stringify(event.data),
-        event.traceId ?? null,
-        (/* @__PURE__ */ new Date()).toISOString()
-      );
-      const existing = row ?? (event.idemKey === void 0 ? void 0 : byKey.get(event.idemKey));
-      if (!existing) {
-        throw new Error("event store: insert returned no row");
-      }
-      return upcast(toEvent(existing));
-    })
+  const add = (event) => {
+    const row = insert.get(
+      event.feature,
+      event.runId,
+      event.type,
+      event.v,
+      event.actor,
+      event.idemKey ?? null,
+      JSON.stringify(event.data),
+      event.traceId ?? null,
+      (/* @__PURE__ */ new Date()).toISOString()
+    );
+    const found = row ?? (event.idemKey === void 0 ? void 0 : byKey.get(event.idemKey));
+    if (!found) {
+      throw new Error("event store: insert returned no row");
+    }
+    return { event: upcast(toEvent(found)), existing: !row };
   };
   return {
-    async transaction(work) {
+    read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
+    append(events) {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const result = await work(tx);
+        const added = events.map((event) => add(event));
         db.exec("COMMIT");
-        return result;
+        const rows = (existing) => added.filter((one) => one.existing === existing).map(({ event }) => event);
+        return { recorded: rows(false), existing: rows(true) };
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
@@ -10207,7 +10206,11 @@ function workText(work) {
       return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
     }
     case "fix": {
-      return `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report. Commit on this worktree's branch.`;
+      const answer = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
+
+${work.poAnswer.replaceAll(/^/gm, "> ")}`;
+      const review = work.report && `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report.`;
+      return [answer, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
     }
     case "review": {
       const to = work.commit ?? "HEAD";
@@ -10225,15 +10228,25 @@ var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'",
 var builder = "builder";
 var implemented = "implemented";
 var dispatchedType = "task.dispatched";
+var taskIdField = "orca_task_id";
 var ticketOf = (state, input) => state.tickets.find(({ no }) => no === ticketNo(input.ticket));
 var reviewedRole = (config, role) => Object.hasOwn(config.roles, role) ? config.roles[role].reviews : void 0;
-var oneTaskPerTicket = {
-  id: "one-task-per-ticket",
+function taskOutOf({ state, events }) {
+  const ticket = state.tickets.find(({ taskOut }) => taskOut);
+  if (ticket?.taskOut) {
+    return { ...ticket.taskOut, ticket: ticket.no };
+  }
+  const latest = events.findLast(({ type }) => type === dispatchedType);
+  const id = latest && field(latest, taskIdField);
+  return !latest || !id || events.some((event) => event.type === "report.submitted" && field(event, taskIdField) === id) ? void 0 : { id, role: field(latest, "role"), ticket: field(latest, "ticket") };
+}
+var oneTaskPerWorktree = {
+  id: "one-task-per-worktree",
   severity: "deny",
-  check: ({ state }, input) => {
-    const ticket = ticketOf(state, input);
-    return ticket?.taskOut ? {
-      message: `ticket ${ticket.no} is still with a worker (${ticket.taskOut.role} ${ticket.taskOut.id}); two workers in one worktree corrupt it`,
+  check: (snapshot) => {
+    const out = taskOutOf(snapshot);
+    return out ? {
+      message: `a worker still has ${out.id} (ticket ${out.ticket}, ${out.role}); two workers in the feature's worktree corrupt it`,
       fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
     } : void 0;
   }
@@ -10257,13 +10270,13 @@ var reviewWithoutBuild = {
   check: ({ state, config }, input) => {
     const reviewed = reviewedRole(config, input.role);
     const ticket = ticketOf(state, input);
-    if (reviewed === void 0 || !ticket || isReport(ticket.report, reviewed, implemented)) {
+    if (reviewed === void 0 || !ticket || isReport(ticket.report, reviewed, implemented) || isReport(ticket.report, "reviewer", "inconclusive")) {
       return;
     }
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : "nothing was reported";
     return {
       message: `ticket ${ticket.no} has no new ${reviewed} work to review: ${latest}`,
-      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first, unless this repeats a review that did not finish`
+      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first`
     };
   }
 };
@@ -10277,11 +10290,15 @@ function reviewFrom({ state, events }, no, built) {
   const began = dispatchesOf(events, no).find(({ seq }) => seq > (ownPass?.seq ?? 0))?.seq ?? Infinity;
   return passes.filter(({ seq }) => seq < began).map((pass) => passedCommit(state.reports, pass)).findLast(Boolean);
 }
+function rejectionOf(events) {
+  const last = events.findLast((event) => event.type === "tickets.planned" || event.type === "gate.resolved" && field(event, "gate") === "gate2");
+  return last?.type === "gate.resolved" && last.data.approved === false ? field(last, "answer") : void 0;
+}
 function workOf(snapshot, role, no, base) {
   const reports = snapshot.state.reports.filter(({ ticket }) => ticket === no);
   const reviewed = reviewedRole(snapshot.config, role);
   if (reviewed !== void 0) {
-    const built = reports.findLast((report) => report.role === reviewed);
+    const built = reports.findLast((report2) => report2.role === reviewed);
     return {
       kind: "review",
       of: reviewed,
@@ -10290,8 +10307,10 @@ function workOf(snapshot, role, no, base) {
       ...built?.commit && { commit: built.commit }
     };
   }
-  const review = reports.findLast((report) => isPass(report) || isReport(report, "reviewer", changesRequested));
-  return role === builder && review && !isPass(review) ? { kind: "fix", report: review.path } : { kind: "ticket" };
+  const review = reports.findLast((report2) => isPass(report2) || isReport(report2, "reviewer", changesRequested));
+  const report = role === builder && review && !isPass(review) ? review.path : void 0;
+  const poAnswer = role === builder ? rejectionOf(snapshot.events) : void 0;
+  return report || poAnswer ? { kind: "fix", ...report && { report }, ...poAnswer && { poAnswer } } : { kind: "ticket" };
 }
 function worktreeOf({ state, events }, branch) {
   const path = events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")).findLast(Boolean);
@@ -10304,7 +10323,7 @@ function pickNote(config, role, { alias, tier, fallback }) {
 var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
 var dispatch = {
   name: "dispatch",
-  policies: [oneTaskPerTicket, ticketBlocked, reviewWithoutBuild],
+  policies: [oneTaskPerWorktree, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
     const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
     const { feature, runId } = state;
@@ -10356,7 +10375,7 @@ var dispatch = {
             role,
             round,
             attempt,
-            orca_task_id: made.get(key),
+            [taskIdField]: made.get(key),
             dispatch_id: made.get(workerKey),
             catalog: alias,
             ...tier && { tier },
@@ -10691,14 +10710,12 @@ async function withSnapshot(deps2, feature, work) {
   const context = await resolveContext(deps2, feature);
   const store = deps2.openStore(context.storePath);
   try {
-    return await store.transaction(async (tx) => {
-      const events = tx.read(context.feature);
-      const state = fold(context.feature, events);
-      const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.mainCheckout)]);
-      const { worktree, mainCheckout, branch } = context;
-      const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
-      return work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 }, tx });
-    });
+    const events = store.read(context.feature);
+    const state = fold(context.feature, events);
+    const [tasks, config] = await Promise.all([state.runId === "-" ? [] : deps2.orca.tasks(state.runId), deps2.config.load(context.mainCheckout)]);
+    const { worktree, mainCheckout, branch } = context;
+    const { teamBin: teamBin2, skillsDir: skillsDir2 } = deps2;
+    return await work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin: teamBin2, skillsDir: skillsDir2 }, store });
   } finally {
     store.close();
   }
@@ -10709,7 +10726,7 @@ function runQuery(deps2, name, query, options2) {
 function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
   return deps2.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(deps2, options2.feature, async ({ context, snapshot, tx }) => {
+    const outcome = await withSnapshot(deps2, options2.feature, async ({ context, snapshot, store }) => {
       const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
       if (verdict.denied) {
         return refused(deps2, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
@@ -10728,9 +10745,9 @@ function runCommand2(deps2, useCase, input, options2) {
       if (malformed.length > 0) {
         throw new Error(`event shape: ${malformed.join(", ")}`);
       }
-      const recorded = tx.append(toRecord);
-      const after = fold(context.feature, tx.read(context.feature));
-      return { context, snapshot, recorded, after, warnings: verdict.warnings, notes: decision.notes };
+      const appended = store.append(toRecord);
+      const after = fold(context.feature, store.read(context.feature));
+      return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, notes: decision.notes };
     });
     if (typeof outcome === "number") {
       return outcome;
@@ -10754,7 +10771,7 @@ var overrideEvent = (context, runId, command, policy, because) => ({
   actor: "orchestrator",
   data: { policy, because, command }
 });
-function printDone(deps2, { warnings, recorded, notes }, next) {
+function printDone(deps2, { warnings, recorded, existing, made, notes }, next) {
   for (const warning of warnings) {
     deps2.io.err(`team: warning [${warning.policy}] ${warning.message}
   fix: ${warning.fix}
@@ -10764,10 +10781,19 @@ function printDone(deps2, { warnings, recorded, notes }, next) {
     deps2.io.out(`recorded ${event.type} #${String(event.seq)}
 `);
   }
-  if (recorded.length === 0) {
+  for (const event of existing) {
+    deps2.io.out(`already recorded: ${event.type} #${String(event.seq)}
+`);
+  }
+  if (recorded.length + existing.length === 0) {
     deps2.io.out("no change: already recorded\n");
   }
-  for (const note of notes) {
+  if (existing.length > 0 && made.size > 0) {
+    deps2.io.err(`team: another call did this step first; what this one made is not recorded: ${[...made.values()].join(", ")}
+  fix: stop it in Orca
+`);
+  }
+  for (const note of existing.length > 0 ? [] : notes) {
     deps2.io.out(`${note}
 `);
   }

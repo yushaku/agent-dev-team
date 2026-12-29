@@ -1,14 +1,15 @@
 // Every command runs this one path:
 // resolve context → load snapshot → policies → decide → apply effects → record events → hooks → print next.
-import type { NewEvent, TeamEvent } from '../domain/events.ts';
+// The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
+import type { NewEvent } from '../domain/events.ts';
 import { nextStep } from '../domain/next.ts';
-import type { Warning } from '../domain/plan.ts';
+import type { Made, Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
 import { shapeErrors } from '../domain/event-data.ts';
 import type { Snapshot } from '../domain/snapshot.ts';
 import { fold } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
-import type { EventTx } from '../ports/event-store.ts';
+import type { Appended, EventStore } from '../ports/event-store.ts';
 import { type Context, resolveContext } from './context.ts';
 import type { Deps } from './deps.ts';
 import { applyEffects, notify } from './executor.ts';
@@ -19,20 +20,18 @@ export type RunOptions = {
   readonly overrides?: ReadonlyMap<string, string>;
 };
 
-type Loaded = { context: Context; snapshot: Snapshot; tx: EventTx };
+type Loaded = { context: Context; snapshot: Snapshot; store: EventStore };
 
 async function withSnapshot<T>(deps: Deps, feature: string | undefined, work: (loaded: Loaded) => Promise<T>): Promise<T> {
   const context = await resolveContext(deps, feature);
   const store = deps.openStore(context.storePath);
   try {
-    return await store.transaction(async (tx) => {
-      const events = tx.read(context.feature);
-      const state = fold(context.feature, events);
-      const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.mainCheckout)]);
-      const { worktree, mainCheckout, branch } = context;
-      const { teamBin, skillsDir } = deps;
-      return work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin, skillsDir }, tx });
-    });
+    const events = store.read(context.feature);
+    const state = fold(context.feature, events);
+    const [tasks, config] = await Promise.all([state.runId === '-' ? [] : deps.orca.tasks(state.runId), deps.config.load(context.mainCheckout)]);
+    const { worktree, mainCheckout, branch } = context;
+    const { teamBin, skillsDir } = deps;
+    return await work({ context, snapshot: { state, events, tasks, worktree, mainCheckout, branch, config, teamBin, skillsDir }, store });
   } finally {
     store.close();
   }
@@ -46,7 +45,7 @@ export function runQuery<View>(deps: Deps, name: string, query: (snapshot: Snaps
 export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
   return deps.telemetry.span(`team.${useCase.name}`, {}, async () => {
-    const outcome = await withSnapshot(deps, options.feature, async ({ context, snapshot, tx }) => {
+    const outcome = await withSnapshot(deps, options.feature, async ({ context, snapshot, store }) => {
       const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
       if (verdict.denied) {
         return refused(deps, verdict.denied.message, `${verdict.denied.fix}, or --override ${verdict.denied.policy} --because "<why>"`);
@@ -66,9 +65,9 @@ export function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: In
       if (malformed.length > 0) {
         throw new Error(`event shape: ${malformed.join(', ')}`);
       }
-      const recorded = tx.append(toRecord);
-      const after = fold(context.feature, tx.read(context.feature));
-      return { context, snapshot, recorded, after, warnings: verdict.warnings, notes: decision.notes };
+      const appended = store.append(toRecord);
+      const after = fold(context.feature, store.read(context.feature));
+      return { ...appended, context, snapshot, after, made, warnings: verdict.warnings, notes: decision.notes };
     });
     if (typeof outcome === 'number') {
       return outcome;
@@ -93,19 +92,26 @@ const overrideEvent = (context: Context, runId: string, command: string, policy:
   data: { policy, because, command },
 });
 
-type Done = { readonly warnings: readonly Warning[]; readonly recorded: readonly TeamEvent[]; readonly notes: readonly string[] };
+type Done = Appended & { readonly made: Made; readonly warnings: readonly Warning[]; readonly notes: readonly string[] };
 
-function printDone(deps: Deps, { warnings, recorded, notes }: Done, next: string): void {
+function printDone(deps: Deps, { warnings, recorded, existing, made, notes }: Done, next: string): void {
   for (const warning of warnings) {
     deps.io.err(`team: warning [${warning.policy}] ${warning.message}\n  fix: ${warning.fix}\n`);
   }
   for (const event of recorded) {
     deps.io.out(`recorded ${event.type} #${String(event.seq)}\n`);
   }
-  if (recorded.length === 0) {
+  for (const event of existing) {
+    deps.io.out(`already recorded: ${event.type} #${String(event.seq)}\n`);
+  }
+  if (recorded.length + existing.length === 0) {
     deps.io.out('no change: already recorded\n');
   }
-  for (const note of notes) {
+  if (existing.length > 0 && made.size > 0) {
+    // Another call recorded the step while this one's effects ran.
+    deps.io.err(`team: another call did this step first; what this one made is not recorded: ${[...made.values()].join(', ')}\n  fix: stop it in Orca\n`);
+  }
+  for (const note of existing.length > 0 ? [] : notes) {
     deps.io.out(`${note}\n`);
   }
   deps.io.out(`next: ${next}\n`);

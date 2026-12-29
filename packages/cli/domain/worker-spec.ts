@@ -14,8 +14,8 @@ export type SpecInput = {
 
 export type Work =
   | { readonly kind: 'ticket' }
-  /** A fix round: `report` is the review that asked for changes. */
-  | { readonly kind: 'fix'; readonly report: string }
+  /** `report` is the review that asked for changes, `poAnswer` what the PO said on rejecting gate 2: one of them or both. */
+  | { readonly kind: 'fix'; readonly report?: string; readonly poAnswer?: string }
   /** `from` is a commit or a branch; `report` and `commit` are of the work under review, absent when it was not reported. */
   | { readonly kind: 'review'; readonly of: string; readonly from: string; readonly report?: string; readonly commit?: string };
 
@@ -66,7 +66,9 @@ function workText(work: Work): string {
       return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
     }
     case 'fix': {
-      return `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report. Commit on this worktree's branch.`;
+      const answer = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:\n\n${work.poAnswer.replaceAll(/^/gm, '> ')}`;
+      const review = work.report && `The review asked for changes: \`${work.report}\`. Fix what it lists, and answer each finding in your report.`;
+      return [answer, review, "Commit on this worktree's branch."].filter(Boolean).join('\n\n');
     }
     case 'review': {
       const to = work.commit ?? 'HEAD';

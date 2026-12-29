@@ -62,7 +62,6 @@ sequenceDiagram
     O->>Sh: team gate open gate1 --material spec.md
     Sh->>Ctx: resolveContext()
     Ctx-->>Sh: {worktree, storePath, branch, feature}
-    Sh->>DB: BEGIN IMMEDIATE
     Sh->>DB: read(feature) → events (runId lấy từ run.started)
     Sh->>Orca: tasks(--run runId)
     Sh->>Dom: fold → Snapshot
@@ -73,7 +72,7 @@ sequenceDiagram
         Sh->>Dom: decide(snapshot, input) → Plan
         Sh->>Ex: applyEffects(Plan.effects)
         Ex->>Orca: createTask / startWorker
-        Sh->>DB: append(events) rồi COMMIT
+        Sh->>DB: append(events) trong một BEGIN IMMEDIATE ngắn
         Sh->>Ex: notify hooks (sau commit)
         Sh-->>O: warnings + "next: …"
     end
@@ -81,7 +80,7 @@ sequenceDiagram
 
 Các điểm cần giữ:
 - **Không có bước bind.** Context được tính lại ở mỗi lệnh, `runId` lấy từ event `run.started`, và mọi lệnh Orca truyền `--run`. Session mới chỉ cần gõ lệnh. Chi tiết: [orca-contract.md](orca-contract.md).
-- **Một transaction cho mỗi lệnh.** Hai builder cùng `submit` một lúc thì xếp hàng (`busy_timeout`), không ghi đè lên nhau.
+- **Chỉ khóa store khi ghi event.** Effect có thể chạy lâu (Orca start worker), nên không giữ lock lúc đó. Hai lệnh cùng ghi một lúc thì xếp hàng (`busy_timeout`). `idem_key` chặn ghi trùng một bước; lệnh đến sau in ra những gì nó đã tạo thừa trong Orca.
 - **Hook chạy sau commit.** Hook lỗi chỉ được báo ra, không rollback lệnh.
 
 ## Plan và effect

@@ -12,6 +12,7 @@ const config: Partial<ProjectConfig> = {
   roles: { builder: { tier: 'work' }, reviewer: { tier: 'top', reviews: 'builder' }, qc: { tier: 'fast', reviews: 'builder' } },
 };
 const changes = 'changes requested';
+const newTicket = 't/03-docs.md';
 const newWorktree = { newChild: 'f', baseBranch: 'feat/f' };
 
 type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch };
@@ -26,6 +27,11 @@ type Run = Team & {
 async function approvePlan(team: Team['team'], ...tickets: string[]): Promise<void> {
   await team('gate', 'open', 'gate1', '--material', 'm.md');
   await team('gate', 'resolve', 'gate1', '--approve', '--answer', 'ok', ...tickets.flatMap((ticket) => ['--ticket', ticket]));
+}
+
+async function rejectGate2(team: Team['team'], answer: string): Promise<void> {
+  await team('gate', 'open', 'gate2', '--material', 'm.md');
+  await team('gate', 'resolve', 'gate2', '--reject', '--answer', answer);
 }
 
 /** Gate 1 approved with tickets 01 and 02, where 02 waits for 01. */
@@ -158,19 +164,33 @@ void test('a review starts where the last pass before the ticket ended', () =>
     await sendAndReport(run, 'builder', '02', 'implemented', 'c2');
     await sendAndReport(run, 'reviewer', '02', 'pass', 'c2');
     assert.match(specOf(run), /Range: `c1\.\.c2`/, "without --commit on the pass: the build's");
-    await run.team('gate', 'open', 'gate2', '--material', 'm.md');
-    await run.team('gate', 'resolve', 'gate2', '--reject', '--answer', 'no');
+    await rejectGate2(run.team, 'no\nnot yet');
     await sendAndReport(run, 'builder', '01', 'implemented', 'c3');
-    assert.match(specOf(run), /Do your role's part/);
+    assert.match(specOf(run), /The PO rejected gate 2\. .*:\n\n> no\n> not yet\n\nCommit/);
     await run.dispatch('reviewer', '01');
     assert.match(specOf(run), /Range: `c2\.\.c3`/, 'rework of a passed ticket');
+  }));
+
+void test('the answer to a rejected gate2 stays with every builder until a new plan', () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
+    await rejectGate2(run.team, 'wrong colour');
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c2');
+    await sendAndReport(run, 'reviewer', '01', changes, 'c2');
+    assert.doesNotMatch(specOf(run), /wrong colour/);
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c3');
+    assert.match(specOf(run), /> wrong colour\n\nThe review asked for changes: `r4\.md`/);
+    await approvePlan(run.team, newTicket);
+    await run.dispatch('builder', '03');
+    assert.match(specOf(run), /Do your role's part/);
   }));
 
 void test('a plan that drops a passed ticket keeps the range', () =>
   onPlan(async (run) => {
     await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
     await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
-    await approvePlan(run.team, 't/03-docs.md');
+    await approvePlan(run.team, newTicket);
     await sendAndReport(run, 'builder', '03', 'implemented', 'c3');
     await run.dispatch('reviewer', '03');
     assert.match(specOf(run), /Range: `c1\.\.c3`/);
@@ -208,15 +228,26 @@ void test('refused before a plan is approved', () =>
     assert.match((await team('dispatch', 'builder', '--ticket', '01')).err, /not in the plan\n {2}fix: approve a plan first/);
   }));
 
-void test('one-task-per-ticket denies while a Task is out, and can be overridden', () =>
+void test('one-task-per-worktree denies any second Task of the feature, and can be overridden', () =>
   onPlan(async (run) => {
     await run.dispatch('builder', '01');
-    const denied = await run.dispatch('reviewer', '01');
-    assert.equal(denied.code, 1);
-    assert.match(denied.err, /ticket 01 is still with a worker \(builder task_1\).*\n.*--override one-task-per-ticket --because/);
+    const denials = [await run.dispatch('reviewer', '01'), await run.dispatch('builder', '02')];
+    for (const { code, err } of denials) {
+      assert.equal(code, 1);
+      assert.match(err, /a worker still has task_1 \(ticket 01, builder\).*\n.*--override one-task-per-worktree --because/);
+    }
     assert.equal(run.sent.length, 1);
-    assert.equal((await run.dispatch('builder', '01', '--override', 'one-task-per-ticket', '--because', 'it died')).code, 0);
+    assert.equal((await run.dispatch('builder', '01', '--override', 'one-task-per-worktree', '--because', 'it died')).code, 0);
     assert.equal((await run.record()).at(-2)?.data.attempt, 2);
+  }));
+
+void test('one-task-per-worktree still sees the worker of a ticket the new plan dropped, until it reports', () =>
+  onPlan(async (run) => {
+    await run.dispatch('builder', '01');
+    await approvePlan(run.team, newTicket);
+    assert.match((await run.dispatch('builder', '03')).err, /still has task_1 \(ticket 01, builder\)/);
+    await run.report('partial');
+    assert.equal((await run.dispatch('builder', '03')).code, 0);
   }));
 
 void test('ticket-blocked warns until the blocker passed', () =>
@@ -233,7 +264,8 @@ void test('review-without-build warns for every role that reviews', () =>
     assert.match(early.err, /\[review-without-build\] ticket 01 has no new builder work to review: nothing was reported/);
     assert.match(specOf(run), /Report: none was submitted/);
     await run.report('inconclusive');
-    assert.match((await run.dispatch('qc', '01')).err, /the latest report is reviewer: inconclusive/);
+    await sendAndReport(run, 'reviewer', '01', 'pass');
+    assert.match((await run.dispatch('qc', '01')).err, /the latest report is reviewer: pass/);
   }));
 
 void test('a worker that does not start leaves no event', () =>
@@ -246,3 +278,50 @@ void test('a worker that does not start leaves no event', () =>
     },
     { config, orca: { createTask: () => Promise.resolve('task_1'), startWorker: () => Promise.reject(new Error('no worker')) } },
   ));
+
+/** Gate 1 approved with ticket 01; `during` runs while Orca starts the worker. */
+const whileStarting = (during: (team: Team) => Promise<unknown>, body: (team: Team, result: Result) => Promise<void>): Promise<void> => {
+  let inside: () => Promise<unknown> = () => Promise.resolve();
+  const orca = {
+    createTask: () => Promise.resolve('task_1'),
+    startWorker: async () => {
+      await inside();
+      return { dispatchId: 'ctx_1', workspace: '/w/f' };
+    },
+  };
+  return onFeature(
+    async (team) => {
+      await approvePlan(team.team, '01-api.md');
+      inside = () => during(team);
+      await body(team, await team.team('dispatch', 'builder', '--ticket', '01'));
+    },
+    { config, orca },
+  );
+};
+
+void test('another store connection writes while the worker starts', () => {
+  const event = { type: 'gate.opened', data: { gate: 'gate1', material: 'n.md' } } as const;
+  return whileStarting(
+    ({ record }) => record(event),
+    async ({ record }, { code }) => {
+      assert.equal(code, 0);
+      assert.deepEqual(
+        (await record()).slice(4).map(({ type }) => type),
+        ['gate.opened', 'task.dispatched'],
+      );
+    },
+  );
+});
+
+void test('a step another call recorded meanwhile is not recorded twice, and what this call made is named', () => {
+  const data = { ticket: '01', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_0', dispatch_id: 'ctx_0', catalog: 'plain', workspace: '/w/f' };
+  return whileStarting(
+    ({ record }) => record({ type: 'task.dispatched', idemKey: 'task:f:01:builder:1:1', data }),
+    async ({ record }, { code, out, err }) => {
+      assert.equal(code, 0);
+      assert.equal(out, 'already recorded: task.dispatched #5\nnext: end the turn; the worker wakes you with team submit\n');
+      assert.match(err, /what this one made is not recorded: task_1, ctx_1, \/w\/f\n {2}fix: stop it in Orca/);
+      assert.equal((await record()).length, 5);
+    },
+  );
+});

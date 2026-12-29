@@ -43,6 +43,7 @@ stateDiagram-v2
 
 - Còn Task nào đang chạy thì chờ, kể cả khi một gate đang mở. Hết Task và không có gate1 đang mở thì theo thứ tự `judgement`, `fixing`, `reviewing`, rồi mới build ticket mới.
 - `round` của ticket bắt đầu từ 1 và tăng khi có `changes requested`. Gửi lại sau `judgement` giữ nguyên round, tăng `attempt`.
+- Sau khi PO trả lại gate2, spec của builder kèm câu trả lời của PO, cho tới khi có `tickets.planned` mới hoặc gate2 được duyệt.
 - Report của một Task đã bị dispatch sau thay thế thì không đổi stage.
 - Dispatch hoặc `tickets.planned` mới sau gate2 làm câu trả lời gate2 cũ hết hiệu lực.
 - `tickets.planned` mới thay plan cũ; ticket có trong cả hai giữ nguyên tiến độ. Bỏ một ticket còn Task đang chạy thì có cảnh báo `plan-drops-ticket-in-flight`.
@@ -57,7 +58,7 @@ stateDiagram-v2
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
 | `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file |
-| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi feature có một worktree cho worker: lần đầu tạo, các lần sau dùng lại |
+| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi feature có một worktree cho worker: lần đầu tạo, các lần sau dùng lại; `deny` khi còn Task nào của feature đang chạy (`one-task-per-worktree`) |
 | `team submit` | `report.submitted` | worker gọi, kèm verdict |
 | `team retry <role>` | `task.dispatched` | catalog khác, giữ Task |
 | `team close` | `run.closed` | `deny` khi worker còn đang chạy |
