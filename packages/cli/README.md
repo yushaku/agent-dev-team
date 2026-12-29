@@ -15,6 +15,8 @@
 
 `eslint.config.mjs` enforces the table, and keeps `domain` and `usecases` free of `node:*` and `process`. A use case never imports another use case.
 
+`packages/orca-plugin-2` imports `domain/` and two readers of `adapters/` (`config-file`, `readSqliteEvents`) through the package's `exports`: after changing what it imports, `pnpm --dir packages/orca-plugin-2 bundle`.
+
 ## Rules the design rests on
 
 - **One owner per fact.** Orca owns Runs, Tasks and Dispatches: read them through `ports/orca.ts` on every call, store no copy. `team` owns gates, PO answers, ticket↔Task, verdicts and overrides as events.

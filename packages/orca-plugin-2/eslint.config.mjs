@@ -12,8 +12,8 @@ import unicorn from 'eslint-plugin-unicorn';
 const testFiles = ['src/**/*.test.{ts,tsx}', 'src/**/*.check.ts'];
 
 export default defineConfig(
-  // src/telemetry is a copy; packages/telemetry lints it.
-  { ignores: ['node_modules/**', '.orca/**', 'src/telemetry/**'] },
+  // dist is the bundle.
+  { ignores: ['node_modules/**', '.orca/**', 'dist/**'] },
   { linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' } },
   {
     files: ['**/*.{js,mjs,ts,tsx}'],

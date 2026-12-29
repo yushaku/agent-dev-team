@@ -172,6 +172,13 @@ importers:
         version: 8.74.0(eslint@10.16.0(jiti@2.7.0))(typescript@5.9.3)
 
   packages/orca-plugin-2:
+    dependencies:
+      team-cli:
+        specifier: workspace:*
+        version: link:../cli
+      telemetry:
+        specifier: workspace:*
+        version: link:../telemetry
     devDependencies:
       '@eslint/js':
         specifier: 'catalog:'
@@ -179,6 +186,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)

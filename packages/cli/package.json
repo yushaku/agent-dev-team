@@ -3,6 +3,10 @@
   "private": true,
   "description": "The `team` CLI. bin/team runs the bundle bin/team.mjs with Node 24; no node_modules at run time.",
   "type": "module",
+  "exports": {
+    "./adapters/*": "./adapters/*.ts",
+    "./domain/*": "./domain/*.ts"
+  },
   "scripts": {
     "lint": "sh scripts/deps.sh && eslint . --max-warnings 0 && node scripts/check-loosening.mjs",
     "lint:fix": "sh scripts/deps.sh && eslint . --fix --max-warnings 0",

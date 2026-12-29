@@ -5,7 +5,7 @@ export interface Usage {
   costUsd: number | null;
 }
 
-/** A sum over dispatches: null when nothing in it is known, `unknown` counts the dispatches it leaves out in part or whole. */
+/** A sum over sessions: null when nothing in it is known, `unknown` counts the dispatches it leaves out in part or whole. */
 export interface UsageTotal {
   tokens: number | null;
   costUsd: number | null;
@@ -33,8 +33,8 @@ export interface Dispatch extends Bar {
 }
 
 export interface Gate extends Bar {
-  /** null: the gate belongs to the whole Run. */
-  ticket: string | null;
+  /** `gate1` or `gate2`; a gate belongs to the whole Run. */
+  gate: string;
 }
 
 export interface Totals {

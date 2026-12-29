@@ -2,9 +2,9 @@
 
 Shows the `team` CLI's Runs from the telemetry store (`packages/telemetry`, `$AGENT_TELEMETRY_HOME/telemetry.db`). It will replace `packages/orca-plugin`; no port (that plugin's ADR 0002). Key `local.team-telemetry`, one panel, `runs`.
 
-- `src/runs.ts` turns command spans into the answers `src/protocol.ts` declares. Every request reads the store again.
+- `src/runs.ts` builds the answers `src/protocol.ts` declares. Run facts are each project's events (`<project>/.team/team.db`, read-only) folded by the CLI's domain; the telemetry store says which projects there are and adds each dispatch's agent, model and session. Every request reads both again.
 - The panel asks again every 5 s while visible and when the worker posts `telemetry.changed` (on `agent.status.changed`).
-- `src/telemetry/` is a copy of `packages/telemetry/src`, because Orca refuses imports that leave the plugin folder. Edit the package, then `pnpm --dir packages/orca-plugin-2 sync:telemetry`.
+- The manifest runs `dist/worker.js`, committed, because an installed plugin has no `node_modules`. After changing `src/`, `packages/telemetry` or what is imported from `packages/cli`: `pnpm --dir packages/orca-plugin-2 bundle`.
 - Tokens and cost stay empty until a usage source replaces the one in `src/worker.ts`.
 
 ## Verify

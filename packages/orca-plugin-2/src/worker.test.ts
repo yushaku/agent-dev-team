@@ -1,120 +1,236 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { assert, mountWorker, test } from 'orca/testing';
-import { appendTelemetry, telemetryDbPath, type Attributes, type Span } from './telemetry/index.ts';
+import { openSqliteStore } from 'team-cli/adapters/sqlite-store';
+import type { EventType, NewEvent } from 'team-cli/domain/events';
+import { appendTelemetry, telemetryDbPath, type Span } from 'telemetry';
 import type { RunDetail, RunSummary, ProjectTotals } from './protocol.ts';
-import * as main from './worker.ts';
+import type * as Source from './worker.ts';
 
-const RUN = { project: '/repo', feature: 'f', runId: 'run-1' };
+// The built worker, which the manifest runs: Orca refuses a bare import from the plugin's own sources.
+const bundle: string = '../dist/worker.js';
+const main = (await import(bundle)) as typeof Source;
+
 const AT = Date.UTC(2026, 0, 1);
 const minute = (n: number) => AT + n * 60_000;
+const since = (ms: number) => (ms - AT) / 60_000;
+
+/** An event and the minute it was recorded. */
+type Step = [at: number, type: EventType, data: NewEvent['data'], traceId?: string];
+
+const started: Step = [0, 'run.started', {}];
+const planned: Step = [3, 'tickets.planned', { tickets: [{ no: 1 }] }];
+const dispatched = (at: number, task: string, role: string, round = 1, attempt = 1): Step => [
+  at,
+  'task.dispatched',
+  { ticket: '01', role, round, attempt, orca_task_id: task, dispatch_id: `d-${task}`, catalog: 'claude-work' },
+  `trace-${task}`,
+];
+const reported = (at: number, task: string, verdict: string, traceId?: string): Step => [at, 'report.submitted', { orca_task_id: task, verdict }, traceId];
+const gate = (at: number, type: 'gate.opened' | 'gate.resolved', name: string): Step => [at, type, { gate: name, approved: true }];
 
 let serial = 0;
-/** One command's span, `from` and `to` in minutes. */
-function command(name: string, from: number, attributes: Attributes = {}, extra: Partial<Span> = {}): Span {
+/** One command's span: only what the events lack. */
+function span(project: string, attributes: Span['attributes'], extra: Partial<Span> = {}): Span {
   const id = String(++serial);
   return {
     traceId: id,
     spanId: id,
-    name: `team ${name}`,
+    name: 'team command',
     kind: 'internal',
-    startNs: BigInt(minute(from)) * 1_000_000n,
-    endNs: BigInt(minute(from)) * 1_000_000n,
+    startNs: 1n,
+    endNs: 1n,
     status: { code: 'ok' },
-    attributes: { 'team.project': RUN.project, 'team.feature': RUN.feature, 'team.run_id': RUN.runId, ...attributes },
+    attributes: { 'team.project': project, 'team.feature': 'f', 'team.run_id': 'run-1', ...attributes },
     links: [],
     events: [],
     ...extra,
   };
 }
-const work = (ticket: string, role: string, round = 1, attempt = 1): Attributes => ({
-  'team.ticket': ticket,
-  'team.role': role,
-  'team.round': round,
-  'team.attempt': attempt,
-});
 
-/** A worker over a store holding `spans`. */
-async function over(spans: Span[]) {
+/** A worker over a project whose store holds `steps`, and a telemetry store holding `spans`; it is minute 60. */
+async function over(steps: Step[], spans: (project: string) => Span[] = (project) => [span(project, {})], config = '') {
   const home = mkdtempSync(join(tmpdir(), 'plugin2-'));
+  const project = join(home, 'repo');
   process.env['AGENT_TELEMETRY_HOME'] = home;
-  if (spans.length) {
-    assert.deepEqual(appendTelemetry(telemetryDbPath(process.env), { resource: { 'service.name': 'team-cli' }, spans }), { ok: true });
+  const store = openSqliteStore(join(project, '.team', 'team.db'));
+  if (config) {
+    writeFileSync(join(project, '.team', 'config.yaml'), config);
+  }
+  mock.timers.enable({ apis: ['Date'], now: AT });
+  const record = (more: Step[], runId = 'run-1', feature = 'f') => {
+    for (const [at, type, data, traceId] of more) {
+      mock.timers.setTime(minute(at));
+      store.append([{ type, v: 1, feature, runId, actor: 'orchestrator', data, ...(traceId && { traceId }) }]);
+    }
+    mock.timers.setTime(minute(60));
+  };
+  record(steps);
+  const written = spans(project);
+  if (written.length) {
+    const batch = { resource: { 'service.name': 'team-cli' }, spans: written };
+    assert.deepEqual(appendTelemetry(telemetryDbPath(process.env), batch), { ok: true });
   }
   const worker = await mountWorker(main);
+  const detail = async () => worker.request<string>('telemetry.run', { project, feature: 'f', runId: 'run-1' }) as Promise<RunDetail | null>;
   return {
     worker,
+    project,
+    record,
+    detail,
     list: async () => worker.request<string>('telemetry.runs') as Promise<{ runs: RunSummary[]; projects: ProjectTotals[] }>,
-    detail: async () => worker.request<string>('telemetry.run', RUN) as Promise<RunDetail | null>,
+    /** The one ticket's bars: kind, round, attempt, from, to, verdict, running. */
+    bars: async () => (await detail())?.tickets[0]?.dispatches.map((d) => [d.kind, d.round, d.attempt, since(d.startMs), since(d.endMs), d.verdict, d.running]),
     close: async () => {
       await worker.deactivate();
+      store.close();
+      mock.timers.reset();
       rmSync(home, { recursive: true, force: true });
     },
   };
 }
 
-const closedRun = () => [
-  command('init', 0),
-  command('gate open', 1),
-  command('gate resolve', 3),
-  command('dispatch', 4, { ...work('01', 'builder'), 'team.catalog': 'claude-work', 'team.agent': 'claude', 'team.model': 'sonnet', 'team.session_id': 's1' }),
-  command('submit', 10, { ...work('01', 'builder'), 'team.verdict': 'implemented' }),
-  command('submit', 11, { ...work('01', 'builder'), 'team.verdict': 'implemented' }),
-  command('dispatch', 12, work('01', 'reviewer')),
-  command('submit', 15, { ...work('01', 'reviewer'), 'team.verdict': 'changes' }),
-  // Refused: it started no worker.
-  command('dispatch', 16, work('01', 'builder', 2), { status: { code: 'error' } }),
-  // Its session is learnt later.
-  command('dispatch', 17, work('01', 'builder', 2), {
-    events: [{ timeNs: 1n, name: 'session', attributes: { 'team.session_id': 's2' } }],
-  }),
-  // The first attempt never reported: the second replaced it.
-  command('dispatch', 19, work('01', 'builder', 2, 2)),
-  command('submit', 25, { ...work('01', 'builder', 2, 2), 'team.verdict': 'implemented', 'team.session_id': 's3' }),
-  command('close', 30),
+const closedRun: Step[] = [
+  started,
+  gate(1, 'gate.opened', 'gate1'),
+  gate(3, 'gate.resolved', 'gate1'),
+  planned,
+  dispatched(4, 't1', 'builder'),
+  reported(10, 't1', 'implemented'),
+  dispatched(12, 't2', 'reviewer'),
+  reported(15, 't2', 'changes requested'),
+  dispatched(17, 't3', 'builder', 2),
+  reported(25, 't3', 'implemented'),
+  [30, 'run.closed', {}],
 ];
 
 void test('a Run becomes Ticket timelines with durations, fix rounds, attempts and gate waits', async () => {
   main.setUsageSource(() => void 0);
-  const store = await over(closedRun());
+  const store = await over(closedRun, (project) => [span(project, { 'team.agent': 'claude', 'team.model': 'sonnet' }, { traceId: 'trace-t1' })]);
   const detail = await store.detail();
   assert.ok(detail);
-  assert.deepEqual(detail.gates, [{ ticket: null, startMs: minute(1), endMs: minute(3), running: false }]);
+  assert.deepEqual(detail.gates, [{ gate: 'gate1', startMs: minute(1), endMs: minute(3), running: false }]);
+  assert.deepEqual(await store.bars(), [
+    ['build', 1, 1, 4, 10, 'implemented', false],
+    ['review', 1, 1, 12, 15, 'changes requested', false],
+    ['fix', 2, 1, 17, 25, 'implemented', false],
+  ]);
   const [ticket] = detail.tickets;
   assert.ok(ticket);
-  assert.deepEqual(
-    ticket.dispatches.map((d) => [d.kind, d.round, d.attempt, (d.startMs - AT) / 60_000, (d.endMs - AT) / 60_000, d.verdict, d.running]),
-    [
-      ['build', 1, 1, 4, 10, 'implemented', false],
-      ['review', 1, 1, 12, 15, 'changes', false],
-      ['fix', 2, 1, 17, 19, null, false],
-      ['fix', 2, 2, 19, 25, 'implemented', false],
-    ],
-  );
-  assert.equal(ticket.dispatches[0].model, 'sonnet');
-  assert.deepEqual([ticket.fixRounds, ticket.attempts, ticket.workerMs / 60_000], [1, 4, 17]);
-  assert.deepEqual(ticket.usage, { tokens: null, costUsd: null, unknown: 4 }, 'no usage source: empty, never zero');
+  const [build] = ticket.dispatches;
+  assert.deepEqual([build.agent, build.model, build.catalog], ['claude', 'sonnet', 'claude-work']);
+  assert.deepEqual([ticket.fixRounds, ticket.attempts, ticket.workerMs / 60_000], [1, 3, 17]);
+  assert.deepEqual(ticket.usage, { tokens: null, costUsd: null, unknown: 3 }, 'no usage source: empty, never zero');
   assert.deepEqual([detail.run.startMs, detail.run.endMs, detail.run.running, detail.run.tickets], [minute(0), minute(30), false, 1]);
   await store.close();
 });
 
-void test('usage adds up per dispatch, Ticket, Run and project; unknown stays unknown', async () => {
+void test('a recorded report counts although its command failed; a refused submit changes nothing', async () => {
+  const failed = { status: { code: 'error' as const } };
+  const steps = [started, planned, dispatched(4, 't1', 'builder'), reported(9, 't1', 'implemented', 'sent'), dispatched(10, 't2', 'reviewer')];
+  const store = await over(steps, (project) => [
+    // Recorded, then worker_done could not be sent.
+    span(project, {}, { ...failed, traceId: 'sent' }),
+    // Refused: no event.
+    span(project, { 'team.verdict': 'pass' }, { ...failed, links: [{ traceId: 'trace-t2', spanId: '1' }] }),
+  ]);
+  assert.deepEqual(await store.bars(), [
+    ['build', 1, 1, 4, 9, 'implemented', false],
+    ['review', 1, 1, 10, 60, null, true],
+  ]);
+  await store.close();
+});
+
+void test('a repeated dispatch command is one attempt; a linked retry without attributes still names the session', async () => {
+  main.setUsageSource((session) => (session === 's1' ? { tokens: 7, costUsd: 1 } : undefined));
+  const steps = [started, planned, dispatched(4, 't1', 'builder'), reported(13, 't1', 'implemented')];
+  const store = await over(steps, (project) => [
+    span(project, { 'team.dispatch_id': 'd-t1' }, { traceId: 'trace-t1' }),
+    span(project, { 'team.dispatch_id': 'd-t1' }),
+    span(project, { 'team.session_id': 's1' }, { links: [{ traceId: 'trace-t1', spanId: '1' }] }),
+  ]);
+  const detail = await store.detail();
+  assert.deepEqual([detail?.run.attempts, detail?.run.workerMs, detail?.run.usage], [1, 9 * 60_000, { tokens: 7, costUsd: 1, unknown: 0 }]);
+  await store.close();
+});
+
+void test('an earlier attempt stays open until its own late report', async () => {
+  const store = await over([started, planned, dispatched(4, 't1', 'builder'), dispatched(6, 't2', 'builder', 1, 2)]);
+  assert.deepEqual(await store.bars(), [
+    ['build', 1, 1, 4, 60, null, true],
+    ['build', 1, 2, 6, 60, null, true],
+  ]);
+  store.record([reported(8, 't2', 'implemented'), reported(11, 't1', 'failed')]);
+  assert.deepEqual(await store.bars(), [
+    ['build', 1, 1, 4, 11, 'failed', false],
+    ['build', 1, 2, 6, 8, 'implemented', false],
+  ]);
+  await store.close();
+});
+
+void test('a role the config says reviews is a review in every round, and adds no fix round of its own', async () => {
+  const steps = [
+    started,
+    planned,
+    dispatched(4, 't1', 'builder'),
+    reported(5, 't1', 'implemented'),
+    dispatched(6, 't2', 'qc'),
+    reported(7, 't2', 'changes requested'),
+    dispatched(8, 't3', 'builder', 2),
+    reported(9, 't3', 'implemented'),
+    dispatched(10, 't4', 'qc', 2),
+    reported(11, 't4', 'pass'),
+  ];
+  const store = await over(steps, undefined, 'models:\n  roles:\n    qc: { tier: work, reviews: builder }\n');
+  const detail = await store.detail();
+  assert.deepEqual(
+    detail?.tickets[0]?.dispatches.map((d) => [d.kind, d.round]),
+    [
+      ['build', 1],
+      ['review', 1],
+      ['fix', 2],
+      ['review', 2],
+    ],
+  );
+  assert.equal(detail.run.fixRounds, 1);
+  await store.close();
+});
+
+void test('overlapping gates each end at their own answer', async () => {
+  const store = await over([
+    started,
+    gate(1, 'gate.opened', 'gate1'),
+    gate(2, 'gate.opened', 'gate2'),
+    gate(5, 'gate.resolved', 'gate2'),
+    gate(9, 'gate.resolved', 'gate1'),
+  ]);
+  assert.deepEqual(
+    (await store.detail())?.gates.map((g) => [g.gate, since(g.startMs), since(g.endMs)]),
+    [
+      ['gate1', 1, 9],
+      ['gate2', 2, 5],
+    ],
+  );
+  await store.close();
+});
+
+void test('usage adds a shared session once and counts every dispatch without it; projects add up Runs', async () => {
   const sessions: Record<string, { tokens: number; costUsd: number | null }> = {
     s1: { tokens: 100, costUsd: 0.5 },
     s2: { tokens: 10, costUsd: null },
   };
   main.setUsageSource((sessionId) => sessions[sessionId]);
-  const store = await over([...closedRun(), command('init', 40, { 'team.run_id': 'run-2' })]);
-  const detail = await store.detail();
-  assert.ok(detail);
-  assert.deepEqual(
-    detail.tickets[0].dispatches.map((d) => d.usage),
-    [sessions['s1'], null, sessions['s2'], null],
-  );
-  const total = { tokens: 110, costUsd: 0.5, unknown: 3 };
-  assert.deepEqual(detail.tickets[0].usage, total);
-  assert.deepEqual(detail.run.usage, total);
+  const store = await over(closedRun, (project) => [
+    span(project, { 'team.session_id': 's1' }, { traceId: 'trace-t1' }),
+    // Learnt later, on a span event.
+    span(project, {}, { traceId: 'trace-t2', events: [{ timeNs: 1n, name: 'session', attributes: { 'team.session_id': 's2' } }] }),
+    span(project, { 'team.session_id': 's2' }, { traceId: 'trace-t3' }),
+  ]);
+  store.record([[40, 'run.started', {}]], 'run-2', 'g');
+  const total = { tokens: 110, costUsd: 0.5, unknown: 2 };
+  assert.deepEqual((await store.detail())?.run.usage, total);
   const { runs, projects } = await store.list();
   assert.deepEqual(
     runs.map((run) => [run.runId, run.running]),
@@ -123,22 +239,12 @@ void test('usage adds up per dispatch, Ticket, Run and project; unknown stays un
       ['run-1', false],
     ],
   );
-  assert.deepEqual(projects, [{ project: '/repo', runs: 2, workerMs: 17 * 60_000, fixRounds: 1, attempts: 4, usage: total }]);
+  assert.deepEqual(projects, [{ project: store.project, runs: 2, workerMs: 17 * 60_000, fixRounds: 1, attempts: 3, usage: total }]);
   await store.close();
 });
 
-void test('a worker and a gate still waiting run until now; each re-read sees new rows', async () => {
-  const store = await over([command('gate open', 0), command('dispatch', 1, work('02', 'builder'))]);
-  const detail = await store.detail();
-  assert.deepEqual([detail?.gates[0].running, detail?.tickets[0].dispatches[0].running], [true, true]);
-  assert.ok((detail?.tickets[0].workerMs ?? 0) > 0);
-  appendTelemetry(telemetryDbPath(process.env), { resource: {}, spans: [command('submit', 5, work('02', 'builder'))] });
-  assert.equal((await store.detail())?.tickets[0].dispatches[0].running, false);
-  await store.close();
-});
-
-void test('no store and no such Run answer empty; an agent status change tells the panel', async () => {
-  const store = await over([]);
+void test('no telemetry and no such Run answer empty; an agent status change tells the panel', async () => {
+  const store = await over([], () => []);
   assert.deepEqual(await store.list(), { runs: [], projects: [] });
   assert.equal(await store.detail(), null);
   await store.worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'done', receivedAt: 1 });

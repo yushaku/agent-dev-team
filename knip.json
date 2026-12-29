@@ -18,8 +18,8 @@
       ]
     },
     "packages/orca-plugin-2": {
-      "entry": ["src/worker.ts", "src/panel.tsx", "src/panel.check.ts", "src/**/*.test.{ts,tsx}"],
-      "project": ["src/**", "scripts/**", "*.config.mjs", "!src/telemetry/**"],
+      "entry": ["src/panel.tsx", "src/panel.check.ts", "src/**/*.test.{ts,tsx}"],
+      "project": ["src/**", "*.config.mjs"],
       "ignoreBinaries": ["orca"],
       "ignoreUnresolved": ["orca-host", "orca-frame", "orca-worker", "orca-services", "orca-testing"],
       "ignoreDependencies": ["orca"]

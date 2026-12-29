@@ -7,7 +7,7 @@
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
   "pluginApi": 1,
-  "main": "src/worker.ts",
+  "main": "dist/worker.js",
   "contributes": {
     "panels": [{ "id": "runs", "title": "Team telemetry", "icon": "activity", "entry": "src/panel.tsx", "ui": "components" }],
     "events": [{ "on": "agent.status.changed" }]

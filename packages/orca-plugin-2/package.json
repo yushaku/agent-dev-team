@@ -1,9 +1,11 @@
 {
   "name": "team-telemetry-dev",
   "private": true,
-  "description": "Dev tools only (format, lint, typecheck, test). The plugin has no npm runtime dependencies.",
+  "description": "Dev tools and the two workspace packages the worker bundle is built from. The plugin has no npm dependencies at run time.",
   "type": "module",
   "scripts": {
+    "bundle": "esbuild src/worker.ts --bundle --platform=node --format=esm --target=node24 --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/worker.js",
+    "bundle:check": "pnpm run bundle && git ls-files --error-unmatch dist/worker.js >/dev/null && git diff --exit-code --stat -- dist/worker.js",
     "lint": "orca plugin types . > /dev/null && eslint . --max-warnings 0",
     "lint:fix": "orca plugin types . > /dev/null && eslint . --fix --max-warnings 0",
     "format": "prettier --write .",
@@ -11,14 +13,17 @@
     "typecheck": "orca plugin types . > /dev/null && tsc -p .",
     "check:unused": "knip --directory ../.. --workspace packages/orca-plugin-2",
     "check:duplicates": "jscpd --config .jscpd.json .",
-    "test": "orca plugin test . && orca plugin check .",
-    "check": "pnpm check:telemetry && pnpm typecheck && pnpm lint && pnpm run test && pnpm format:check && pnpm check:unused && pnpm check:duplicates",
-    "sync:telemetry": "node scripts/sync-telemetry.mjs",
-    "check:telemetry": "node scripts/sync-telemetry.mjs --check"
+    "test": "pnpm run bundle && orca plugin test . && orca plugin check .",
+    "check": "pnpm typecheck && pnpm lint && pnpm run test && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm bundle:check"
+  },
+  "dependencies": {
+    "team-cli": "workspace:*",
+    "telemetry": "workspace:*"
   },
   "devDependencies": {
     "@eslint/js": "catalog:",
     "@types/node": "catalog:",
+    "esbuild": "catalog:",
     "eslint": "catalog:",
     "eslint-import-resolver-typescript": "catalog:",
     "eslint-plugin-import-x": "catalog:",
