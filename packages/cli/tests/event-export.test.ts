@@ -30,7 +30,18 @@ void test('a command exports the events it recorded, in the shape domain reads',
         const stored = await record();
         assert.deepEqual(
           readEvents(db, { project: dir, feature: 'f' }),
-          stored.map(({ seq, feature, runId, type, v, actor, data, at }) => ({ project: dir, seq, feature, runId, type, v, actor, data, at })),
+          stored.map(({ seq, feature, runId, type, v, actor, data, at, traceId }) => ({
+            project: dir,
+            seq,
+            feature,
+            runId,
+            type,
+            v,
+            actor,
+            data,
+            at,
+            ...(traceId !== undefined && { traceId }),
+          })),
         );
         const last = readLogs(db).findLast(({ attributes }) => 'team.event.seq' in attributes);
         assert.equal(last?.body, 'gate.opened');
@@ -49,14 +60,37 @@ void test('a failed export changes nothing, the next command catches up, and not
     const db = join(blocked, storeFile);
     await writeFile(blocked, '');
     await onFeature(
-      async ({ dir, team }) => {
+      async ({ dir, team, record }) => {
         assert.equal((await gate(team)).code, 0);
+        const traces = (await record()).map(({ traceId }) => traceId);
+        assert.ok(traces.every(Boolean));
         await rm(blocked);
         assert.equal((await team('status')).code, 0);
         assert.deepEqual(seqs(db, dir), [1, 2]);
+        assert.deepEqual(
+          readEvents(db).map(({ traceId }) => traceId),
+          traces,
+        );
         await team('status');
         await team('log');
         assert.deepEqual(seqs(db, dir), [1, 2]);
+      },
+      { telemetry: sqliteTelemetry(db, {}) },
+    );
+  }));
+
+void test('a command refused before it opens the store still catches up, and stays refused', () =>
+  inTemp(async (home) => {
+    const blocked = join(home, 'store');
+    const db = join(blocked, storeFile);
+    await writeFile(blocked, '');
+    await onFeature(
+      async ({ dir, team }) => {
+        const refused = await team('next', '--all', '--feature', 'f');
+        await rm(blocked);
+        assert.deepEqual(await team('next', '--all', '--feature', 'f'), refused);
+        assert.equal(refused.code, 1);
+        assert.deepEqual(seqs(db, dir), [1]);
       },
       { telemetry: sqliteTelemetry(db, {}) },
     );

@@ -7739,7 +7739,8 @@ function exportedSeq(path, project) {
   }
 }
 function exportEvents(path, resource, project, events) {
-  const records = events.map(({ seq, feature, runId, type, v, actor, data, at }) => ({
+  const records = events.map(({ seq, feature, runId, type, v, actor, data, at, traceId }) => ({
+    ...traceId !== void 0 && { traceId },
     timeNs: BigInt(Date.parse(at)) * 1000000n,
     severity: "info",
     body: type,
@@ -11766,12 +11767,50 @@ var status2 = ({ state, tasks, config, delivery }) => ({
 });
 
 // shell/instrument.ts
-import { dirname as dirname3 } from "node:path";
+import { dirname as dirname4 } from "node:path";
+
+// shell/context.ts
+import { dirname as dirname3, join as join4 } from "node:path";
+async function resolvePlace(deps2) {
+  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
+  const mainCheckout = dirname3(commonDir);
+  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
+}
+function resolveFeature(deps2, store, branch, flag2) {
+  const given = flag2 ?? deps2.featureFromEnv;
+  if (given !== void 0) {
+    return given;
+  }
+  const runs = store.runs();
+  const open = runs.filter(({ closed }) => !closed);
+  const here = runs.filter((run3) => run3.branch === branch);
+  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
+  if (found2) {
+    return found2.feature;
+  }
+  throw new Error(
+    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
+  fix: --feature <f>` : `no feature has an open Run
+  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
+  );
+}
+var only = (runs) => runs.length === 1 ? runs[0] : void 0;
+
+// shell/instrument.ts
 function spanned(telemetry, prefix, port) {
   const methods = Object.entries(port).map(
     ([name, method]) => [name, (...args) => telemetry.effect(`${prefix} ${name}`, () => method(...args))]
   );
   return Object.fromEntries(methods);
+}
+async function catchUp(deps2) {
+  try {
+    const { storePath } = await resolvePlace(deps2);
+    if (await deps2.isFile(storePath)) {
+      deps2.openStore(storePath).close();
+    }
+  } catch {
+  }
 }
 function instrumented(deps2) {
   const { telemetry } = deps2;
@@ -11786,7 +11825,7 @@ function instrumented(deps2) {
         ...store,
         append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
         close: () => {
-          telemetry.export(dirname3(dirname3(path)), (seq) => store.readAfter(seq));
+          telemetry.export(dirname4(dirname4(path)), (seq) => store.readAfter(seq));
           store.close();
         }
       };
@@ -12017,33 +12056,6 @@ function assertShape(events) {
     throw new Error(`event shape: ${malformed.join(", ")}`);
   }
 }
-
-// shell/context.ts
-import { dirname as dirname4, join as join4 } from "node:path";
-async function resolvePlace(deps2) {
-  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  const mainCheckout = dirname4(commonDir);
-  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
-}
-function resolveFeature(deps2, store, branch, flag2) {
-  const given = flag2 ?? deps2.featureFromEnv;
-  if (given !== void 0) {
-    return given;
-  }
-  const runs = store.runs();
-  const open = runs.filter(({ closed }) => !closed);
-  const here = runs.filter((run3) => run3.branch === branch);
-  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
-  if (found2) {
-    return found2.feature;
-  }
-  throw new Error(
-    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
-  fix: --feature <f>` : `no feature has an open Run
-  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
-  );
-}
-var only = (runs) => runs.length === 1 ? runs[0] : void 0;
 
 // shell/delivery.ts
 import { stat as stat2 } from "node:fs/promises";
@@ -12947,6 +12959,7 @@ async function runApp(deps2, argv) {
   if (diagnostics) {
     await rejected(inner, { name, diagnostics, code: Number(process.exitCode), since });
   }
+  await catchUp(inner);
 }
 
 // main.ts

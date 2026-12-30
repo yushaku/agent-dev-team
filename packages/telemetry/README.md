@@ -56,7 +56,7 @@ Span name: `team <command>`, the root of the command's trace; its children are `
 
 ## Events
 
-Each event of a project's `.team/team.db` is one log record: body the event type, severity `info`, `time_ns` its `at`, resource `service.name` and `team.project`. A command exports what it recorded and whatever of the store is above `exportedSeq`, so a failed write is caught up by the next one. (`team.project`, `team.event.seq`) is unique. The inbox's events are under the team repo's `team.project`; an event of no Run has `team.run_id` `-`.
+Each event of a project's `.team/team.db` is one log record: body the event type, severity `info`, `time_ns` its `at`, `trace_id` that of the command that recorded it (when it had one), resource `service.name` and `team.project`. A command exports what it recorded and whatever of the store is above `exportedSeq`, so a failed write is caught up by the next one. (`team.project`, `team.event.seq`) is unique. The inbox's events are under the team repo's `team.project`; an event of no Run has `team.run_id` `-`.
 
 | Attribute | Type | Value |
 |---|---|---|

@@ -2,6 +2,7 @@
 // Every store a command opens also sends telemetry the events it lacks, as the command lets go of it.
 import { dirname } from 'node:path';
 import type { Telemetry } from '../ports/telemetry.ts';
+import { resolvePlace } from './context.ts';
 import type { Deps } from './deps.ts';
 
 /** Every method of the port under its own span; the ports are plain objects of functions. */
@@ -10,6 +11,18 @@ function spanned<Port extends object>(telemetry: Telemetry, prefix: string, port
     ([name, method]) => [name, (...args: unknown[]) => telemetry.effect(`${prefix} ${name}`, () => method(...args))] as const,
   );
   return Object.fromEntries(methods) as Port;
+}
+
+/** For the command that returned before it opened the project's store. `deps` are the instrumented ones: closing exports. */
+export async function catchUp(deps: Deps): Promise<void> {
+  try {
+    const { storePath } = await resolvePlace(deps);
+    if (await deps.isFile(storePath)) {
+      deps.openStore(storePath).close();
+    }
+  } catch {
+    // Fail-open: outside a repository or on a store that cannot be opened, there is nothing to send.
+  }
 }
 
 export function instrumented(deps: Deps): Deps {
