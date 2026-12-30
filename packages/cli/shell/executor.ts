@@ -68,6 +68,15 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       made.set(workspaceKey(effect.key), workspace);
       return;
     }
+    case 'orca.followUp': {
+      const { taskId, dispatchId } = await deps.orca.followUp(runId, effect.dispatchId, effect.subject, effect.spec).catch((error: unknown) => {
+        throw new Error(`${(error as Error).message}; nothing was started\n  fix: ${effect.fresh}`, { cause: error });
+      });
+      made.set(effect.taskKey, taskId);
+      made.set(effect.key, dispatchId);
+      made.set(workspaceKey(effect.key), effect.workspace);
+      return;
+    }
     case 'git.merge': {
       const { branch, from, commit, tree, message } = effect;
       const merge = await deps.git.commitTree(context.mainCheckout, tree, [from, commit], message);

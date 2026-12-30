@@ -90,6 +90,7 @@ export async function onFeature(
         prompts: () => Promise.resolve([]),
         createTask: notUsed,
         startWorker: notUsed,
+        followUp: notUsed,
         workerDone: notUsed,
         removeWorktree: notUsed,
         ...orca,

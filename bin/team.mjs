@@ -8018,6 +8018,14 @@ function orcaCli(bin) {
       const result = await call(command, args);
       return { dispatchId: text2(command, result, "dispatchId"), workspace: workspacePath(text2(command, result, "workspace")) };
     },
+    async followUp(runId, dispatchId, subject, spec) {
+      const command = "send";
+      const result = await call(command, ["--to", `dispatch:${dispatchId}`, "--run", runId, "--subject", subject, "--body-file", "-"], spec);
+      if (result.delivery !== "follow_up" && result.delivery !== "reopened") {
+        throw new Error(`orca send: ${dispatchId} took it as mail (delivery ${String(result.delivery)}), not as a new Task`);
+      }
+      return { taskId: text2(command, result, "taskId"), dispatchId: text2(command, result, "dispatchId") };
+    },
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }) {
       const ids = ["--task-id", taskId, "--dispatch-id", dispatchId, "--report-path", reportPath];
       await request("send", ["--type", "worker_done", "--outcome", outcome, ...ids, "--subject", subject, "--body-file", "-"], body);
@@ -11129,14 +11137,15 @@ var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
 var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
 var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
 function workerSpec(input) {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work } = input;
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
   const report = reportFile(input);
   const review = work.kind === "review";
   const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
+  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.`;
   return `# Ticket ${ticket}: ${role}, round ${String(round)}
 
-- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
-- Ticket: \`${ticketFile}\`. Read it in full.
+${start}
 - Round: ${String(round)}.
 
 ## Work
@@ -11300,6 +11309,17 @@ function worktreeOf({ state }, no, startKey) {
   const path = state.workspaces[no];
   return path ? { path } : { newChild: `${state.feature}-${no}`, baseKey: startKey };
 }
+function sessionToFollow({ state, events }, input, alias) {
+  const no = ticketNo(input.ticket);
+  const last = dispatchesOf(events, no).findLast((event) => field(event, "role") === input.role);
+  const dispatchId = last && field(last, "dispatch_id");
+  const workspace = state.workspaces[no];
+  if (input.fresh || !last || !dispatchId || !workspace || field(last, "catalog") !== alias) {
+    return void 0;
+  }
+  const out = state.tasksOut.some(({ id }) => id === field(last, taskIdField));
+  return out ? void 0 : { dispatchId, workspace };
+}
 function pickNote(config, role, { alias, tier, fallback }) {
   const why = tier ? `tier ${tier}` : "--catalog";
   return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ""})`;
@@ -11333,6 +11353,8 @@ var dispatch2 = {
     const { alias, agent, model, effort, tier, fallback } = picked;
     const startKey = startCommitKey(workerKey);
     const worktree = worktreeOf(snapshot, no, startKey);
+    const follow = sessionToFollow(snapshot, input, alias);
+    const title = `${no} ${role} r${String(round)}: ${ticket.slug}`;
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -11343,7 +11365,8 @@ var dispatch2 = {
       ticketFile: absolute(mainCheckout, ticket.path),
       skillsDir: skillsDir2,
       teamBin: teamBin2,
-      work: workOf(snapshot, role, no)
+      work: workOf(snapshot, role, no),
+      followUp: follow !== void 0
     });
     return plan(
       (made) => [
@@ -11368,15 +11391,26 @@ var dispatch2 = {
             ...tier && { tier },
             ...fallback && { fallback },
             workspace: made.get(workspaceKey(workerKey)),
-            ...made.has(startKey) && { start_commit: made.get(startKey) }
+            ...made.has(startKey) && { start_commit: made.get(startKey) },
+            ...follow && { follow_up_of: follow.dispatchId }
           }
         }
       ],
       {
-        effects: [
+        effects: follow ? [
+          {
+            kind: "orca.followUp",
+            key: workerKey,
+            taskKey: key,
+            ...follow,
+            subject: title,
+            spec,
+            fresh: `team dispatch ${role} --ticket ${no} --fresh`
+          }
+        ] : [
           // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
           ..."newChild" in worktree ? [{ kind: "git.readCommit", key: startKey, branch: state.branch }] : [],
-          { kind: "orca.createTask", key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
+          { kind: "orca.createTask", key, title, spec },
           {
             kind: "orca.startWorker",
             key: workerKey,
@@ -11384,7 +11418,10 @@ var dispatch2 = {
             launch: { worktree, agent, ...model && { model }, ...effort && { effort } }
           }
         ],
-        notes: [pickNote(config, role, picked)]
+        notes: [
+          pickNote(config, role, picked),
+          ...follow ? [`in the session of ${follow.dispatchId}, which did this ticket's last ${role} step (--fresh for a new worker)`] : []
+        ]
       }
     );
   }
@@ -12174,6 +12211,16 @@ async function applyOne(deps2, context, runId, effect, made) {
       made.set(workspaceKey(effect.key), workspace);
       return;
     }
+    case "orca.followUp": {
+      const { taskId, dispatchId } = await deps2.orca.followUp(runId, effect.dispatchId, effect.subject, effect.spec).catch((error) => {
+        throw new Error(`${error.message}; nothing was started
+  fix: ${effect.fresh}`, { cause: error });
+      });
+      made.set(effect.taskKey, taskId);
+      made.set(effect.key, dispatchId);
+      made.set(workspaceKey(effect.key), effect.workspace);
+      return;
+    }
     case "git.merge": {
       const { branch, from, commit, tree, message } = effect;
       const merge = await deps2.git.commitTree(context.mainCheckout, tree, [from, commit], message);
@@ -12450,7 +12497,7 @@ var overrideEvent = (context, runId, command, policy, because) => ({
 });
 function closedMeanwhile(deps2, feature, effects, made) {
   const idsOf = (kind) => effects.flatMap((effect) => effect.kind === kind && "key" in effect ? [made.get(effect.key) ?? ""] : []);
-  const workers = idsOf("orca.startWorker");
+  const workers = [...idsOf("orca.startWorker"), ...idsOf("orca.followUp")];
   const names2 = [...idsOf("orca.createTask").map((id) => `Task ${id}`), ...workers.map((id) => `worker ${id}`)];
   return refused(
     deps2,
@@ -12795,21 +12842,22 @@ var gateResolveCommand = buildCommand({
 });
 var dispatchCommand = buildCommand({
   func(flags, role) {
-    const { ticket, catalog, tier } = flags;
-    return reported(this, "dispatch", () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier }, options(flags)));
+    const { ticket, catalog, tier, fresh } = flags;
+    return reported(this, "dispatch", () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier, fresh }, options(flags)));
   },
   parameters: {
     flags: {
       ...commandFlags,
       ticket: { kind: "parsed", parse: String, brief: "Ticket number in the plan, e.g. 01", placeholder: "NN" },
       catalog: { kind: "parsed", parse: String, brief: "Catalog alias to launch on, whatever its tier", optional: true },
-      tier: { kind: "parsed", parse: String, brief: "fast, work or top (default: the role's tier)", optional: true }
+      tier: { kind: "parsed", parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+      fresh: { kind: "boolean", brief: "A new worker, not the session of the last one in this role", optional: true, withNegated: false }
     },
     positional: { kind: "tuple", parameters: [{ brief: "A role of .team/config.yaml, e.g. builder", parse: String, placeholder: "role" }] }
   },
   docs: {
     brief: "Start a worker on a ticket's next step, in the ticket's own worktree",
-    fullDescription: "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
+    fullDescription: "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. When the ticket's last worker in this role has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round or a rejected gate2 reaches the worker that knows the work; --fresh starts a new worker instead. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
   }
 });
 var submitCommand = buildCommand({

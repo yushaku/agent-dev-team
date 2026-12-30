@@ -56,6 +56,19 @@ void test('startWorker in an existing worktree, with the model left to the agent
     assert.deepEqual((await args()).slice(6), ['--worktree', 'path:/w/f', '--agent', 'pi', ...local]);
   }));
 
+void test('followUp sends the spec to the Dispatch, and returns the Task and Dispatch Orca made', () =>
+  withOrca({ ok: true, result: { delivery: 'reopened', taskId: 'task_2', dispatchId: 'ctx_2' } }, async ({ orca, args, stdin }) => {
+    assert.deepEqual(await orca.followUp('run_1', 'ctx_1', '01 builder r2: api', 'spec'), { taskId: 'task_2', dispatchId: 'ctx_2' });
+    assert.equal(await stdin(), 'spec');
+    const to = ['--to', 'dispatch:ctx_1', '--run', 'run_1', '--subject', '01 builder r2: api', '--body-file', '-'];
+    assert.deepEqual(await args(), ['orchestration', 'send', ...to, ...local]);
+  }));
+
+void test('followUp taken as mail by a busy worker is an error', () =>
+  withOrca({ ok: true, result: { delivery: 'queued', id: 'msg_1' } }, async ({ orca }) => {
+    await assert.rejects(orca.followUp('run_1', 'ctx_1', 's', 'spec'), /ctx_1 took it as mail \(delivery queued\), not as a new Task/);
+  }));
+
 void test('workerDone settles the Task by its ids, with the body on stdin', () =>
   withOrca({ ok: true, result: { id: 'msg_1' } }, async ({ orca, args, stdin }) => {
     const ids = { taskId: 'task_1', dispatchId: 'ctx_1', reportPath: '/w/f/r.md' };

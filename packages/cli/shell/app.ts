@@ -259,12 +259,12 @@ const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>(
   docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" },
 });
 
-type DispatchFlags = CommandFlags & { readonly ticket: string; readonly catalog?: string; readonly tier?: string };
+type DispatchFlags = CommandFlags & { readonly ticket: string; readonly catalog?: string; readonly tier?: string; readonly fresh?: boolean };
 
 const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
   func(flags, role) {
-    const { ticket, catalog, tier } = flags;
-    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier }, options(flags)));
+    const { ticket, catalog, tier, fresh } = flags;
+    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier, fresh }, options(flags)));
   },
   parameters: {
     flags: {
@@ -272,6 +272,7 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
       ticket: { kind: 'parsed', parse: String, brief: 'Ticket number in the plan, e.g. 01', placeholder: 'NN' },
       catalog: { kind: 'parsed', parse: String, brief: 'Catalog alias to launch on, whatever its tier', optional: true },
       tier: { kind: 'parsed', parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+      fresh: { kind: 'boolean', brief: 'A new worker, not the session of the last one in this role', optional: true, withNegated: false },
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'A role of .team/config.yaml, e.g. builder', parse: String, placeholder: 'role' }] },
   },
@@ -279,6 +280,8 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
     brief: "Start a worker on a ticket's next step, in the ticket's own worktree",
     fullDescription:
       "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. " +
+      "When the ticket's last worker in this role has finished and ran on the alias picked now, the step goes to that worker's own session " +
+      '(reopened if Orca closed it), so a fix round or a rejected gate2 reaches the worker that knows the work; --fresh starts a new worker instead. ' +
       'Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). ' +
       'Each is overridden on its own with --override <id> --because <why>.',
   },

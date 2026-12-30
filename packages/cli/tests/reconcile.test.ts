@@ -31,6 +31,10 @@ function onBuild(body: (run: Team & { readonly seen: Seen }) => Promise<void>, b
     prompts: () => Promise.resolve(seen.prompts),
     createTask: () => Promise.resolve(`task_${String(++made)}`),
     startWorker: (_run: string, taskId: string) => Promise.resolve({ dispatchId: taskId.replace('task', 'ctx'), workspace: '/w/f' }),
+    followUp: () => {
+      const taskId = `task_${String(++made)}`;
+      return Promise.resolve({ taskId, dispatchId: taskId.replace('task', 'ctx') });
+    },
   };
   const catalog = { 'claude-work': { agent: 'claude' } };
   const config = { maxAgents, catalog, tiers: { fast: [], work: ['claude-work'], top: ['claude-work'] } };

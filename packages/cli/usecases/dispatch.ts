@@ -10,7 +10,14 @@ import { allPass, asksChanges, builder, changesRequested, dispatchedType, holder
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
 
-export type DispatchInput = { readonly role: string; readonly ticket: string; readonly catalog?: string; readonly tier?: string };
+export type DispatchInput = {
+  readonly role: string;
+  readonly ticket: string;
+  readonly catalog?: string;
+  readonly tier?: string;
+  /** A new worker even when the last one of this role could take the work. */
+  readonly fresh?: boolean;
+};
 
 const implemented = 'implemented';
 const taskIdField = 'orca_task_id';
@@ -163,6 +170,26 @@ function worktreeOf({ state }: Snapshot, no: string, startKey: string): PlannedL
   return path ? { path } : { newChild: `${state.feature}-${no}`, baseKey: startKey };
 }
 
+/**
+ * The ticket's last Dispatch in this role, when its worker can take the next step in its own session:
+ * it is no longer out and ran on the alias picked now.
+ */
+function sessionToFollow(
+  { state, events }: Snapshot,
+  input: DispatchInput,
+  alias: string,
+): { readonly dispatchId: string; readonly workspace: string } | undefined {
+  const no = ticketNo(input.ticket);
+  const last = dispatchesOf(events, no).findLast((event) => field(event, 'role') === input.role);
+  const dispatchId = last && field(last, 'dispatch_id');
+  const workspace = state.workspaces[no];
+  if (input.fresh || !last || !dispatchId || !workspace || field(last, 'catalog') !== alias) {
+    return undefined;
+  }
+  const out = state.tasksOut.some(({ id }) => id === field(last, taskIdField));
+  return out ? undefined : { dispatchId, workspace };
+}
+
 function pickNote(config: ProjectConfig, role: string, { alias, tier, fallback }: Picked): string {
   const why = tier ? `tier ${tier}` : '--catalog';
   return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ''})`;
@@ -198,6 +225,8 @@ export const dispatch: UseCase<DispatchInput> = {
     const { alias, agent, model, effort, tier, fallback } = picked;
     const startKey = startCommitKey(workerKey);
     const worktree = worktreeOf(snapshot, no, startKey);
+    const follow = sessionToFollow(snapshot, input, alias);
+    const title = `${no} ${role} r${String(round)}: ${ticket.slug}`;
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -209,6 +238,7 @@ export const dispatch: UseCase<DispatchInput> = {
       skillsDir,
       teamBin,
       work: workOf(snapshot, role, no),
+      followUp: follow !== undefined,
     });
     return plan(
       (made) => [
@@ -234,22 +264,38 @@ export const dispatch: UseCase<DispatchInput> = {
             ...(fallback && { fallback }),
             workspace: made.get(workspaceKey(workerKey)),
             ...(made.has(startKey) && { start_commit: made.get(startKey) }),
+            ...(follow && { follow_up_of: follow.dispatchId }),
           },
         },
       ],
       {
-        effects: [
-          // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
-          ...('newChild' in worktree ? [{ kind: 'git.readCommit' as const, key: startKey, branch: state.branch }] : []),
-          { kind: 'orca.createTask', key, title: `${no} ${role} r${String(round)}: ${ticket.slug}`, spec },
-          {
-            kind: 'orca.startWorker',
-            key: workerKey,
-            taskKey: key,
-            launch: { worktree, agent, ...(model && { model }), ...(effort && { effort }) },
-          },
+        effects: follow
+          ? [
+              {
+                kind: 'orca.followUp',
+                key: workerKey,
+                taskKey: key,
+                ...follow,
+                subject: title,
+                spec,
+                fresh: `team dispatch ${role} --ticket ${no} --fresh`,
+              },
+            ]
+          : [
+              // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
+              ...('newChild' in worktree ? [{ kind: 'git.readCommit' as const, key: startKey, branch: state.branch }] : []),
+              { kind: 'orca.createTask', key, title, spec },
+              {
+                kind: 'orca.startWorker',
+                key: workerKey,
+                taskKey: key,
+                launch: { worktree, agent, ...(model && { model }), ...(effort && { effort }) },
+              },
+            ],
+        notes: [
+          pickNote(config, role, picked),
+          ...(follow ? [`in the session of ${follow.dispatchId}, which did this ticket's last ${role} step (--fresh for a new worker)`] : []),
         ],
-        notes: [pickNote(config, role, picked)],
       },
     );
   },

@@ -19,6 +19,11 @@ export interface Orca {
   createTask(runId: string, title: string, spec: string): Promise<string>;
   /** `workspace` is the absolute path the worker runs in. */
   startWorker(runId: string, taskId: string, launch: WorkerLaunch): Promise<{ readonly dispatchId: string; readonly workspace: string }>;
+  /**
+   * More work for a finished worker, in its own session with what it remembers, reopened if Orca closed it.
+   * Orca makes a new Task and Dispatch for it.
+   */
+  followUp(runId: string, dispatchId: string, subject: string, spec: string): Promise<{ readonly taskId: string; readonly dispatchId: string }>;
   /** From the worker's own session: Orca settles its Task and wakes the Orchestrator. */
   workerDone(done: WorkerDone): Promise<void>;
   /** Refused by Orca when the worktree has untracked files, unless `discardUntracked`. The local branch stays. Resolves only once Orca confirms the worktree is gone. */

@@ -20,6 +20,20 @@ export type Effect =
   | { readonly kind: 'git.ensureBranch'; readonly key: string; readonly branch: string; readonly base: string }
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
   | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: PlannedLaunch }
+  /**
+   * More work for the finished worker of `dispatchId`, in its own session: Orca makes the Task (at `taskKey`) and the Dispatch (at `key`).
+   * `workspace` is where it runs; `fresh` the command that starts a new worker instead, should Orca refuse.
+   */
+  | {
+      readonly kind: 'orca.followUp';
+      readonly key: string;
+      readonly taskKey: string;
+      readonly dispatchId: string;
+      readonly workspace: string;
+      readonly subject: string;
+      readonly spec: string;
+      readonly fresh: string;
+    }
   /** Commits `tree` with parents `from` and `commit` and moves `branch` to it, no checkout; fails when the branch is no longer at `from`. */
   | {
       readonly kind: 'git.merge';

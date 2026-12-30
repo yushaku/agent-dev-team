@@ -255,7 +255,7 @@ const overrideEvent = (context: Context, runId: string, command: string, policy:
 /** Another command closed the Run while this one's effects ran: what they made in Orca is named, to be stopped. */
 function closedMeanwhile(deps: Deps, feature: string, effects: readonly Effect[], made: Made): number {
   const idsOf = (kind: Effect['kind']): string[] => effects.flatMap((effect) => (effect.kind === kind && 'key' in effect ? [made.get(effect.key) ?? ''] : []));
-  const workers = idsOf('orca.startWorker');
+  const workers = [...idsOf('orca.startWorker'), ...idsOf('orca.followUp')];
   const names = [...idsOf('orca.createTask').map((id) => `Task ${id}`), ...workers.map((id) => `worker ${id}`)];
   return refused(
     deps,

@@ -19,6 +19,8 @@ export type SpecInput = {
   /** The absolute path of the running CLI. */
   readonly teamBin: string;
   readonly work: Work;
+  /** For the worker that did the ticket's last step in this role: it already read the skill and the ticket. */
+  readonly followUp?: boolean;
 };
 
 export type Work =
@@ -43,14 +45,17 @@ const reportFile = ({ feature, ticket, role, round, attempt }: SpecInput): strin
   `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ''}.md`;
 
 export function workerSpec(input: SpecInput): string {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir, teamBin, work } = input;
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir, teamBin, work, followUp } = input;
   const report = reportFile(input);
   const review = work.kind === 'review';
   const commit = review ? (work.commit ?? '<reviewed sha>') : '<sha>';
+  const start = followUp
+    ? `- More work on the same ticket, in the same role. The skill \`${skillsDir}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.`
+    : `- Role: ${role}. Load the skill \`${skillsDir}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.`;
   return `# Ticket ${ticket}: ${role}, round ${String(round)}
 
-- Role: ${role}. Load the skill \`${skillsDir}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
-- Ticket: \`${ticketFile}\`. Read it in full.
+${start}
 - Round: ${String(round)}.
 
 ## Work

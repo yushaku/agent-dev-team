@@ -67,6 +67,10 @@ export function onRepo(
       worktrees.set(worktree.newChild.slice(-2), path);
       return { dispatchId: `ctx_of_${taskId}`, workspace: path };
     },
+    followUp: (_run, _dispatch, _title, spec) => {
+      const taskId = `task_${String(specs.push(spec))}`;
+      return Promise.resolve({ taskId, dispatchId: `ctx_of_${taskId}` });
+    },
     workerDone: () => Promise.resolve(),
     removeWorktree: (path, force) => remove(path, force),
   };

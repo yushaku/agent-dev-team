@@ -155,6 +155,15 @@ export function orcaCli(bin: string): Orca {
       const result = await call(command, args);
       return { dispatchId: text(command, result, 'dispatchId'), workspace: workspacePath(text(command, result, 'workspace')) };
     },
+    async followUp(runId, dispatchId, subject, spec) {
+      const command = 'send';
+      const result = await call(command, ['--to', `dispatch:${dispatchId}`, '--run', runId, '--subject', subject, '--body-file', '-'], spec);
+      // A worker Orca still has busy takes it as mail: no Task, so nothing to record.
+      if (result.delivery !== 'follow_up' && result.delivery !== 'reopened') {
+        throw new Error(`orca send: ${dispatchId} took it as mail (delivery ${String(result.delivery)}), not as a new Task`);
+      }
+      return { taskId: text(command, result, 'taskId'), dispatchId: text(command, result, 'dispatchId') };
+    },
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }: WorkerDone) {
       // No --environment: from an agent it delivers no mail. No --run: the Dispatch names the Run whose mailbox gets it.
       const ids = ['--task-id', taskId, '--dispatch-id', dispatchId, '--report-path', reportPath];

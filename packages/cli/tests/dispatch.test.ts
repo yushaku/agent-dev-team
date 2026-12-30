@@ -35,7 +35,8 @@ const override = '--override';
 const start = 'start:0';
 const newWorktree = { newChild: 'f-01', base: start };
 
-type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch };
+/** `followUp` is the Dispatch whose session took it; `launch` the new worker otherwise. */
+type Sent = { readonly title: string; readonly spec: string; readonly launch?: WorkerLaunch; readonly followUp?: string };
 type Run = Team & {
   /** What Orca got, oldest first; its nth Task is `task_<n>`. */
   readonly sent: Sent[];
@@ -71,6 +72,10 @@ const onPlan = (body: (run: Run) => Promise<void>, options: Partial<ProjectConfi
       const { worktree } = launch;
       worktrees += 'newChild' in worktree ? 1 : 0;
       return Promise.resolve({ dispatchId: `ctx_of_${taskId}`, workspace: 'path' in worktree ? worktree.path : `/w/${worktree.newChild}` });
+    },
+    followUp: (_run: string, followUp: string, title: string, spec: string) => {
+      const taskId = `task_${String(sent.push({ title, spec, followUp }))}`;
+      return Promise.resolve({ taskId, dispatchId: `ctx_of_${taskId}` });
     },
   };
   const git = { commit: () => Promise.resolve(`start:${String(worktrees)}`) };
@@ -230,6 +235,51 @@ void test('the answer to a rejected gate2 stays with every builder until a new p
     await approvePlan(run.team, newTicket);
     await run.dispatch('builder', '03');
     assert.match(specOf(run), /Do your role's part/);
+  }));
+
+void test("a rejected gate2 goes to the session of the ticket's last builder, and the re-review to the last reviewer's", () =>
+  onPlan(async (run) => {
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
+    await rejectGate2(run.team, 'the button is too small');
+    const { code, out, err } = await run.dispatch('builder', '01');
+    assert.deepEqual({ code, err }, { code: 0, err: '' });
+    assert.match(out, /^in the session of ctx_of_task_1, which did this ticket's last builder step \(--fresh for a new worker\)$/m);
+    assert.deepEqual(run.sent[2], { ...run.sent[2], title: '01 builder r1: api', followUp: 'ctx_of_task_1' });
+    assert.equal(run.sent[2].launch, undefined);
+    const spec = specOf(run);
+    assert.ok(spec.startsWith('# Ticket 01: builder, round 1\n\n- More work on the same ticket, in the same role.'), spec);
+    assert.doesNotMatch(spec, /Read it in full/);
+    assert.match(spec, /> the button is too small\n[^]*--attempt 2 /);
+    const event = await latest(run);
+    assert.deepEqual(
+      [event?.data.orca_task_id, event?.data.dispatch_id, event?.data.workspace, event?.data.follow_up_of, 'start_commit' in (event?.data ?? {})],
+      ['task_3', 'ctx_of_task_3', '/w/f-01', 'ctx_of_task_1', false],
+    );
+    await run.report('implemented', 'c2');
+    await run.dispatch('reviewer', '01');
+    assert.equal(run.sent[3].followUp, 'ctx_of_task_2');
+    assert.match(specOf(run), /Range: `start:0\.\.c2`/);
+  }));
+
+void test('a new worker in the same worktree: --fresh, another alias, or the last worker still out', () =>
+  onPlan(async (run) => {
+    const launched = () => run.sent.at(-1)?.launch?.worktree;
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', changes, 'c1');
+    await run.dispatch('builder', '01', '--fresh');
+    assert.deepEqual(launched(), { path: '/w/f-01' });
+    assert.equal('follow_up_of' in ((await latest(run))?.data ?? {}), false);
+    await run.report('implemented', 'c2');
+    await sendAndReport(run, 'reviewer', '01', changes, 'c2');
+    await run.dispatch('builder', '01', '--catalog', 'plain');
+    assert.deepEqual(launched(), { path: '/w/f-01' });
+    await run.dispatch('builder', '01', override, perTicket, '--because', hung);
+    assert.deepEqual(launched(), { path: '/w/f-01' });
+    assert.equal(
+      run.sent.some(({ title, followUp }) => title.includes('builder') && followUp),
+      false,
+    );
   }));
 
 void test('--catalog is recorded without a tier, and an entry without a model leaves it to the agent', () =>
@@ -561,6 +611,27 @@ void test('a worker that does not start leaves no event', () =>
       assert.equal((await record()).length, 4);
     },
     { config, orca: { createTask: () => Promise.resolve('task_1'), startWorker: () => Promise.reject(new Error('no worker')) } },
+  ));
+
+void test('a session Orca will not reopen leaves no event, and the fix is a new worker', () =>
+  onFeature(
+    async ({ team, record }) => {
+      await approvePlan(team, '01-api.md');
+      await team('dispatch', 'builder', '--ticket', '01');
+      await record({ type: reportType, data: { orca_task_id: 'task_1', verdict: 'blocked', report_path: 'r.md' } });
+      const { code, err } = await team('dispatch', 'builder', '--ticket', '01');
+      assert.deepEqual({ code, err }, { code: 1, err: 'team: gone; nothing was started\n  fix: team dispatch builder --ticket 01 --fresh\n' });
+      assert.equal((await record()).length, 6);
+      assert.equal((await team('dispatch', 'builder', '--ticket', '01', '--fresh')).code, 0);
+    },
+    {
+      config,
+      orca: {
+        createTask: () => Promise.resolve('task_1'),
+        startWorker: () => Promise.resolve({ dispatchId: 'ctx_1', workspace: '/w/f-01' }),
+        followUp: () => Promise.reject(new Error('gone')),
+      },
+    },
   ));
 
 /** Gate 1 approved with ticket 01; `during` runs while Orca starts the worker. */
