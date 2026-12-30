@@ -11272,6 +11272,14 @@ var reviewWithoutBuild = {
     };
   }
 };
+var maxLabel = 40;
+var label = (slug) => {
+  if (slug.length <= maxLabel) {
+    return slug;
+  }
+  const dash = slug.lastIndexOf("-", maxLabel);
+  return `${slug.slice(0, dash > 0 ? dash : maxLabel)}\u2026`;
+};
 var planOf = (events) => events.findLast(({ type }) => type === "tickets.planned")?.data.tickets ?? [];
 var dispatchesOf = (events, no) => events.filter((event) => event.type === dispatchedType && ticketNo(field(event, "ticket")) === no);
 function settledChecks({ reports, checkRoles: checkRoles2 }, no) {
@@ -11377,7 +11385,7 @@ var dispatch2 = {
     const path = lane?.path ?? own;
     const worktree = path ? { path } : { newChild: `${feature}-${no}`, baseKey: startKey };
     const follow = sessionToFollow(snapshot, input, alias, path);
-    const title = `${no} ${role} r${String(round)}: ${ticket.slug}`;
+    const title = `${no} ${role} r${String(round)}: ${label(ticket.slug)}`;
     const spec = workerSpec({
       feature,
       ticket: no,
@@ -11557,6 +11565,8 @@ var gateResolve = {
 var isSlug = (text4) => /^[a-z0-9][a-z0-9-]*$/.test(text4);
 
 // usecases/init.ts
+var maxObjective = 72;
+var shortTitle = `a one-line title of at most ${String(maxObjective)} characters; the request itself goes in the spec`;
 var init = {
   name: "init",
   policies: [],
@@ -11564,6 +11574,12 @@ var init = {
   decide: ({ state, worktree, config }, input) => {
     if (!isSlug(input.feature)) {
       return refuse(`feature "${input.feature}" is not a slug`, 'lowercase letters, digits and dashes: team init csv-export --objective "<text>"');
+    }
+    if (/[\r\n]/.test(input.objective)) {
+      return refuse("--objective is not one line", shortTitle);
+    }
+    if (input.objective.length > maxObjective) {
+      return refuse(`--objective has ${String(input.objective.length)} characters`, shortTitle);
     }
     if (state.runId !== "-") {
       return plan([]);
@@ -12953,7 +12969,11 @@ var initCommand = buildCommand({
   },
   parameters: {
     flags: {
-      objective: { kind: "parsed", parse: String, brief: "What the feature delivers; becomes the Orca Run objective" },
+      objective: {
+        kind: "parsed",
+        parse: String,
+        brief: "Short title of what the feature delivers, one line, at most 72 characters; Orca shows it as the Run title"
+      },
       branch: { kind: "parsed", parse: String, brief: "Feature branch (default: feat/<feature>); reused when it exists", optional: true },
       base: { kind: "parsed", parse: String, brief: "Branch a new feature branch starts from (default: main)", optional: true }
     },

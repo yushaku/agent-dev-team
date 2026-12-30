@@ -72,6 +72,14 @@ void test('several open Runs: refused with their list, nothing recorded', () =>
     assert.equal((await run.record()).length, 1);
   }));
 
+void test('an objective of several lines or over 72 characters is refused: it is the Run title', () =>
+  onMain(async (run) => {
+    const fix = '  fix: a one-line title of at most 72 characters; the request itself goes in the spec\n';
+    assert.deepEqual(await run.team('init', 'g', objective, 'line one\nline two'), { code: 1, out: '', err: `team: --objective is not one line\n${fix}` });
+    assert.deepEqual(await run.team('init', 'g', objective, 'x'.repeat(73)), { code: 1, out: '', err: `team: --objective has 73 characters\n${fix}` });
+    assert.equal((await run.team('init', 'g', objective, 'x'.repeat(72))).code, 0);
+  }));
+
 void test('no open Run: refused with team init and the closed features', () =>
   onMain(async (run) => {
     await closeRun(run, 'f');

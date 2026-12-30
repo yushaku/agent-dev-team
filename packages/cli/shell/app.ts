@@ -356,7 +356,11 @@ const initCommand = buildCommand<InitFlags, [string], AppContext>({
   },
   parameters: {
     flags: {
-      objective: { kind: 'parsed', parse: String, brief: 'What the feature delivers; becomes the Orca Run objective' },
+      objective: {
+        kind: 'parsed',
+        parse: String,
+        brief: 'Short title of what the feature delivers, one line, at most 72 characters; Orca shows it as the Run title',
+      },
       branch: { kind: 'parsed', parse: String, brief: 'Feature branch (default: feat/<feature>); reused when it exists', optional: true },
       base: { kind: 'parsed', parse: String, brief: 'Branch a new feature branch starts from (default: main)', optional: true },
     },

@@ -101,6 +101,16 @@ const reviewWithoutBuild: Policy<DispatchInput> = {
 
 type PlannedTicket = { readonly no: number | string; readonly slug: string; readonly path: string };
 
+const maxLabel = 40;
+/** The slug only labels the Task in Orca: a long one is cut at a dash. */
+const label = (slug: string): string => {
+  if (slug.length <= maxLabel) {
+    return slug;
+  }
+  const dash = slug.lastIndexOf('-', maxLabel);
+  return `${slug.slice(0, dash > 0 ? dash : maxLabel)}…`;
+};
+
 const planOf = (events: readonly TeamEvent[]): readonly PlannedTicket[] =>
   (events.findLast(({ type }) => type === 'tickets.planned')?.data.tickets ?? []) as readonly PlannedTicket[];
 
@@ -261,7 +271,7 @@ export const dispatch: UseCase<DispatchInput> = {
     const path = lane?.path ?? own;
     const worktree: PlannedLaunch['worktree'] = path ? { path } : { newChild: `${feature}-${no}`, baseKey: startKey };
     const follow = sessionToFollow(snapshot, input, alias, path);
-    const title = `${no} ${role} r${String(round)}: ${ticket.slug}`;
+    const title = `${no} ${role} r${String(round)}: ${label(ticket.slug)}`;
     const spec = workerSpec({
       feature,
       ticket: no,
