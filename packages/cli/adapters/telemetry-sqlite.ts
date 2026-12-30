@@ -138,11 +138,11 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
       current?.links.push({ traceId, spanId: rootSpanId(traceId) });
     },
     traceId: () => current?.traceId ?? '',
-    export(project, after) {
+    export(project, after, reviewRoles) {
       try {
         const events = after(exportedSeq(path, project));
         if (events.length > 0) {
-          exportEvents(path, resource, project, events);
+          exportEvents(path, resource, project, events, reviewRoles());
         }
       } catch {
         // Fail-open: a later command catches up.

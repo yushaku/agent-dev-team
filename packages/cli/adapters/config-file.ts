@@ -1,6 +1,6 @@
 // `.team/config.yaml` into the domain's ProjectConfig. Keys `team` does not use are ignored;
 // a key it does use fails with the file and key when malformed, and takes its default when absent or null.
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { type CatalogEntry, defaultConfig, type ProjectConfig, type RoleSpec, severities, tierNames, unlistedSkill } from '../domain/config.ts';
@@ -8,10 +8,10 @@ import { eventTypes } from '../domain/events.ts';
 import type { ConfigSource } from '../ports/config-source.ts';
 
 export const configFile: ConfigSource = {
-  load: async (mainCheckout) => {
+  load: (mainCheckout) => {
     const file = join(mainCheckout, '.team', 'config.yaml');
     try {
-      const source = await readFile(file, 'utf8');
+      const source = readFileSync(file, 'utf8');
       return toConfig(parse(source), roleNames(source));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {

@@ -1,7 +1,7 @@
 // The charts, drawn with Orca's boxes: a bar is a Box with a percentage width. Kind is written on each bar or
 // beside it, so no chart depends on colour alone.
 import { Box, Heading, Row, Stack, Text, type Tone } from 'orca';
-import { count, duration, notCounted, spent } from './format.ts';
+import { count, duration } from './format.ts';
 import type { Bar, Dispatch, RunDetail, Ticket } from './protocol.ts';
 
 const KINDS: Record<Dispatch['kind'], { letter: string; name: string; tone: Tone }> = {
@@ -167,9 +167,6 @@ export function WorkerTime({ tickets }: { tickets: Ticket[] }) {
               </Text>
               <Text size="xs" muted>{`${duration(ms)}${d.running ? ', running' : ''}`}</Text>
             </Box>
-            <Text size="xs" muted>
-              {spent(d.usage?.tokens ?? null, d.usage?.costUsd ?? null)}
-            </Text>
             <Measure id={`time:${id}`} value={ms} max={max} tone={KINDS[d.kind].tone} />
           </Box>
         );
@@ -190,26 +187,6 @@ export function Rounds({ tickets }: { tickets: Ticket[] }) {
             <Text size="xs" muted>{`${count(t.fixRounds, 'fix round')}, ${count(t.attempts, 'attempt')}`}</Text>
           </Box>
           <Measure id={`attempts:${t.ticket}`} value={t.attempts} max={max} tone="accent" />
-        </Box>
-      ))}
-    </Stack>
-  );
-}
-
-export function TicketUsage({ tickets }: { tickets: Ticket[] }) {
-  const max = Math.max(0, ...tickets.map((t) => t.usage.tokens ?? 0));
-  return (
-    <Stack gap="sm">
-      <Heading level={3}>Tokens and cost</Heading>
-      {tickets.map(({ ticket, usage }) => (
-        <Box key={`usage:${ticket}`} gap="xs">
-          <Box direction="row" justify="between" gap="sm">
-            <Text size="xs">{ticket}</Text>
-            <Text size="xs" muted>
-              {[spent(usage.tokens, usage.costUsd), notCounted(usage)].filter(Boolean).join(', ')}
-            </Text>
-          </Box>
-          <Measure id={`tokens:${ticket}`} value={usage.tokens ?? 0} max={max} tone="accent" />
         </Box>
       ))}
     </Stack>

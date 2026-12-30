@@ -69,7 +69,7 @@ function setRun(deps: Deps, events: readonly TeamEvent[]): void {
 }
 
 async function load(deps: Deps, context: Context, store: EventStore, readsChanges: boolean): Promise<Loaded> {
-  const config = await deps.config.load(context.mainCheckout);
+  const config = deps.config.load(context.mainCheckout);
   const roles = checkRoles(config);
   const orcaView = await viewOf(deps.orca, fold(context.feature, store.read(context.feature), roles).runId);
   // Read after Orca answered: `team submit` records before its Task ends there, so no reported Task looks lost.
@@ -143,7 +143,7 @@ export function readInbox(deps: Deps): Promise<readonly InboxItem[]> {
 
 /** A write that belongs to no Run, so no policy and no next list. Exit code: 0 done, 1 refused. */
 export async function runInbox(deps: Deps, decide: (items: readonly InboxItem[]) => Decision): Promise<number> {
-  const config = await inboxConfig(deps);
+  const config = inboxConfig(deps);
   const recorded = await withInboxStore(deps, (store) => {
     const decision = decide(itemsOf(deps, store));
     if (decision.kind === 'refusal') {

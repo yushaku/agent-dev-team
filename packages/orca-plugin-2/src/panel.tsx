@@ -1,7 +1,7 @@
 // One Run at a time, picked from the store's Runs and kept fresh while the panel is visible.
 import { atom, EmptyState, KeyValue, plugin, read, Select, set, Stack, Table, Text, type PanelContext } from 'orca';
-import { Rounds, TicketUsage, Timeline, WorkerTime } from './charts.tsx';
-import { cost, count, duration, notCounted, tokens } from './format.ts';
+import { Rounds, Timeline, WorkerTime } from './charts.tsx';
+import { duration } from './format.ts';
 import type { ProjectFailure, ProjectTotals, RunDetail, RunKey, RunSummary } from './protocol.ts';
 
 const REFRESH_MS = 5000;
@@ -78,9 +78,6 @@ const totalsOf = (run: RunSummary) => [
   { label: 'State', value: run.running ? 'running' : 'closed' },
   { label: 'Elapsed', value: duration(run.endMs - run.startMs) },
   { label: 'Worker time', value: duration(run.workerMs) },
-  { label: 'Tokens', value: tokens(run.usage.tokens) },
-  { label: 'Cost', value: cost(run.usage.costUsd) },
-  ...(run.usage.unknown ? [{ label: 'Not fully counted', value: count(run.usage.unknown, 'dispatch', 'dispatches') }] : []),
 ];
 
 function Projects() {
@@ -90,9 +87,7 @@ function Projects() {
       columns={[
         { key: 'project', label: 'Project' },
         { key: 'runs', label: 'Runs', align: 'end', hideBelow: 'sm' },
-        { key: 'time', label: 'Worker time', align: 'end', hideBelow: 'md' },
-        { key: 'tokens', label: 'Tokens', align: 'end' },
-        { key: 'cost', label: 'Cost', align: 'end' },
+        { key: 'time', label: 'Worker time', align: 'end' },
       ]}
       rows={read(projects).map((p) => ({
         key: p.project,
@@ -100,8 +95,6 @@ function Projects() {
           project: nameOf(p.project),
           runs: p.runs,
           time: duration(p.workerMs),
-          tokens: tokens(p.usage.tokens),
-          cost: [cost(p.usage.costUsd), notCounted(p.usage)].filter(Boolean).join(', '),
         },
       }))}
     />
@@ -116,10 +109,12 @@ function Charts() {
   return (
     <Stack gap="lg">
       <KeyValue label="Run totals" items={totalsOf(run.run)} />
+      <Text size="xs" muted>
+        Tokens and cost: usage is not collected yet.
+      </Text>
       <Timeline detail={run} />
       <WorkerTime tickets={run.tickets} />
       <Rounds tickets={run.tickets} />
-      <TicketUsage tickets={run.tickets} />
     </Stack>
   );
 }

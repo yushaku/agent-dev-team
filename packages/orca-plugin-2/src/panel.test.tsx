@@ -1,8 +1,17 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'node:test';
-import { afterEach, assert, mockHost, mount, test } from 'orca/testing';
+import { afterEach, assert, mockHost, mount, mountWorker, test } from 'orca/testing';
+import { exportEvents, telemetryDbPath, type StoredEvent } from 'telemetry';
 import { detail, older, projects, run } from './fixtures.ts';
 import * as panel from './panel.tsx';
 import type { RunDetail, RunKey, RunSummary } from './protocol.ts';
+import type * as Source from './worker.ts';
+
+// The built worker, which the manifest runs.
+const bundle: string = '../dist/worker.js';
+const main = (await import(bundle)) as typeof Source;
 
 type View = Awaited<ReturnType<typeof mount>>;
 
@@ -71,9 +80,9 @@ test('worker duration has a bar per dispatch, longest the full width', async () 
   const { view } = await open();
   assert.equal(width(view, 'time:02:builder:1:1'), '100%');
   assert.equal(width(view, 'time:01:builder:1:1'), '43%');
-  assert.ok(line(view, /^01 build r1 \(builder\), sonnet ?18m ?1\.2M tokens, \$1\.50$/));
-  assert.ok(line(view, /^02 build r1 \(builder\), sonnet ?42m, running ?unknown tokens, cost unknown$/));
-  assert.ok(line(view, /^02 build r1 attempt 2 \(builder\), sonnet ?14m, running ?90k tokens, cost unknown$/));
+  assert.ok(line(view, /^01 build r1 \(builder\), sonnet ?18m$/));
+  assert.ok(line(view, /^02 build r1 \(builder\), sonnet ?42m, running$/));
+  assert.ok(line(view, /^02 build r1 attempt 2 \(builder\), sonnet ?14m, running$/));
   done(view);
 });
 
@@ -86,10 +95,9 @@ test('fix rounds and attempts are shown per Ticket', async () => {
   done(view);
 });
 
-test('tokens and cost are shown per Ticket, Run and project, unknown never as zero', async () => {
+test('usage is one line saying it is not collected; no token or cost figure is shown', async () => {
   const { view } = await open();
-  assert.ok(line(view, /^01 ?1\.9M tokens, \$2\.40$/));
-  assert.ok(line(view, /^02 ?90k tokens, cost unknown, 2 dispatches not counted$/));
+  assert.ok(view.find({ text: /^Tokens and cost: usage is not collected yet\.$/ }));
   const facts = view.find({ label: 'Run totals' })?.props['items'] as { label: string; value: string }[];
   assert.deepEqual(
     facts.map(({ label, value }) => [label, value]),
@@ -97,15 +105,12 @@ test('tokens and cost are shown per Ticket, Run and project, unknown never as ze
       ['State', 'running'],
       ['Elapsed', '48m'],
       ['Worker time', '1h 29m'],
-      ['Tokens', '1.9M'],
-      ['Cost', '$2.40'],
-      ['Not fully counted', '2 dispatches'],
     ],
   );
   const rows = view.find({ label: 'Project totals' })?.props['rows'] as { cells: Record<string, unknown> }[];
   assert.deepEqual(
-    rows.map(({ cells }) => [cells['project'], cells['tokens'], cells['cost']]),
-    [['shop', '4.1M', '$5.10, 4 dispatches not counted']],
+    rows.map(({ cells }) => cells),
+    [{ project: 'shop', runs: 2, time: '3h 9m' }],
   );
   done(view);
 });
@@ -144,4 +149,56 @@ test('updates without a reload: every 5 s while visible and when the worker says
   assert.equal(store.asked.length, before + 1);
   done(view);
   mock.timers.reset();
+});
+
+test('exported events reach the screen through the worker: a closed Run, its fix round and a reopened gate', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'plugin2-panel-'));
+  process.env['AGENT_TELEMETRY_HOME'] = home;
+  const at = (minute: number) => Date.UTC(2026, 0, 1) + minute * 60_000;
+  const task = (orca_task_id: string, role: string, round: number) => ({ ticket: '01', role, round, attempt: 1, orca_task_id });
+  const steps: [number, string, StoredEvent['data']][] = [
+    [0, 'run.started', {}],
+    [1, 'tickets.planned', { tickets: [{ no: 1 }] }],
+    [2, 'task.dispatched', task('t1', 'builder', 1)],
+    [6, 'report.submitted', { orca_task_id: 't1', verdict: 'implemented' }],
+    [7, 'task.dispatched', task('t2', 'reviewer', 1)],
+    [9, 'report.submitted', { orca_task_id: 't2', verdict: 'pass' }],
+    [10, 'gate.opened', { gate: 'gate2' }],
+    [12, 'gate.resolved', { gate: 'gate2', approved: false }],
+    [13, 'task.dispatched', task('t3', 'builder', 2)],
+    [17, 'report.submitted', { orca_task_id: 't3', verdict: 'implemented' }],
+    [20, 'gate.opened', { gate: 'gate2' }],
+    [25, 'gate.resolved', { gate: 'gate2', approved: true }],
+    [30, 'run.closed', {}],
+  ];
+  const events = steps.map(([minute, type, data], index): StoredEvent => ({
+    seq: index + 1,
+    type,
+    v: 1,
+    feature: 'f',
+    runId: 'run-1',
+    actor: 'orchestrator',
+    data,
+    at: new Date(at(minute)).toISOString(),
+  }));
+  assert.deepEqual(exportEvents(telemetryDbPath(process.env), {}, '/work/shop', events), { ok: true });
+  const worker = await mountWorker(main);
+  const host = mockHost({
+    requests: {
+      'telemetry.runs': () => worker.request<string>('telemetry.runs') as Promise<{ runs: RunSummary[]; projects: typeof projects; failed: [] }>,
+      'telemetry.run': (key: RunKey) => worker.request<string>('telemetry.run', { ...key }) as Promise<RunDetail | null>,
+    },
+  });
+  mounted = await mount(panel, { host });
+  const view = mounted;
+  await view.settled();
+  const facts = view.find({ label: 'Run totals' })?.props['items'] as { label: string; value: string }[];
+  assert.equal(facts.find(({ label }) => label === 'State')?.value, 'closed');
+  assert.ok(line(view, /^01 ?1 fix round, 3 attempts$/));
+  assert.equal(text(view, 'bar:01:builder:2:1'), 'F2');
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(at(10))}` }));
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(at(20))}` }));
+  done(view);
+  await worker.deactivate();
+  rmSync(home, { recursive: true, force: true });
 });

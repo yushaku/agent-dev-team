@@ -7367,7 +7367,7 @@ var require_dist = __commonJS({
 
 // adapters/config-file.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // domain/config.ts
@@ -7412,10 +7412,10 @@ var field = (event, key) => {
 
 // adapters/config-file.ts
 var configFile = {
-  load: async (mainCheckout) => {
+  load: (mainCheckout) => {
     const file = join(mainCheckout, ".team", "config.yaml");
     try {
-      const source = await readFile(file, "utf8");
+      const source = readFileSync(file, "utf8");
       return toConfig((0, import_yaml.parse)(source), roleNames(source));
     } catch (error) {
       if (error.code === "ENOENT") {
@@ -7726,6 +7726,7 @@ var appendEventLogs = (path, resource, logs) => transact(path, (db) => {
 });
 
 // ../telemetry/src/events.ts
+var REVIEW_ROLES = "team.review_roles";
 function exportedSeq(path, project) {
   if (!existsSync(path)) {
     return 0;
@@ -7738,7 +7739,7 @@ function exportedSeq(path, project) {
     db.close();
   }
 }
-function exportEvents(path, resource, project, events) {
+function exportEvents(path, resource, project, events, reviewRoles) {
   const records = events.map(({ seq, feature, runId, type, v, actor, data, at, traceId }) => ({
     ...traceId !== void 0 && { traceId },
     timeNs: BigInt(Date.parse(at)) * 1000000n,
@@ -7753,7 +7754,8 @@ function exportEvents(path, resource, project, events) {
       "team.event.v": v,
       "team.event.actor": actor,
       "team.event.at": at,
-      "team.event.data": JSON.stringify(data)
+      "team.event.data": JSON.stringify(data),
+      ...reviewRoles && { [REVIEW_ROLES]: [...reviewRoles] }
     }
   }));
   return appendEventLogs(path, { ...resource, "team.project": project }, records);
@@ -7763,54 +7765,6 @@ function exportEvents(path, resource, project, events) {
 import { homedir } from "node:os";
 import { join as join2 } from "node:path";
 var telemetryDbPath = (env2) => join2(env2["AGENT_TELEMETRY_HOME"] || join2(env2["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
-
-// ../telemetry/src/prices.ts
-var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
-var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
-var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
-var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
-var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
-var fable52 = claude(price(8, 40, 0.2, 10));
-var fable5 = claude(price(10, 50, 1, 12.5));
-var fable51 = claude(price(10, 50, 0.25, 12.5));
-var opus55 = claude(price(4, 20, 0.2, 5));
-var opus45 = claude(price(5, 25, 0.5, 6.25));
-var opus4 = claude(price(15, 75, 1.5, 18.75));
-var sonnet55 = claude(price(2, 10, 0.1, 2.5));
-var sonnet4 = claude(price(3, 15, 0.3, 3.75));
-var PRICES = new Map(
-  Object.entries({
-    "claude-fable-5-2": fable52,
-    "claude-fable-5-1": fable51,
-    "claude-fable-5": fable5,
-    "claude-mythos-5-2": fable52,
-    "claude-mythos-5-1": fable51,
-    "claude-mythos-5": fable5,
-    "claude-opus-5-6": opus55,
-    "claude-opus-5-5": opus55,
-    "claude-opus-5": opus45,
-    "claude-opus-4-8": opus45,
-    "claude-opus-4-7": opus45,
-    "claude-opus-4-6": opus45,
-    "claude-opus-4-5": opus45,
-    "claude-opus-4-1": opus4,
-    "claude-opus-4": opus4,
-    "claude-sonnet-5-6": sonnet55,
-    "claude-sonnet-5-5": sonnet55,
-    "claude-sonnet-4-6": sonnet4,
-    "claude-sonnet-4-5": sonnet4,
-    "claude-sonnet-4": sonnet4,
-    "claude-haiku-5-5": { ...claude(price(0.1, 0.5, 0.01, 0.125)), long: { ...price(0.5, 2.5, 0.05, 0.625), overInputTokens: 1e5 } },
-    "claude-haiku-4-5": claude(price(1, 5, 0.1, 1.25)),
-    "gpt-6.3-astra": openai(price(8, 40, 0.4, 10), price(16, 60, 0.8, 20)),
-    "gpt-6.2-sol": openai(price(2, 10, 0.1, 2.5), price(4, 15, 0.2, 5)),
-    "gpt-6.1-terra": openai(price(1, 5, 0.05, 1.25), price(2, 7.5, 0.1, 2.5)),
-    "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
-  })
-);
-
-// ../telemetry/src/usage.ts
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // adapters/env.ts
 var env = process.env;
@@ -8080,9 +8034,9 @@ function orcaCli(bin) {
 }
 
 // adapters/sqlite-store.ts
-import { existsSync as existsSync2, mkdirSync as mkdirSync2 } from "node:fs";
+import { mkdirSync as mkdirSync2 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
-import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // domain/upcast.ts
 var upcasters = {};
@@ -8118,7 +8072,7 @@ CREATE TRIGGER IF NOT EXISTS event_no_delete BEFORE DELETE ON event BEGIN SELECT
 `;
 function openSqliteStore(path) {
   mkdirSync2(dirname2(path), { recursive: true });
-  const db = new DatabaseSync3(path);
+  const db = new DatabaseSync2(path);
   db.exec(schema);
   const select = db.prepare("SELECT * FROM event WHERE feature = ? ORDER BY seq");
   const selectAfter = db.prepare("SELECT * FROM event WHERE seq > ? ORDER BY seq");
@@ -8324,11 +8278,11 @@ function sqliteTelemetry(path, resource) {
       current?.links.push({ traceId, spanId: rootSpanId(traceId) });
     },
     traceId: () => current?.traceId ?? "",
-    export(project, after) {
+    export(project, after, reviewRoles) {
       try {
         const events = after(exportedSeq(path, project));
         if (events.length > 0) {
-          exportEvents(path, resource, project, events);
+          exportEvents(path, resource, project, events, reviewRoles());
         }
       } catch {
       }
@@ -11812,6 +11766,13 @@ async function catchUp(deps2) {
   } catch {
   }
 }
+function reviewRolesOf(deps2, project) {
+  try {
+    return checkRoles(deps2.config.load(project));
+  } catch {
+    return void 0;
+  }
+}
 function instrumented(deps2) {
   const { telemetry } = deps2;
   return {
@@ -11825,7 +11786,12 @@ function instrumented(deps2) {
         ...store,
         append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
         close: () => {
-          telemetry.export(dirname4(dirname4(path)), (seq) => store.readAfter(seq));
+          const project = dirname4(dirname4(path));
+          telemetry.export(
+            project,
+            (seq) => store.readAfter(seq),
+            () => reviewRolesOf(deps2, project)
+          );
           store.close();
         }
       };
@@ -12126,9 +12092,9 @@ async function workOf2(git, cwd, tip, state, ticket, worktrees) {
 
 // shell/inbox-store.ts
 import { join as join5 } from "node:path";
-async function inboxConfig(deps2) {
+function inboxConfig(deps2) {
   try {
-    return await deps2.config.load(deps2.teamHome);
+    return deps2.config.load(deps2.teamHome);
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
     throw new Error(`${why}; fix: set AGENT_TEAM_HOME to the team repo and repair its .team/config.yaml`, { cause: error });
@@ -12233,7 +12199,7 @@ async function applyOneAfter(deps2, effect) {
       await deps2.orca.workerDone(effect.done);
     } else {
       assertShape([effect.event]);
-      const config = await inboxConfig(deps2);
+      const config = inboxConfig(deps2);
       const { recorded } = await withInboxStore(deps2, (store) => store.append(traced(deps2, [effect.event])));
       await notify(deps2, { mainCheckout: deps2.teamHome }, config, recorded);
     }
@@ -12320,7 +12286,7 @@ function setRun(deps2, events) {
   }
 }
 async function load(deps2, context, store, readsChanges) {
-  const config = await deps2.config.load(context.mainCheckout);
+  const config = deps2.config.load(context.mainCheckout);
   const roles = checkRoles(config);
   const orcaView = await viewOf(deps2.orca, fold(context.feature, store.read(context.feature), roles).runId);
   const events = store.read(context.feature);
@@ -12381,7 +12347,7 @@ function readInbox(deps2) {
   return withInboxStore(deps2, (store) => itemsOf(deps2, store));
 }
 async function runInbox(deps2, decide) {
-  const config = await inboxConfig(deps2);
+  const config = inboxConfig(deps2);
   const recorded = await withInboxStore(deps2, (store) => {
     const decision = decide(itemsOf(deps2, store));
     if (decision.kind === "refusal") {

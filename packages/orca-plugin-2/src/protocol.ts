@@ -1,17 +1,4 @@
 // What the panel asks and the worker answers, declared once. Times are milliseconds since the Unix epoch.
-export interface Usage {
-  tokens: number;
-  /** null: the model has no price. Unknown is never zero. */
-  costUsd: number | null;
-}
-
-/** A sum over sessions: null when nothing in it is known, `unknown` counts the dispatches it leaves out in part or whole. */
-export interface UsageTotal {
-  tokens: number | null;
-  costUsd: number | null;
-  unknown: number;
-}
-
 export interface Bar {
   startMs: number;
   /** Now, while `running`. */
@@ -29,7 +16,6 @@ export interface Dispatch extends Bar {
   model: string | null;
   /** null while running, and for an attempt that never reported. */
   verdict: string | null;
-  usage: Usage | null;
 }
 
 export interface Gate extends Bar {
@@ -42,7 +28,6 @@ export interface Totals {
   workerMs: number;
   fixRounds: number;
   attempts: number;
-  usage: UsageTotal;
 }
 
 export interface Ticket extends Totals {
@@ -72,7 +57,7 @@ export interface ProjectTotals extends Totals {
   runs: number;
 }
 
-/** A checkout whose config or event store could not be read; its Runs are left out. */
+/** A checkout whose config or events could not be read; its Runs are left out. */
 export interface ProjectFailure {
   project: string;
   error: string;

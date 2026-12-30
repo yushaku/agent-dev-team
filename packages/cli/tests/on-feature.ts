@@ -28,6 +28,8 @@ export type Team = {
 
 type Options = {
   readonly config?: Partial<ProjectConfig>;
+  /** In place of `config`, for a load that changes or fails. */
+  readonly loadConfig?: Deps['config']['load'];
   readonly orca?: Partial<Orca>;
   readonly git?: Partial<Git>;
   readonly telemetry?: Deps['telemetry'];
@@ -41,7 +43,17 @@ type Options = {
 /** A feature `f` after `team init`. */
 export async function onFeature(
   work: (team: Team) => Promise<void>,
-  { config = {}, orca = {}, git = {}, telemetry = noopTelemetry, sessions = {}, teamHome, noEnv = false, prepare }: Options = {},
+  {
+    config = {},
+    loadConfig = () => ({ ...defaultConfig, ...config }),
+    orca = {},
+    git = {},
+    telemetry = noopTelemetry,
+    sessions = {},
+    teamHome,
+    noEnv = false,
+    prepare,
+  }: Options = {},
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'team-gate-'));
   const notUsed = () => Promise.reject(new Error('not used'));
@@ -82,7 +94,7 @@ export async function onFeature(
         removeWorktree: notUsed,
         ...orca,
       },
-      config: { load: () => Promise.resolve({ ...defaultConfig, ...config }) },
+      config: { load: loadConfig },
       telemetry,
       sessions,
       tracker: noTracker,
