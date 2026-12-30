@@ -147,7 +147,7 @@ function select(db, sql, values) {
   statement.setReadBigInts(true);
   return statement.all(...values);
 }
-function rows(db, table, time, filter, present) {
+function rows(db, table, time, filter, eventsOnly = false) {
   const sqlOf = (name) => attributeSql(name).replace("attributes", "t.attributes");
   const conditions = [
     [`t.${time} >= ?`, filter.fromNs],
@@ -160,7 +160,7 @@ function rows(db, table, time, filter, present) {
     ])
   ];
   const used = conditions.filter((condition) => condition[1] !== void 0);
-  const all = [...used.map(([sql]) => sql), ...present === void 0 ? [] : [`${sqlOf(present)} IS NOT NULL`]];
+  const all = [...used.map(([sql]) => sql), ...eventsOnly ? [`${sqlOf(EVENT_SEQ)} IS NOT NULL`] : []];
   const where = all.length ? `WHERE ${all.join(" AND ")}` : "";
   return select(
     db,
@@ -210,9 +210,9 @@ var readSpans = (path, filter = {}) => read(
     resource: json(row["resource"])
   }))
 );
-var readLogs = (path, filter = {}, present) => read(
+var logs = (path, filter, eventsOnly) => read(
   path,
-  (db) => rows(db, "logs", "time_ns", filter, present).map((row) => ({
+  (db) => rows(db, "logs", "time_ns", filter, eventsOnly).map((row) => ({
     timeNs: row["time_ns"],
     severity: text(row["severity"]),
     body: text(row["body"]),
@@ -221,6 +221,7 @@ var readLogs = (path, filter = {}, present) => read(
     resource: json(row["resource"])
   }))
 );
+var readEventLogs = (path, filter) => logs(path, filter, true);
 
 // ../telemetry/src/events.ts
 var REVIEW_ROLES = "team.review_roles";
@@ -237,7 +238,7 @@ function eventProjects(path) {
   }
 }
 function readEvents(path, filter = {}) {
-  return readLogs(path, filter, EVENT_SEQ).map(({ attributes: attributes2, traceId }) => ({
+  return readEventLogs(path, filter).map(({ attributes: attributes2, traceId }) => ({
     ...traceId !== void 0 && { traceId },
     project: String(attributes2["team.project"]),
     seq: Number(attributes2[EVENT_SEQ]),
