@@ -13,7 +13,7 @@
     "typecheck": "orca plugin types . > /dev/null && tsc -p .",
     "check:unused": "knip --directory ../.. --workspace packages/orca-plugin-2",
     "check:duplicates": "jscpd --config .jscpd.json .",
-    "test": "pnpm run bundle && orca plugin test . && orca plugin check .",
+    "test": "pnpm run bundle && node --test src/usage.node-test.ts && orca plugin test . && orca plugin check .",
     "check": "pnpm typecheck && pnpm lint && pnpm run test && pnpm format:check && pnpm check:unused && pnpm check:duplicates && pnpm bundle:check"
   },
   "dependencies": {

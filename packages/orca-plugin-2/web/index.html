@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Monitor</title>
+    <link rel="stylesheet" href="./monitor.css" />
+    <script type="module" src="./monitor.js"></script>
+  </head>
+  <body>
+    <main>
+      <header id="filters"></header>
+      <section class="usage" aria-labelledby="usage-title">
+        <h1 id="usage-title">Token theo công việc</h1>
+        <p class="description">Diện tích ô thể hiện số token. Các phiên cùng Run được gộp vào một ô. Phiên lẻ được gộp theo thư mục.</p>
+        <p id="status" class="status" role="status">Đang tải dữ liệu…</p>
+        <div id="treemap" class="treemap" aria-label="Token theo project và công việc" hidden></div>
+      </section>
+    </main>
+  </body>
+</html>

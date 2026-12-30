@@ -9,7 +9,7 @@ import importX from 'eslint-plugin-import-x';
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript';
 import unicorn from 'eslint-plugin-unicorn';
 
-const testFiles = ['src/**/*.test.{ts,tsx}', 'src/**/*.check.ts'];
+const testFiles = ['src/**/*.test.ts', 'src/**/*.node-test.ts'];
 
 export default defineConfig(
   // dist is the bundle.
@@ -50,6 +50,7 @@ export default defineConfig(
       'unicorn/filename-case': ['error', { cases: { kebabCase: true } }],
     },
   },
+  { files: ['web/**/*.js'], languageOptions: { globals: globals.browser } },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [tseslint.configs.strictTypeChecked],

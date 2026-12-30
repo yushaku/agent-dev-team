@@ -63,8 +63,32 @@ export interface ProjectFailure {
   error: string;
 }
 
+export interface UsageRange {
+  start: string;
+  end: string;
+}
+
+interface UsageTask {
+  id: string;
+  title: string;
+  tokens: number;
+  sessions: number;
+}
+
+export interface UsageProject {
+  name: string;
+  tokens: number;
+  tasks: UsageTask[];
+}
+
+export interface UsageSnapshot {
+  available: boolean;
+  projects: UsageProject[];
+}
+
 declare module 'orca' {
   interface PluginRequests {
+    'telemetry.usage': { input: UsageRange; output: UsageSnapshot };
     /** Newest Run first, at most 100; project totals cover every Run. */
     'telemetry.runs': { output: { runs: RunSummary[]; projects: ProjectTotals[]; failed: ProjectFailure[] } };
     /** null: the store has no such Run. */

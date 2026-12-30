@@ -6,6 +6,7 @@ import type { Actor, EventType } from 'team-cli/domain/events';
 import { upcast } from 'team-cli/domain/upcast';
 import { eventProjects, readEvents, readSpans, telemetryDbPath } from 'telemetry';
 import { runDetail, runList, type Project } from './runs.ts';
+import { readUsage } from './usage.ts';
 import './protocol.ts';
 
 /** For a project none of whose records say which roles review. */
@@ -24,6 +25,7 @@ function project(path: string): Project {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  orca.panels.handle('telemetry.usage', readUsage);
   orca.panels.handle('telemetry.runs', () => runList(eventProjects(telemetryDbPath(process.env)), project, Date.now()));
   // Never filtered by team facts: a span may name its project on the resource, and a linked retry may name no Run.
   orca.panels.handle('telemetry.run', (key) => runDetail(project(key.project), key, readSpans(telemetryDbPath(process.env)), Date.now()));
