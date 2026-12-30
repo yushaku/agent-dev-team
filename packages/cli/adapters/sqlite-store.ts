@@ -1,6 +1,6 @@
 // The event store: one SQLite file per repository, in the main checkout's git-excluded .team/,
 // so every worktree reaches it and a sandboxed worker can be allowed to write it.
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type Actor, type EventType, field, type NewEvent, type TeamEvent } from '../domain/events.ts';
