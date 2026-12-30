@@ -142,7 +142,7 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
       try {
         const events = after(exportedSeq(path, project));
         if (events.length > 0) {
-          exportEvents(path, resource, project, events, reviewRoles);
+          exportEvents(path, resource, project, events, reviewRoles());
         }
       } catch {
         // Fail-open: a later command catches up.

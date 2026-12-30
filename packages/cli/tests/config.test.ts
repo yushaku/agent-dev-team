@@ -46,7 +46,7 @@ async function load(yaml?: string): Promise<ProjectConfig> {
       await mkdir(join(worktree, '.team'));
       await writeFile(join(worktree, '.team', 'config.yaml'), yaml);
     }
-    return await configFile.load(worktree);
+    return configFile.load(worktree);
   } finally {
     await rm(worktree, { recursive: true });
   }

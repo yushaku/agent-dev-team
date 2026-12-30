@@ -96,7 +96,7 @@ async function applyOneAfter(deps: Deps, effect: AfterEffect): Promise<void> {
       await deps.orca.workerDone(effect.done);
     } else {
       assertShape([effect.event]);
-      const config = await inboxConfig(deps);
+      const config = inboxConfig(deps);
       const { recorded } = await withInboxStore(deps, (store) => store.append(traced(deps, [effect.event])));
       await notify(deps, { mainCheckout: deps.teamHome }, config, recorded);
     }

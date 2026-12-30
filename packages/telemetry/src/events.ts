@@ -88,8 +88,7 @@ export function readEvents(
   path: string,
   filter: Pick<ReadFilter, 'project' | 'feature' | 'runId'> = {},
 ): (StoredEvent & { project: string; reviewRoles?: string[] })[] {
-  return readLogs(path, filter)
-    .filter(({ attributes }) => EVENT_SEQ in attributes)
+  return readLogs(path, filter, EVENT_SEQ)
     .map(({ attributes, traceId }) => ({
       ...(traceId !== undefined && { traceId }),
       project: String(attributes['team.project']),

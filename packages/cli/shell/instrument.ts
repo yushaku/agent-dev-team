@@ -19,8 +19,6 @@ export async function catchUp(deps: Deps): Promise<void> {
   try {
     const { storePath } = await resolvePlace(deps);
     if (await deps.isFile(storePath)) {
-      // For the roles the export carries; a broken config still lets the events out.
-      await deps.config.load(dirname(dirname(storePath))).catch(() => null);
       deps.openStore(storePath).close();
     }
   } catch {
@@ -28,22 +26,22 @@ export async function catchUp(deps: Deps): Promise<void> {
   }
 }
 
+/** The roles the export carries; a config that cannot be read still lets the events out. */
+function reviewRolesOf(deps: Deps, project: string): readonly string[] | undefined {
+  try {
+    return checkRoles(deps.config.load(project));
+  } catch {
+    return undefined;
+  }
+}
+
 export function instrumented(deps: Deps): Deps {
   const { telemetry } = deps;
-  // The export is synchronous and a config load is not: each load leaves the roles that review for it.
-  const reviewRoles = new Map<string, readonly string[]>();
   return {
     ...deps,
     git: spanned(telemetry, 'git', deps.git),
     orca: spanned(telemetry, 'orca', deps.orca),
     hooks: (cwd) => spanned(telemetry, 'hook', deps.hooks(cwd)),
-    config: {
-      load: async (mainCheckout) => {
-        const config = await deps.config.load(mainCheckout);
-        reviewRoles.set(mainCheckout, checkRoles(config));
-        return config;
-      },
-    },
     openStore(path) {
       const store = deps.openStore(path);
       return {
@@ -52,7 +50,11 @@ export function instrumented(deps: Deps): Deps {
         close: () => {
           // `<project>/.team/team.db`
           const project = dirname(dirname(path));
-          telemetry.export(project, (seq) => store.readAfter(seq), reviewRoles.get(project));
+          telemetry.export(
+            project,
+            (seq) => store.readAfter(seq),
+            () => reviewRolesOf(deps, project),
+          );
           store.close();
         },
       };

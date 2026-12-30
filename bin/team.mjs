@@ -7367,7 +7367,7 @@ var require_dist = __commonJS({
 
 // adapters/config-file.ts
 var import_yaml = __toESM(require_dist(), 1);
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // domain/config.ts
@@ -7412,10 +7412,10 @@ var field = (event, key) => {
 
 // adapters/config-file.ts
 var configFile = {
-  load: async (mainCheckout) => {
+  load: (mainCheckout) => {
     const file = join(mainCheckout, ".team", "config.yaml");
     try {
-      const source = await readFile(file, "utf8");
+      const source = readFileSync(file, "utf8");
       return toConfig((0, import_yaml.parse)(source), roleNames(source));
     } catch (error) {
       if (error.code === "ENOENT") {
@@ -8282,7 +8282,7 @@ function sqliteTelemetry(path, resource) {
       try {
         const events = after(exportedSeq(path, project));
         if (events.length > 0) {
-          exportEvents(path, resource, project, events, reviewRoles);
+          exportEvents(path, resource, project, events, reviewRoles());
         }
       } catch {
       }
@@ -11761,27 +11761,25 @@ async function catchUp(deps2) {
   try {
     const { storePath } = await resolvePlace(deps2);
     if (await deps2.isFile(storePath)) {
-      await deps2.config.load(dirname4(dirname4(storePath))).catch(() => null);
       deps2.openStore(storePath).close();
     }
   } catch {
   }
 }
+function reviewRolesOf(deps2, project) {
+  try {
+    return checkRoles(deps2.config.load(project));
+  } catch {
+    return void 0;
+  }
+}
 function instrumented(deps2) {
   const { telemetry } = deps2;
-  const reviewRoles = /* @__PURE__ */ new Map();
   return {
     ...deps2,
     git: spanned(telemetry, "git", deps2.git),
     orca: spanned(telemetry, "orca", deps2.orca),
     hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
-    config: {
-      load: async (mainCheckout) => {
-        const config = await deps2.config.load(mainCheckout);
-        reviewRoles.set(mainCheckout, checkRoles(config));
-        return config;
-      }
-    },
     openStore(path) {
       const store = deps2.openStore(path);
       return {
@@ -11789,7 +11787,11 @@ function instrumented(deps2) {
         append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
         close: () => {
           const project = dirname4(dirname4(path));
-          telemetry.export(project, (seq) => store.readAfter(seq), reviewRoles.get(project));
+          telemetry.export(
+            project,
+            (seq) => store.readAfter(seq),
+            () => reviewRolesOf(deps2, project)
+          );
           store.close();
         }
       };
@@ -12090,9 +12092,9 @@ async function workOf2(git, cwd, tip, state, ticket, worktrees) {
 
 // shell/inbox-store.ts
 import { join as join5 } from "node:path";
-async function inboxConfig(deps2) {
+function inboxConfig(deps2) {
   try {
-    return await deps2.config.load(deps2.teamHome);
+    return deps2.config.load(deps2.teamHome);
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
     throw new Error(`${why}; fix: set AGENT_TEAM_HOME to the team repo and repair its .team/config.yaml`, { cause: error });
@@ -12197,7 +12199,7 @@ async function applyOneAfter(deps2, effect) {
       await deps2.orca.workerDone(effect.done);
     } else {
       assertShape([effect.event]);
-      const config = await inboxConfig(deps2);
+      const config = inboxConfig(deps2);
       const { recorded } = await withInboxStore(deps2, (store) => store.append(traced(deps2, [effect.event])));
       await notify(deps2, { mainCheckout: deps2.teamHome }, config, recorded);
     }
@@ -12284,7 +12286,7 @@ function setRun(deps2, events) {
   }
 }
 async function load(deps2, context, store, readsChanges) {
-  const config = await deps2.config.load(context.mainCheckout);
+  const config = deps2.config.load(context.mainCheckout);
   const roles = checkRoles(config);
   const orcaView = await viewOf(deps2.orca, fold(context.feature, store.read(context.feature), roles).runId);
   const events = store.read(context.feature);
@@ -12345,7 +12347,7 @@ function readInbox(deps2) {
   return withInboxStore(deps2, (store) => itemsOf(deps2, store));
 }
 async function runInbox(deps2, decide) {
-  const config = await inboxConfig(deps2);
+  const config = inboxConfig(deps2);
   const recorded = await withInboxStore(deps2, (store) => {
     const decision = decide(itemsOf(deps2, store));
     if (decision.kind === "refusal") {

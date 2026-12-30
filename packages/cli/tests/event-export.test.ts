@@ -19,6 +19,7 @@ async function inTemp(work: (dir: string) => Promise<void>): Promise<void> {
 }
 
 const storeFile = 'telemetry.db';
+const closed = 'run.closed';
 const gate = (team: Team['team']) => team('gate', 'open', 'gate1', '--material', 'm.md');
 const seqs = (db: string, project: string) => readEvents(db, { project }).map(({ seq }) => seq);
 
@@ -114,6 +115,52 @@ void test('each record says which roles review by the project config', () =>
         );
       },
       { config: { roles }, telemetry: sqliteTelemetry(db, {}) },
+    );
+  }));
+
+void test('events caught up after a closed Run carry the config roles, whichever command sends them', () =>
+  inTemp(async (home) => {
+    const blocked = join(home, 'store');
+    const db = join(blocked, storeFile);
+    await writeFile(blocked, '');
+    const roles = { ...defaultConfig.roles, qc: { tier: 'fast' as const, skill: 'qc', reviews: 'builder' } };
+    await onFeature(
+      async ({ dir, team, record }) => {
+        await gate(team);
+        await record({ type: closed, data: {} });
+        await rm(blocked);
+        // Loads the config only after it lets go of the store.
+        assert.equal((await team('retro', 'list', '--all')).code, 0);
+        const exported = readEvents(db, { project: dir });
+        assert.equal(exported.at(-1)?.type, closed);
+        assert.ok(exported.every(({ reviewRoles }) => reviewRoles?.includes('qc')));
+      },
+      { config: { roles }, telemetry: sqliteTelemetry(db, {}) },
+    );
+  }));
+
+void test('a config that cannot be read still lets the events out, without roles', () =>
+  inTemp(async (home) => {
+    const db = join(home, storeFile);
+    let broken = false;
+    await onFeature(
+      async ({ dir, team, record }) => {
+        broken = true;
+        await record({ type: closed, data: {} });
+        await team('log');
+        const last = readEvents(db, { project: dir }).at(-1);
+        assert.equal(last?.type, closed);
+        assert.equal(last.reviewRoles, undefined);
+      },
+      {
+        telemetry: sqliteTelemetry(db, {}),
+        loadConfig: () => {
+          if (broken) {
+            throw new Error('broken');
+          }
+          return defaultConfig;
+        },
+      },
     );
   }));
 
