@@ -61,7 +61,7 @@ type Facts = {
   readonly paths: Readonly<Record<string, string>>;
   /** By ticket number: its tracker task, the latest one recorded. */
   readonly links: Readonly<Record<string, string>>;
-  /** The tracker ops recorded as made. */
+  /** The tracker ops recorded as made; a ticket's statuses only since its latest link. */
   readonly synced: readonly string[];
   /** Oldest first, also of tickets a later plan dropped. */
   readonly reports: readonly Report[];
@@ -228,8 +228,13 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       const op = field(event, 'op');
       const task = field(event, 'task_id');
       // `create:<ticket>` and `link:<ticket>` name the ticket the task is of.
-      const links = task ? { ...facts.links, [op.slice(op.indexOf(':') + 1)]: task } : facts.links;
-      return { ...facts, links, synced: [...facts.synced, op] };
+      const no = op.slice(op.indexOf(':') + 1);
+      if (!task || facts.links[no] === task) {
+        return { ...facts, synced: [...facts.synced, op] };
+      }
+      // A status recorded so far went to another task, if to any.
+      const synced = facts.synced.filter((made) => !made.startsWith(`status:${no}:`));
+      return { ...facts, links: { ...facts.links, [no]: task }, synced: [...synced, op] };
     }
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };

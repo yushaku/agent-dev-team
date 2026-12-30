@@ -54,6 +54,9 @@ void test('an unlinked ticket gets a create op, which names its file; done of it
       err: 'team: create:01 needs the id of the task it made\n  fix: team tracker done create:01 --task <the id create_task returned>\n',
     });
     assert.deepEqual(await run.record(), before);
+    assert.equal((await run.team('tracker', 'done', 'create:01', '--task', '   ')).code, 1);
+    assert.deepEqual(await run.record(), before);
+    assert.deepEqual(await ops(run), ['create:01', 'create:02']);
 
     assert.equal((await run.team('tracker', 'done', 'create:01', '--task', 'T1')).code, 0);
     assert.deepEqual(await synced(run), [{ actor: 'orchestrator', data: { op: 'create:01', task_id: 'T1' }, idemKey: 'tracker:f:create:01' }]);
@@ -101,6 +104,21 @@ void test('done refuses what is not pending, naming the pending ids', () =>
     await run.team('tracker', 'done', 'create:02', '--task', 'T2');
     await refusedDone([inProgress], 'team: status:01:in_progress is not pending\n  fix: nothing is pending: team tracker pending\n');
   }, creating));
+
+void test('a status recorded for one task is owed again to the task that replaces it', () =>
+  onFeature(async (run) => {
+    await plan(run);
+    await dispatch(run);
+    const recordedFor = async (task: string) => {
+      assert.equal((await run.team('tracker', 'link', '01', task)).code, 0);
+      assert.deepEqual(await ops(run), [inProgress]);
+      assert.match((await run.team('tracker', 'pending')).out, new RegExp(`"taskId":"${task}"`));
+      assert.match((await run.team('tracker', 'done', inProgress)).out, /^recorded tracker\.synced/);
+      assert.deepEqual(await ops(run), []);
+    };
+    await recordedFor('A');
+    await recordedFor('B');
+  }, linking));
 
 void test('link: the latest task counts; a ticket outside the plan and an empty id are refused', () =>
   onFeature(async (run) => {

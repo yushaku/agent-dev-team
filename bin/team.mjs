@@ -7475,7 +7475,11 @@ function toConfig(source, listed) {
 function trackerConfig(value) {
   const { type, write, project, create } = mapping(value, "tracker");
   const kind = text(type, "tracker.type");
-  if (!flag(write, "tracker.write") || kind !== "jizen") {
+  const writes = flag(write, "tracker.write");
+  if (writes && kind === void 0) {
+    throw new Error("tracker.type: missing");
+  }
+  if (!writes || kind !== "jizen") {
     return;
   }
   const id = text(project, "tracker.project");
@@ -10684,8 +10688,12 @@ function apply(facts, event) {
     case "tracker.synced": {
       const op = field(event, "op");
       const task = field(event, "task_id");
-      const links = task ? { ...facts.links, [op.slice(op.indexOf(":") + 1)]: task } : facts.links;
-      return { ...facts, links, synced: [...facts.synced, op] };
+      const no = op.slice(op.indexOf(":") + 1);
+      if (!task || facts.links[no] === task) {
+        return { ...facts, synced: [...facts.synced, op] };
+      }
+      const synced = facts.synced.filter((made) => !made.startsWith(`status:${no}:`));
+      return { ...facts, links: { ...facts.links, [no]: task }, synced: [...synced, op] };
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
@@ -10967,6 +10975,11 @@ var close = {
 function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
   return { id: `create:${ticket}`, ticket, tool: "create_task", args, makesTask: true };
+}
+function syncedEvent({ feature, runId }, events, op, task) {
+  const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
+  const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ""}`;
+  return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...task && { task_id: task } } };
 }
 function trackerOps(state, tracker, mainCheckout) {
   if (!tracker || state.closed) {
@@ -11842,30 +11855,20 @@ var status2 = ({ state, tasks, config, delivery }) => ({
 var trackerDone = {
   name: "tracker done",
   policies: [],
-  decide: ({ state, config, mainCheckout }, { op, task }) => {
+  decide: ({ state, events, config, mainCheckout }, { op, task }) => {
     const ops = trackerOps(state, config.tracker, mainCheckout);
     const found2 = ops.find(({ id }) => id === op);
     if (!found2) {
       const pending = ops.map(({ id }) => id).join(", ");
       return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : "nothing is pending: team tracker pending");
     }
-    if (found2.makesTask && !task) {
+    if (found2.makesTask && !task?.trim()) {
       return refuse(`${op} needs the id of the task it made`, `team tracker done ${op} --task <the id ${found2.tool} returned>`);
     }
     if (!found2.makesTask && task !== void 0) {
       return refuse(`${op} takes no --task`, `team tracker done ${op}; team tracker link ${found2.ticket} <taskId> changes the link`);
     }
-    return plan([
-      {
-        type: "tracker.synced",
-        v: 1,
-        feature: state.feature,
-        runId: state.runId,
-        actor: "orchestrator",
-        idemKey: `tracker:${state.feature}:${op}`,
-        data: { op, ...task && { task_id: task } }
-      }
-    ]);
+    return plan([syncedEvent(state, events, op, task)]);
   }
 };
 
@@ -11885,19 +11888,7 @@ var trackerLink = {
     if (state.links[no] === task) {
       return plan([]);
     }
-    const op = `link:${no}`;
-    const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
-    return plan([
-      {
-        type: "tracker.synced",
-        v: 1,
-        feature: state.feature,
-        runId: state.runId,
-        actor: "orchestrator",
-        idemKey: `tracker:${state.feature}:${op}${before > 0 ? `:${String(before)}` : ""}`,
-        data: { op, task_id: task }
-      }
-    ]);
+    return plan([syncedEvent(state, events, `link:${no}`, task)]);
   }
 };
 

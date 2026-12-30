@@ -87,7 +87,11 @@ function toConfig(source: unknown, listed: readonly string[]): ProjectConfig {
 function trackerConfig(value: unknown): TrackerConfig | undefined {
   const { type, write, project, create } = mapping(value, 'tracker');
   const kind = text(type, 'tracker.type');
-  if (!flag(write, 'tracker.write') || kind !== 'jizen') {
+  const writes = flag(write, 'tracker.write');
+  if (writes && kind === undefined) {
+    throw new Error('tracker.type: missing');
+  }
+  if (!writes || kind !== 'jizen') {
     return;
   }
   const id = text(project, 'tracker.project');

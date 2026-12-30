@@ -1,5 +1,6 @@
 // The tracker writes a Run owes: what its events call for, minus what is recorded as made. `team` never calls the tracker.
 import type { TrackerConfig } from './config.ts';
+import type { NewEvent, TeamEvent } from './events.ts';
 import type { RunState } from './state.ts';
 
 export type TrackerOp = {
@@ -16,6 +17,13 @@ export type TrackerOp = {
 function createOp(ticket: string, projectId: string, file: string): TrackerOp {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
   return { id: `create:${ticket}`, ticket, tool: 'create_task', args, makesTask: true };
+}
+
+/** An op can be owed again after a link change, so each recording of one is a step of its own. */
+export function syncedEvent({ feature, runId }: RunState, events: readonly TeamEvent[], op: string, task?: string): NewEvent {
+  const before = events.filter(({ type, data }) => type === 'tracker.synced' && data.op === op).length;
+  const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ''}`;
+  return { type: 'tracker.synced', v: 1, feature, runId, actor: 'orchestrator', idemKey, data: { op, ...(task && { task_id: task }) } };
 }
 
 /** Planned ticket paths are relative to `mainCheckout`. */

@@ -178,6 +178,7 @@ void test('a malformed file is an error with its path and key', async () => {
     ['policies: {gate-open-once: maybe}', /policies\.gate-open-once: expected one of warn, deny, off/],
     ['hooks: {run.done: [pr.draft]}', /hooks\.run\.done: unknown, expected one of run\.started/],
     ['tracker: jizen', /tracker: expected a mapping/],
+    ['tracker: {write: true, project: p, create: true}', /tracker\.type: missing/],
     ['tracker: {type: 3}', /tracker\.type: expected a non-empty string/],
     ['tracker: {type: jizen, write: "yes"}', /tracker\.write: expected true or false/],
     ['tracker: {type: jizen, write: true, create: 1}', /tracker\.create: expected true or false/],
