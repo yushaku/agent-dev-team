@@ -427,11 +427,23 @@ const initCommand = buildCommand<InitFlags, [string], AppContext>({
         brief: 'Short title of what the feature delivers, one line, at most 72 characters; Orca shows it as the Run title',
       },
       branch: { kind: 'parsed', parse: String, brief: 'Feature branch (default: feat/<feature>); reused when it exists', optional: true },
-      base: { kind: 'parsed', parse: String, brief: 'Branch a new feature branch starts from (default: main)', optional: true },
+      base: {
+        kind: 'parsed',
+        parse: String,
+        brief:
+          'Where a new feature branch starts: a branch, or an exact start such as origin/main or a commit (default: branches.base of the config, else main)',
+        optional: true,
+      },
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'Feature slug, e.g. csv-export', parse: String, placeholder: 'feature' }] },
   },
-  docs: { brief: 'Start a feature: its branch and Orca Run. Again: no change' },
+  docs: {
+    brief: 'Start a feature: its branch and Orca Run. Again: no change',
+    fullDescription:
+      'Start a feature: its branch and Orca Run. Again: no change. A new feature branch starts from the base branch as origin has it now, ' +
+      'or from the local one when that is ahead or origin lacks it. Refused when origin cannot be reached or the two have diverged: ' +
+      'then --base names the exact start.',
+  },
 });
 
 const app = buildApplication(

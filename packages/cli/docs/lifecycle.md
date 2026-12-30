@@ -60,7 +60,7 @@ Khi Run còn nợ lệnh ghi tracker (`team tracker pending`), danh sách có th
 
 | Lệnh | Event ghi | Ghi chú |
 |---|---|---|
-| `team init <feature> --objective` | `run.started` | tạo branch `feat/<feature>` từ `base` (dùng lại nếu đã có) và Orca Run; chạy lại không đổi gì. Không tạo worktree: worker nhận worktree riêng khi dispatch |
+| `team init <feature> --objective` | `run.started` | tạo branch `feat/<feature>` từ `base` mới nhất của origin, hoặc bản local khi nó đi trước (dùng lại nếu đã có) và Orca Run; chạy lại không đổi gì. Không tạo worktree: worker nhận worktree riêng khi dispatch |
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
 | `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file, từ chối file không tồn tại |

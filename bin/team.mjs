@@ -7851,6 +7851,53 @@ async function exec(bin, args, cwd, input) {
 }
 
 // adapters/git-cli.ts
+async function originHas(cwd, branch) {
+  try {
+    await exec("git", ["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`], cwd);
+    return true;
+  } catch (error) {
+    if (error.code === 2) {
+      return false;
+    }
+    throw error;
+  }
+}
+async function fetched(cwd, branch) {
+  const ref = `refs/remotes/origin/${branch}`;
+  try {
+    if (!await originHas(cwd, branch)) {
+      return;
+    }
+    await exec("git", ["fetch", "--quiet", "origin", `+refs/heads/${branch}:${ref}`], cwd);
+  } catch (error) {
+    const why = error.message.trim().replaceAll(/\s+/g, " ");
+    throw new Error(`cannot fetch ${branch} from origin: ${why}
+  fix: rerun when origin answers, or start from what is here with --base origin/${branch}`, {
+      cause: error
+    });
+  }
+  return gitCli.commit(cwd, ref);
+}
+async function startOf(cwd, base) {
+  const local = await gitCli.commit(cwd, `refs/heads/${base}`);
+  const other = local ? void 0 : await gitCli.commit(cwd, base);
+  if (other) {
+    return other;
+  }
+  const remotes = await exec("git", ["remote"], cwd);
+  const remote = remotes.split("\n").includes("origin") ? await fetched(cwd, base) : void 0;
+  if (!remote) {
+    return local ?? base;
+  }
+  if (!local || await gitCli.isAncestor(cwd, local, remote)) {
+    return remote;
+  }
+  if (await gitCli.isAncestor(cwd, remote, local)) {
+    return local;
+  }
+  throw new Error(`${base} and origin/${base} have diverged
+  fix: name the start: --base origin/${base}, or --base ${local} for the local one`);
+}
 var gitCli = {
   commonDir: async (cwd) => resolve(cwd, await exec("git", ["rev-parse", "--git-common-dir"], cwd)),
   worktree: (cwd) => exec("git", ["rev-parse", "--show-toplevel"], cwd),
@@ -7865,7 +7912,7 @@ var gitCli = {
   async ensureBranch(cwd, branch, base) {
     const found2 = await exec("git", ["branch", "--list", branch], cwd);
     if (!found2) {
-      await exec("git", ["branch", branch, base], cwd);
+      await exec("git", ["branch", "--no-track", branch, await startOf(cwd, base)], cwd);
     }
   },
   async findBranch(cwd, branch) {
@@ -13289,11 +13336,19 @@ var initCommand = buildCommand({
         brief: "Short title of what the feature delivers, one line, at most 72 characters; Orca shows it as the Run title"
       },
       branch: { kind: "parsed", parse: String, brief: "Feature branch (default: feat/<feature>); reused when it exists", optional: true },
-      base: { kind: "parsed", parse: String, brief: "Branch a new feature branch starts from (default: main)", optional: true }
+      base: {
+        kind: "parsed",
+        parse: String,
+        brief: "Where a new feature branch starts: a branch, or an exact start such as origin/main or a commit (default: branches.base of the config, else main)",
+        optional: true
+      }
     },
     positional: { kind: "tuple", parameters: [{ brief: "Feature slug, e.g. csv-export", parse: String, placeholder: "feature" }] }
   },
-  docs: { brief: "Start a feature: its branch and Orca Run. Again: no change" }
+  docs: {
+    brief: "Start a feature: its branch and Orca Run. Again: no change",
+    fullDescription: "Start a feature: its branch and Orca Run. Again: no change. A new feature branch starts from the base branch as origin has it now, or from the local one when that is ahead or origin lacks it. Refused when origin cannot be reached or the two have diverged: then --base names the exact start."
+  }
 });
 var app = buildApplication(
   buildRouteMap({
