@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { onFeature, type Team } from './on-feature.ts';
 
 const inProgress = 'status:01:in_progress';
+const dispatched = 'task.dispatched' as const;
 const creating = { config: { tracker: { createIn: 'proj_1' } } };
 const linking = { config: { tracker: {} } };
 
@@ -20,7 +21,7 @@ const plan = ({ record }: Team) =>
 
 const dispatch = ({ record }: Team) =>
   record({
-    type: 'task.dispatched',
+    type: dispatched,
     data: { ticket: '01', role: 'builder', round: 1, attempt: 1, orca_task_id: 'task_1', dispatch_id: 'd_1', catalog: 'c', workspace: '/w' },
   });
 
@@ -173,7 +174,7 @@ async function reported({ record }: Team, role: string, verdict: string, extra: 
   const id = `task_${String((await record()).length)}`;
   const { round = 1, ...named } = extra;
   const events = await record(
-    { type: 'task.dispatched', data: { ticket: '01', role, round, attempt: 1, orca_task_id: id, dispatch_id: `d_${id}`, catalog: 'c', workspace: '/w' } },
+    { type: dispatched, data: { ticket: '01', role, round, attempt: 1, orca_task_id: id, dispatch_id: `d_${id}`, catalog: 'c', workspace: '/w' } },
     { type: 'report.submitted', data: { orca_task_id: id, verdict, report_path: '/w/r.md', ...named } },
   );
   return `comment:${String(events.at(-1)?.seq)}`;
@@ -216,4 +217,40 @@ void test('a comment waits until the ticket has a task', () =>
     assert.deepEqual(await comments(run), []);
     await run.team('tracker', 'link', '01', 'T1');
     assert.deepEqual(await comments(run), [op]);
+  }, linking));
+
+void test('a late report of a replaced attempt is a comment too, and leaves the replacement in charge', () =>
+  onFeature(async (run) => {
+    await plan(run);
+    await run.team('tracker', 'link', '01', 'T1');
+    const attempt = (n: number) => ({
+      type: dispatched,
+      data: {
+        ticket: '01',
+        role: 'reviewer',
+        round: 1,
+        attempt: n,
+        orca_task_id: `task_${String(n)}`,
+        dispatch_id: `d_${String(n)}`,
+        catalog: 'c',
+        workspace: '/w',
+      },
+    });
+    const report = { type: 'report.submitted' as const, data: { orca_task_id: 'task_1', verdict: 'changes requested', report_path: '/w/r.md' } };
+    const events = await run.record(attempt(1), attempt(2), report);
+    assert.deepEqual(await comments(run), [`comment:${String(events.at(-1)?.seq)}`]);
+    assert.match((await run.team('tracker', 'pending')).out, /"text":"reviewer r1: changes requested"/);
+    assert.match((await run.team('status')).out, /: reviewing\n/);
+  }, linking));
+
+void test('a comment of a ticket a later plan dropped stays owed, and is acknowledged once', () =>
+  onFeature(async (run) => {
+    await plan(run);
+    await run.team('tracker', 'link', '01', 'T1');
+    const op = await reported(run, 'reviewer', 'pass');
+    await run.record({ type: 'tickets.planned', data: { tickets: [{ no: 2, slug: 'ui', path: 't/02-ui.md', blocked_by: [] }] } });
+    assert.deepEqual(await comments(run), [op]);
+    assert.equal((await run.team('tracker', 'done', op)).code, 0);
+    assert.deepEqual(await comments(run), []);
+    assert.equal((await run.team('tracker', 'done', op)).code, 1);
   }, linking));

@@ -282,6 +282,8 @@ var noFacts = (feature, checkRoles2) => ({
   links: {},
   synced: [],
   reports: [],
+  dispatches: {},
+  submissions: [],
   overrides: []
 });
 function untilClosed(events) {
@@ -343,10 +345,12 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round };
+      const dispatches2 = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
+      return { ...facts, workspaces, lastTicketIn, dispatches: dispatches2, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
-      return withReport(facts, event);
+      return withReport(withSubmission(facts, event), event);
     }
     case "ticket.integrated": {
       const no = field(event, "ticket");
@@ -403,6 +407,14 @@ function dispatched(tickets, event) {
   };
   return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
 }
+function withSubmission(facts, event) {
+  const id = field(event, "orca_task_id");
+  if (!Object.hasOwn(facts.dispatches, id)) {
+    return facts;
+  }
+  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  return { ...facts, submissions: [...facts.submissions, submission] };
+}
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
   if (!ticket?.taskOut) {
@@ -426,10 +438,7 @@ function withReport(facts, event) {
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
-    reports: [
-      ...facts.reports,
-      { ...report, seq: event.seq, ticket: ticket.no, round: ticket.round, path: field(event, "report_path"), commit: field(event, "commit") }
-    ]
+    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
   };
 }
 var builder = "builder";

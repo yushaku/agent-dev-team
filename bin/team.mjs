@@ -10627,6 +10627,8 @@ var noFacts = (feature, checkRoles2) => ({
   links: {},
   synced: [],
   reports: [],
+  dispatches: {},
+  submissions: [],
   overrides: []
 });
 function taskOf(events, step) {
@@ -10674,10 +10676,12 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round };
+      const dispatches = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
+      return { ...facts, workspaces, lastTicketIn, dispatches, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
-      return withReport(facts, event);
+      return withReport(withSubmission(facts, event), event);
     }
     case "ticket.integrated": {
       const no = field(event, "ticket");
@@ -10734,6 +10738,14 @@ function dispatched(tickets, event) {
   };
   return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
 }
+function withSubmission(facts, event) {
+  const id = field(event, "orca_task_id");
+  if (!Object.hasOwn(facts.dispatches, id)) {
+    return facts;
+  }
+  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  return { ...facts, submissions: [...facts.submissions, submission] };
+}
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
   if (!ticket?.taskOut) {
@@ -10757,10 +10769,7 @@ function withReport(facts, event) {
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
-    reports: [
-      ...facts.reports,
-      { ...report, seq: event.seq, ticket: ticket.no, round: ticket.round, path: field(event, "report_path"), commit: field(event, "commit") }
-    ]
+    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
   };
 }
 var builder = "builder";
@@ -10993,7 +11002,8 @@ function trackerOps(state, tracker, mainCheckout) {
   if (!tracker || state.closed) {
     return [];
   }
-  return state.tickets.flatMap(({ no }) => {
+  const comments = state.submissions.filter(({ ticket, role, verdict }) => Object.hasOwn(state.links, ticket) && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((submission) => commentOp(state.links[submission.ticket], submission));
+  const planned2 = state.tickets.flatMap(({ no }) => {
     if (!Object.hasOwn(state.links, no)) {
       const path = state.paths[no];
       return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith("/") ? path : `${mainCheckout}/${path}`)] : [];
@@ -11001,10 +11011,9 @@ function trackerOps(state, tracker, mainCheckout) {
     const taskId = state.links[no];
     const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
     const status3 = Object.hasOwn(state.integrations, no) ? "awaiting_review" : started;
-    const statusOps = status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
-    const comments = state.reports.filter(({ ticket, role, verdict }) => ticket === no && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((report) => commentOp(taskId, report));
-    return [...statusOps, ...comments].filter(({ id }) => !state.synced.includes(id));
+    return status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
   });
+  return [...planned2, ...comments].filter(({ id }) => !state.synced.includes(id));
 }
 
 // domain/next.ts

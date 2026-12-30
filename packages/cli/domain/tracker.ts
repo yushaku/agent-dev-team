@@ -1,7 +1,7 @@
 // The tracker writes a Run owes: what its events call for, minus what is recorded as made. `team` never calls the tracker.
 import type { TrackerConfig } from './config.ts';
 import type { NewEvent, TeamEvent } from './events.ts';
-import { changesRequested, type Report, type RunState } from './state.ts';
+import { changesRequested, type RunState, type Submission } from './state.ts';
 
 export type TrackerOp = {
   /** Deterministic: what `team tracker done` takes and `tracker.synced` records. */
@@ -20,7 +20,7 @@ function createOp(ticket: string, projectId: string, file: string): TrackerOp {
 }
 
 /** The report's path is local to the machine: it stays out. */
-function commentOp(taskId: string, { seq, ticket, role, round, verdict, commit }: Report): TrackerOp {
+function commentOp(taskId: string, { seq, ticket, role, round, verdict, commit }: Submission): TrackerOp {
   const text = `${role} r${String(round)}: ${verdict}${commit && ` · commit ${commit.slice(0, 7)}`}`;
   return { id: `comment:${String(seq)}`, ticket, tool: 'add_task_comment', args: { taskId, text } };
 }
@@ -40,7 +40,11 @@ export function trackerOps(state: RunState, tracker: TrackerConfig | undefined, 
   if (!tracker || state.closed) {
     return [];
   }
-  return state.tickets.flatMap(({ no }): TrackerOp[] => {
+  // Not by the plan: a verdict given stays owed when a later plan drops its ticket.
+  const comments = state.submissions
+    .filter(({ ticket, role, verdict }) => Object.hasOwn(state.links, ticket) && state.checkRoles.includes(role) && finalVerdicts.has(verdict))
+    .map((submission) => commentOp(state.links[submission.ticket], submission));
+  const planned = state.tickets.flatMap(({ no }): TrackerOp[] => {
     if (!Object.hasOwn(state.links, no)) {
       const path = state.paths[no];
       return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith('/') ? path : `${mainCheckout}/${path}`)] : [];
@@ -49,10 +53,7 @@ export function trackerOps(state: RunState, tracker: TrackerConfig | undefined, 
     // Only the latest: Jizen would lose an earlier one at once.
     const started = Object.hasOwn(state.workspaces, no) ? 'in_progress' : undefined;
     const status = Object.hasOwn(state.integrations, no) ? 'awaiting_review' : started;
-    const statusOps: TrackerOp[] = status ? [{ id: `status:${no}:${status}`, ticket: no, tool: 'update_task', args: { taskId, status } }] : [];
-    const comments = state.reports
-      .filter(({ ticket, role, verdict }) => ticket === no && state.checkRoles.includes(role) && finalVerdicts.has(verdict))
-      .map((report) => commentOp(taskId, report));
-    return [...statusOps, ...comments].filter(({ id }) => !state.synced.includes(id));
+    return status ? [{ id: `status:${no}:${status}`, ticket: no, tool: 'update_task', args: { taskId, status } }] : [];
   });
+  return [...planned, ...comments].filter(({ id }) => !state.synced.includes(id));
 }
