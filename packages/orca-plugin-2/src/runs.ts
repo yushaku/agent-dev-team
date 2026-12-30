@@ -1,15 +1,14 @@
 // Turns each project's Run events into Runs, Tickets and dispatch bars. Run facts are the events, read with the
 // CLI's own domain; spans (packages/telemetry's contract, its README) only add who ran a dispatch.
-import { checkRoles, reviewedRole, type ProjectConfig } from 'team-cli/domain/config';
 import { field, type TeamEvent } from 'team-cli/domain/events';
 import { gateWaits, ticketHistory, ticketNo, untilClosed } from 'team-cli/domain/state';
 import type { Span } from 'telemetry';
-import type { Bar, Dispatch, Gate, ProjectTotals, RunDetail, RunKey, RunSummary, Ticket, Totals } from './protocol.ts';
+import type { Bar, Dispatch, Gate, ProjectFailure, ProjectTotals, RunDetail, RunKey, RunSummary, Ticket, Totals } from './protocol.ts';
 
-/** A checkout the telemetry store names, with its config and exported events. */
+/** A checkout the telemetry store names, with its exported events and which of its roles review. */
 export interface Project {
   path: string;
-  config: ProjectConfig;
+  reviewRoles: readonly string[];
   events: TeamEvent[];
 }
 
@@ -48,8 +47,8 @@ function said(spans: Span[], name: string): string | null {
   return null;
 }
 
-function kindOf(config: ProjectConfig, role: string, round: number): Dispatch['kind'] {
-  if (reviewedRole(config, role) !== undefined) {
+function kindOf(reviewRoles: readonly string[], role: string, round: number): Dispatch['kind'] {
+  if (reviewRoles.includes(role)) {
     return 'review';
   }
   return round > 1 ? 'fix' : 'build';
@@ -59,13 +58,13 @@ const reportOf = (events: TeamEvent[], dispatched: TeamEvent): TeamEvent | undef
   events.find((other) => other.type === 'report.submitted' && field(other, 'orca_task_id') === field(dispatched, 'orca_task_id'));
 
 interface Source {
-  config: ProjectConfig;
+  reviewRoles: readonly string[];
   spans: Span[];
   now: number;
 }
 
 /** Each runs until its own report or the Run's close: a later attempt does not stop an earlier worker. */
-function dispatches(events: TeamEvent[], closed: TeamEvent | undefined, { config, spans, now }: Source): Work[] {
+function dispatches(events: TeamEvent[], closed: TeamEvent | undefined, { reviewRoles, spans, now }: Source): Work[] {
   return events
     .filter((event) => event.type === 'task.dispatched')
     .map((event) => {
@@ -77,7 +76,7 @@ function dispatches(events: TeamEvent[], closed: TeamEvent | undefined, { config
       return {
         ...barOf(event, end, now),
         ticket: ticketNo(field(event, 'ticket')),
-        kind: kindOf(config, role, round),
+        kind: kindOf(reviewRoles, role, round),
         role,
         round,
         attempt: Number(event.data['attempt']),
@@ -104,11 +103,11 @@ interface Run {
 
 /** `events` are one Run's, `started` its `run.started`. */
 function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: Source): Run {
-  const { config, now } = source;
+  const { reviewRoles, now } = source;
   const { feature, runId } = started;
   const closed = events.find((event) => event.type === 'run.closed');
   const work = dispatches(events, closed, source);
-  const tickets = ticketHistory(events, checkRoles(config)).map(({ no, round }) => {
+  const tickets = ticketHistory(events, reviewRoles).map(({ no, round }) => {
     const own = work.filter((w) => w.ticket === no);
     return {
       ticket: no,
@@ -128,8 +127,8 @@ function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: So
   return { summary, tickets, gates };
 }
 
-function runsOf({ path, config, events }: Project, spans: StoredSpan[], now: number): Run[] {
-  const source = { config, spans: spans.filter((span) => projectOf(span) === path), now };
+function runsOf({ path, reviewRoles, events }: Project, spans: StoredSpan[], now: number): Run[] {
+  const source = { reviewRoles, spans: spans.filter((span) => projectOf(span) === path), now };
   return events
     .filter((event) => event.type === 'run.started')
     .map((started) => {
@@ -138,9 +137,24 @@ function runsOf({ path, config, events }: Project, spans: StoredSpan[], now: num
     });
 }
 
-export function runList(projects: Project[], spans: StoredSpan[], now: number): { runs: RunSummary[]; projects: ProjectTotals[] } {
-  const found = projects.map((project) => ({ path: project.path, runs: runsOf(project, spans, now) })).filter(({ runs }) => runs.length > 0);
+/** Summaries need no span. A project whose records cannot be read or folded is named, and hides no other. */
+export function runList(
+  paths: string[],
+  read: (path: string) => Project,
+  now: number,
+): { runs: RunSummary[]; projects: ProjectTotals[]; failed: ProjectFailure[] } {
+  const failed: ProjectFailure[] = [];
+  const found = paths.flatMap((path) => {
+    try {
+      const runs = runsOf(read(path), [], now);
+      return runs.length > 0 ? [{ path, runs }] : [];
+    } catch (error) {
+      failed.push({ project: path, error: String(error) });
+      return [];
+    }
+  });
   return {
+    failed,
     runs: found
       .flatMap(({ runs }) => runs.map((run) => run.summary))
       .sort((a, b) => b.startMs - a.startMs)

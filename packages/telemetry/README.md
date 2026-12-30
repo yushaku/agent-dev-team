@@ -4,7 +4,7 @@ The SQLite store the `team` CLI writes and the Orca plugin reads, one file per m
 
 - `appendTelemetry(path, batch)` writes a whole batch or nothing and returns the error: telemetry never fails a command.
 - `readSpans`, `readLogs`, `readMetricPoints` take a time range and the team facts; they throw on a database they cannot read.
-- `exportEvents`, `exportedSeq(path, project)`, `readEvents(path, { project?, feature?, runId? })` carry the `team` CLI's events (below).
+- `exportEvents`, `exportedSeq(path, project)`, `eventProjects(path)`, `readEvents(path, { project?, feature?, runId? })` carry the `team` CLI's events (below).
 
 Times are `bigint` nanoseconds since the Unix epoch (`BigInt(Date.now()) * 1_000_000n`); they are not JSON-serializable.
 
@@ -65,6 +65,9 @@ Each event in a project's event store is one log record: body the event type, se
 | `team.event.actor` | string | orchestrator, worker or po |
 | `team.event.at` | string | ISO 8601 |
 | `team.event.data` | string | the event's `data` as JSON |
+| `team.review_roles` | string[] | the roles that review by the project's config at the export, in config order; absent when the export had no readable config |
+
+`team.review_roles` is not part of the event. A reader takes a project's newest record that has it for all of that project's events, and `["reviewer"]` (the CLI's default config) when none has it. A config change shows once the next event is recorded.
 
 ## Metrics
 

@@ -7726,6 +7726,7 @@ var appendEventLogs = (path, resource, logs) => transact(path, (db) => {
 });
 
 // ../telemetry/src/events.ts
+var REVIEW_ROLES = "team.review_roles";
 function exportedSeq(path, project) {
   if (!existsSync(path)) {
     return 0;
@@ -7738,7 +7739,7 @@ function exportedSeq(path, project) {
     db.close();
   }
 }
-function exportEvents(path, resource, project, events) {
+function exportEvents(path, resource, project, events, reviewRoles) {
   const records = events.map(({ seq, feature, runId, type, v, actor, data, at, traceId }) => ({
     ...traceId !== void 0 && { traceId },
     timeNs: BigInt(Date.parse(at)) * 1000000n,
@@ -7753,7 +7754,8 @@ function exportEvents(path, resource, project, events) {
       "team.event.v": v,
       "team.event.actor": actor,
       "team.event.at": at,
-      "team.event.data": JSON.stringify(data)
+      "team.event.data": JSON.stringify(data),
+      ...reviewRoles && { [REVIEW_ROLES]: [...reviewRoles] }
     }
   }));
   return appendEventLogs(path, { ...resource, "team.project": project }, records);
@@ -8276,11 +8278,11 @@ function sqliteTelemetry(path, resource) {
       current?.links.push({ traceId, spanId: rootSpanId(traceId) });
     },
     traceId: () => current?.traceId ?? "",
-    export(project, after) {
+    export(project, after, reviewRoles) {
       try {
         const events = after(exportedSeq(path, project));
         if (events.length > 0) {
-          exportEvents(path, resource, project, events);
+          exportEvents(path, resource, project, events, reviewRoles);
         }
       } catch {
       }
@@ -11759,6 +11761,7 @@ async function catchUp(deps2) {
   try {
     const { storePath } = await resolvePlace(deps2);
     if (await deps2.isFile(storePath)) {
+      await deps2.config.load(dirname4(dirname4(storePath))).catch(() => void 0);
       deps2.openStore(storePath).close();
     }
   } catch {
@@ -11766,18 +11769,27 @@ async function catchUp(deps2) {
 }
 function instrumented(deps2) {
   const { telemetry } = deps2;
+  const reviewRoles = /* @__PURE__ */ new Map();
   return {
     ...deps2,
     git: spanned(telemetry, "git", deps2.git),
     orca: spanned(telemetry, "orca", deps2.orca),
     hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
+    config: {
+      load: async (mainCheckout) => {
+        const config = await deps2.config.load(mainCheckout);
+        reviewRoles.set(mainCheckout, checkRoles(config));
+        return config;
+      }
+    },
     openStore(path) {
       const store = deps2.openStore(path);
       return {
         ...store,
         append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
         close: () => {
-          telemetry.export(dirname4(dirname4(path)), (seq) => store.readAfter(seq));
+          const project = dirname4(dirname4(path));
+          telemetry.export(project, (seq) => store.readAfter(seq), reviewRoles.get(project));
           store.close();
         }
       };

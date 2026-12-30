@@ -4,7 +4,6 @@
   "description": "The `team` CLI. bin/team runs the bundle bin/team.mjs with Node 24; no node_modules at run time.",
   "type": "module",
   "exports": {
-    "./adapters/*": "./adapters/*.ts",
     "./domain/*": "./domain/*.ts"
   },
   "scripts": {

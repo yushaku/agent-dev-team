@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { readEvents, readLogs } from 'telemetry';
 import { sqliteTelemetry } from '../adapters/telemetry-sqlite.ts';
+import { defaultConfig } from '../domain/config.ts';
 import { onFeature, type Team } from './on-feature.ts';
 
 async function inTemp(work: (dir: string) => Promise<void>): Promise<void> {
@@ -41,6 +42,7 @@ void test('a command exports the events it recorded, in the shape domain reads',
             data,
             at,
             ...(traceId !== undefined && { traceId }),
+            reviewRoles: ['reviewer'],
           })),
         );
         const last = readLogs(db).findLast(({ attributes }) => 'team.event.seq' in attributes);
@@ -93,6 +95,25 @@ void test('a command refused before it opens the store still catches up, and sta
         assert.deepEqual(seqs(db, dir), [1]);
       },
       { telemetry: sqliteTelemetry(db, {}) },
+    );
+  }));
+
+void test('each record says which roles review by the project config', () =>
+  inTemp(async (home) => {
+    const db = join(home, storeFile);
+    const roles = { ...defaultConfig.roles, qc: { tier: 'fast' as const, skill: 'qc', reviews: 'builder' } };
+    await onFeature(
+      async ({ dir, team }) => {
+        await gate(team);
+        assert.deepEqual(
+          readEvents(db, { project: dir }).map(({ reviewRoles }) => reviewRoles),
+          [
+            ['reviewer', 'qc'],
+            ['reviewer', 'qc'],
+          ],
+        );
+      },
+      { config: { roles }, telemetry: sqliteTelemetry(db, {}) },
     );
   }));
 

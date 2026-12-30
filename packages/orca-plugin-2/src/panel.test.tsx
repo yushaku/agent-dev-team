@@ -1,8 +1,17 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'node:test';
-import { afterEach, assert, mockHost, mount, test } from 'orca/testing';
+import { afterEach, assert, mockHost, mount, mountWorker, test } from 'orca/testing';
+import { exportEvents, telemetryDbPath, type StoredEvent } from 'telemetry';
 import { detail, older, projects, run } from './fixtures.ts';
 import * as panel from './panel.tsx';
 import type { RunDetail, RunKey, RunSummary } from './protocol.ts';
+import type * as Source from './worker.ts';
+
+// The built worker, which the manifest runs.
+const bundle: string = '../dist/worker.js';
+const main = (await import(bundle)) as typeof Source;
 
 type View = Awaited<ReturnType<typeof mount>>;
 
@@ -140,4 +149,58 @@ test('updates without a reload: every 5 s while visible and when the worker says
   assert.equal(store.asked.length, before + 1);
   done(view);
   mock.timers.reset();
+});
+
+test('exported events reach the screen through the worker: a closed Run, its fix round and a reopened gate', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'plugin2-panel-'));
+  process.env['AGENT_TELEMETRY_HOME'] = home;
+  const at = (minute: number) => Date.UTC(2026, 0, 1) + minute * 60_000;
+  const task = (orca_task_id: string, role: string, round: number) => ({ ticket: '01', role, round, attempt: 1, orca_task_id });
+  const steps: [number, string, StoredEvent['data']][] = [
+    [0, 'run.started', {}],
+    [1, 'tickets.planned', { tickets: [{ no: 1 }] }],
+    [2, 'task.dispatched', task('t1', 'builder', 1)],
+    [6, 'report.submitted', { orca_task_id: 't1', verdict: 'implemented' }],
+    [7, 'task.dispatched', task('t2', 'reviewer', 1)],
+    [9, 'report.submitted', { orca_task_id: 't2', verdict: 'pass' }],
+    [10, 'gate.opened', { gate: 'gate2' }],
+    [12, 'gate.resolved', { gate: 'gate2', approved: false }],
+    [13, 'task.dispatched', task('t3', 'builder', 2)],
+    [17, 'report.submitted', { orca_task_id: 't3', verdict: 'implemented' }],
+    [20, 'gate.opened', { gate: 'gate2' }],
+    [25, 'gate.resolved', { gate: 'gate2', approved: true }],
+    [30, 'run.closed', {}],
+  ];
+  const events = steps.map(
+    ([minute, type, data], index): StoredEvent => ({
+      seq: index + 1,
+      type,
+      v: 1,
+      feature: 'f',
+      runId: 'run-1',
+      actor: 'orchestrator',
+      data,
+      at: new Date(at(minute)).toISOString(),
+    }),
+  );
+  assert.deepEqual(exportEvents(telemetryDbPath(process.env), {}, '/work/shop', events), { ok: true });
+  const worker = await mountWorker(main);
+  const host = mockHost({
+    requests: {
+      'telemetry.runs': () => worker.request<string>('telemetry.runs') as Promise<{ runs: RunSummary[]; projects: typeof projects; failed: [] }>,
+      'telemetry.run': (key: RunKey) => worker.request<string>('telemetry.run', { ...key }) as Promise<RunDetail | null>,
+    },
+  });
+  mounted = await mount(panel, { host });
+  const view = mounted;
+  await view.settled();
+  const facts = view.find({ label: 'Run totals' })?.props['items'] as { label: string; value: string }[];
+  assert.equal(facts.find(({ label }) => label === 'State')?.value, 'closed');
+  assert.ok(line(view, /^01 ?1 fix round, 3 attempts$/));
+  assert.equal(text(view, 'bar:01:builder:2:1'), 'F2');
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(at(10))}` }));
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(at(20))}` }));
+  done(view);
+  await worker.deactivate();
+  rmSync(home, { recursive: true, force: true });
 });

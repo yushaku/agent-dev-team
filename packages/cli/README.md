@@ -15,7 +15,7 @@
 
 `eslint.config.mjs` enforces the table, and keeps `domain` and `usecases` free of `node:*` and `process`. A use case never imports another use case.
 
-`packages/orca-plugin-2` imports `domain/` and `adapters/config-file` through the package's `exports`: after changing what it imports, `pnpm --dir packages/orca-plugin-2 bundle`.
+`packages/orca-plugin-2` imports `domain/` through the package's `exports`: after changing what it imports, `pnpm --dir packages/orca-plugin-2 bundle`.
 
 ## Rules the design rests on
 

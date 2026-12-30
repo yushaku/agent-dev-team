@@ -30,7 +30,8 @@ export interface Telemetry {
   traceId(): string;
   /**
    * Writes each event of a project's store that is not in telemetry yet, at once; `after` gives those above a seq.
+   * `reviewRoles`, when the project's config was read, go on each record written.
    * Never throws: what is not written now is written by a later command.
    */
-  export(project: string, after: (seq: number) => readonly TeamEvent[]): void;
+  export(project: string, after: (seq: number) => readonly TeamEvent[], reviewRoles?: readonly string[]): void;
 }

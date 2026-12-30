@@ -50,17 +50,13 @@ function span(project: string, attributes: Span['attributes'], extra: Partial<Sp
 }
 
 /** A worker over a telemetry store holding `steps` as a project's exported events, and `spans`; it is minute 60. */
-async function over(steps: Step[], spans: (project: string) => Span[] = () => [], config = '') {
+async function over(steps: Step[], spans: (project: string) => Span[] = () => [], reviewRoles?: string[]) {
   const home = mkdtempSync(join(tmpdir(), 'plugin2-'));
   const project = join(home, 'repo');
   process.env['AGENT_TELEMETRY_HOME'] = home;
-  if (config) {
-    mkdirSync(join(project, '.team'), { recursive: true });
-    writeFileSync(join(project, '.team', 'config.yaml'), config);
-  }
   mock.timers.enable({ apis: ['Date'], now: AT });
   let seq = 0;
-  const record = (more: Step[], runId = 'run-1', feature = 'f', of = project) => {
+  const record = (more: Step[], runId = 'run-1', feature = 'f', of = project, roles = reviewRoles) => {
     const events: StoredEvent[] = more.map(([at, type, data, traceId]) => ({
       seq: ++seq,
       type,
@@ -72,7 +68,7 @@ async function over(steps: Step[], spans: (project: string) => Span[] = () => []
       at: new Date(minute(at)).toISOString(),
       ...(traceId && { traceId }),
     }));
-    assert.deepEqual(exportEvents(telemetryDbPath(process.env), { 'service.name': 'team-cli' }, of, events), { ok: true });
+    assert.deepEqual(exportEvents(telemetryDbPath(process.env), { 'service.name': 'team-cli' }, of, events, roles), { ok: true });
   };
   record(steps);
   mock.timers.setTime(minute(60));
@@ -176,7 +172,7 @@ void test('an earlier attempt stays open until its own late report', async () =>
   await store.close();
 });
 
-void test('a role the config says reviews is a review in every round, and adds no fix round of its own', async () => {
+void test('a role the records say reviews is a review in every round; the checkout config is not read', async () => {
   const steps = [
     started,
     planned,
@@ -189,7 +185,9 @@ void test('a role the config says reviews is a review in every round, and adds n
     dispatched(10, 't4', 'qc', 2),
     reported(11, 't4', 'pass'),
   ];
-  const store = await over(steps, undefined, 'models:\n  roles:\n    qc: { tier: work, reviews: builder }\n');
+  const store = await over(steps, undefined, ['reviewer', 'qc']);
+  mkdirSync(join(store.project, '.team'), { recursive: true });
+  writeFileSync(join(store.project, '.team', 'config.yaml'), 'models: 1\n');
   const detail = await store.detail();
   assert.deepEqual(
     detail?.tickets[0]?.dispatches.map((d) => [d.kind, d.round]),
@@ -316,13 +314,32 @@ void test('a planned ticket with no work yet is a ticket with an empty timeline'
   await store.close();
 });
 
-void test('a project that cannot be read is named and hides no other', async () => {
-  const store = await over([started]);
-  const broken = join(store.home, 'broken');
-  mkdirSync(join(broken, '.team'), { recursive: true });
-  writeFileSync(join(broken, '.team', 'config.yaml'), 'models: 1\n');
-  store.record([started], 'run-1', 'f', broken);
-  const { runs, failed } = await store.list();
-  assert.deepEqual([runs.map((run) => run.project), failed.map((f) => f.project)], [[store.project], [broken]]);
+void test('records without review roles fold with reviewer alone; the newest that has them speaks for the project', async () => {
+  const store = await over([started, planned, dispatched(4, 't1', 'reviewer'), dispatched(5, 't2', 'qc')]);
+  const kinds = async () => (await store.detail())?.tickets[0]?.dispatches.map((d) => d.kind);
+  assert.deepEqual(await kinds(), ['review', 'build']);
+  store.record([reported(6, 't2', 'pass')], 'run-1', 'f', store.project, ['reviewer', 'qc']);
+  store.record([reported(7, 't1', 'pass')]);
+  assert.deepEqual(await kinds(), ['review', 'review']);
   await store.close();
 });
+
+for (const [what, data] of [
+  ['decode', '{'],
+  ['fold', 'null'],
+] as const) {
+  void test(`a project whose records fail to ${what} is named and hides no other`, async () => {
+    const store = await over([started]);
+    const broken = join(store.home, 'broken');
+    const record = {
+      timeNs: 1n,
+      severity: 'info' as const,
+      body: 'run.started',
+      attributes: { 'team.project': broken, 'team.event.seq': 1, 'team.event.type': 'run.started', 'team.event.data': data },
+    };
+    assert.deepEqual(appendTelemetry(telemetryDbPath(process.env), { resource: {}, logs: [record] }), { ok: true });
+    const { runs, failed } = await store.list();
+    assert.deepEqual([runs.map((run) => run.project), failed.map((f) => f.project)], [[store.project], [broken]]);
+    await store.close();
+  });
+}
