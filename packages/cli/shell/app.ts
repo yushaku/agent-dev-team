@@ -14,6 +14,9 @@ import { retroAdd, type RetroAddInput } from '../usecases/retro-add.ts';
 import { findingLines, retroList } from '../usecases/retro-list.ts';
 import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
+import { trackerDone } from '../usecases/tracker-done.ts';
+import { trackerLink } from '../usecases/tracker-link.ts';
+import { pendingLines, trackerPending } from '../usecases/tracker-pending.ts';
 import type { Deps } from './deps.ts';
 import { catchUp, instrumented } from './instrument.ts';
 import { complain, refused, rejected } from './observe.ts';
@@ -216,6 +219,63 @@ const inboxTriageCommand = buildCommand<TriageFlags, [string], AppContext>({
   },
 });
 
+const trackerPendingCommand = buildCommand<QueryFlags, [], AppContext>({
+  func(flags) {
+    return reported(this, 'tracker pending', async () => {
+      const ops = await runQuery(this.deps, trackerPending(flags.feature), { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(ops)}\n` : pendingLines(ops));
+      return 0;
+    });
+  },
+  parameters: { flags: queryFlags },
+  docs: {
+    brief: 'The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it',
+    fullDescription:
+      'List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. ' +
+      'A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. ' +
+      'Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated.',
+  },
+});
+
+const trackerDoneCommand = buildCommand<CommandFlags & { readonly task?: string }, [string], AppContext>({
+  func(flags, op) {
+    return reported(this, 'tracker done', () => runCommand(this.deps, trackerDone, { op, task: flags.task }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      task: { kind: 'parsed', parse: String, brief: 'For a create op: the id create_task returned', placeholder: 'id', optional: true },
+    },
+    positional: { kind: 'tuple', parameters: [{ brief: 'An op team tracker pending lists', parse: String, placeholder: 'op' }] },
+  },
+  docs: {
+    brief: 'Record that the call of a pending op was made',
+    fullDescription:
+      'Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, ' +
+      'on a create op without --task, and on --task with any other op.',
+  },
+});
+
+const trackerLinkCommand = buildCommand<CommandFlags, [string, string], AppContext>({
+  func(flags, ticket, task) {
+    return reported(this, 'tracker link', () => runCommand(this.deps, trackerLink, { ticket, task }, options(flags)));
+  },
+  parameters: {
+    flags: commandFlags,
+    positional: {
+      kind: 'tuple',
+      parameters: [
+        { brief: 'Ticket number in the plan, e.g. 01', parse: String, placeholder: 'ticket' },
+        { brief: 'The id of its Jizen task', parse: String, placeholder: 'taskId' },
+      ],
+    },
+  },
+  docs: {
+    brief: 'Tie a ticket to a Jizen task that exists',
+    fullDescription: 'Tie a ticket to an existing Jizen task; the latest link counts. Refused for a ticket that is not in the plan, or an empty task id.',
+  },
+});
+
 const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string }, [string], AppContext>({
   func(flags, gate) {
     return reported(this, 'gate open', () => runCommand(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
@@ -382,6 +442,10 @@ const app = buildApplication(
         routes: { list: inboxListCommand, triage: inboxTriageCommand },
         defaultCommand: 'list',
         docs: { brief: 'Feedback for the team repo' },
+      }),
+      tracker: buildRouteMap({
+        routes: { pending: trackerPendingCommand, done: trackerDoneCommand, link: trackerLinkCommand },
+        docs: { brief: 'Jizen writes the Run owes' },
       }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),
     },

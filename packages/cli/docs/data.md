@@ -84,6 +84,7 @@ Mỗi bước trong chu trình là một type:
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `agent`, `model` (thứ worker được khởi chạy, cho telemetry; event cũ không có), `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason`, `start_commit` (commit của branch feature, đọc trước khi tạo worktree mới của ticket), `follow_up_of` (Dispatch có session nhận bước này; không có khi là worker mới) | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |
 | `report.submitted` | worker: `team submit` | `ticket, role, round, orca_task_id, verdict, report_path` (đường dẫn tuyệt đối), và khi có: `commit` (id đầy đủ) | `report:<orca_task_id>` |
 | `ticket.integrated` | lệnh ghi nào làm ticket đạt (thường là `team submit`), hoặc `team integrate` | `ticket, commit` (đầu branch của feature đã chứa ticket), `head` (commit đã pass của ticket, được merge) | `integrate:<feature>:<ticket>:<số lần đã ghi trước đó>` |
+| `tracker.synced` | `team tracker done`, `team tracker link` | `op` (`create:<ticket>`, `status:<ticket>:<status>`, `link:<ticket>`), và khi có: `task_id` (task Jizen của ticket; lấy cái ghi sau cùng) | `tracker:<feature>:<op>`; đổi link thì thêm `:<số lần link trước đó>` |
 | `policy.overridden` | `--override --because` | `policy, because, command` | — |
 | `retro.finding` | `team retro add` (Run đang mở hoặc đã close) | `scope` (`team` hoặc `project`), `key, problem, evidence, proposal` | `retro:<feature>:<JSON của data>`: ghi lại y hệt thì không tính thêm |
 | `feedback.received` | `team retro add --scope team` từ project khác team repo, ghi vào store của team repo (`$AGENT_TEAM_HOME`), feature `@inbox` (không phải slug, nên không Run nào trùng tên), run `-` | `key, problem, evidence, proposal, source: {project, feature, run_id}` | `feedback:<JSON của data>` |
@@ -102,6 +103,7 @@ Mỗi bước trong chu trình là một type:
 | Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất của ticket; chưa có thì worktree rảnh của ticket trước (đã pass và merge, sạch, không Task đang chạy), fast-forward lên branch feature; không có thì tạo worktree mới từ branch của feature |
 | Review từ commit nào | `start_commit` của ticket; ticket chưa dispatch thì branch của feature; CLI cũ đã dispatch mà không ghi thì spec nói rõ là không biết |
 | Còn worker đang chạy không | Orca |
+| Còn nợ tracker lệnh ghi nào | các event trên trừ đi `tracker.synced`, theo `tracker:` trong config |
 | Ticket đã đạt đã vào branch của feature chưa | `ticket.integrated`; report mới của builder làm nó hết hiệu lực |
 | Merge được không, có conflict không | Git: commit đã pass của ticket (trong `report.submitted`) so với branch trong `run.started` (`merge-tree`) |
 

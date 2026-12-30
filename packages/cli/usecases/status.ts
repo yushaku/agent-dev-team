@@ -17,5 +17,5 @@ export const status = ({ state, tasks, config, delivery }: Snapshot): StatusView
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextSteps(state, config.maxAgents, delivery),
+  next: nextSteps(state, config, delivery),
 });

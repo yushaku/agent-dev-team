@@ -8,6 +8,7 @@ export const eventTypes = [
   'task.dispatched',
   'report.submitted',
   'ticket.integrated',
+  'tracker.synced',
   'policy.overridden',
   'retro.finding',
   'feedback.received',

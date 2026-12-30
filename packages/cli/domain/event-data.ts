@@ -21,6 +21,7 @@ const required: Readonly<Record<EventType, Readonly<Record<string, Kind>>>> = {
   },
   'report.submitted': { orca_task_id: 'string', verdict: 'string', report_path: 'string' },
   'ticket.integrated': { ticket: 'string', commit: 'string', head: 'string' },
+  'tracker.synced': { op: 'string' },
   'policy.overridden': { policy: 'string', because: 'string', command: 'string' },
   'retro.finding': { scope: 'string', key: 'string', problem: 'string', evidence: 'string', proposal: 'string' },
   'feedback.received': { key: 'string', problem: 'string', evidence: 'string', proposal: 'string', source: 'object' },

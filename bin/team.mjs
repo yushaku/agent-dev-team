@@ -7399,6 +7399,7 @@ var eventTypes = [
   "task.dispatched",
   "report.submitted",
   "ticket.integrated",
+  "tracker.synced",
   "policy.overridden",
   "retro.finding",
   "feedback.received",
@@ -7455,6 +7456,7 @@ function toConfig(source, listed) {
     return { ...spec, ...spec.prefer && { prefer: spec.prefer.filter(isEnabled) } };
   };
   const roles = entries(models.roles, "models.roles", role);
+  const tracker = trackerConfig(root.tracker);
   return {
     base: text(mapping(root.branches, "branches").base, "branches.base") ?? defaultConfig.base,
     maxAgents: count(mapping(root.flow, "flow").max_concurrent_agents, "flow.max_concurrent_agents") ?? defaultConfig.maxAgents,
@@ -7466,8 +7468,30 @@ function toConfig(source, listed) {
     roles: { ...roles, ...defaultConfig.roles, ...roles },
     ...listed.length > 0 && { roleOrder: [.../* @__PURE__ */ new Set([...listed, ...Object.keys(defaultConfig.roles)])] },
     policies: entries(root.policies, "policies", (value, key) => oneOf(value, key, severities)),
-    hooks: entries(root.hooks, "hooks", texts, eventTypes)
+    hooks: entries(root.hooks, "hooks", texts, eventTypes),
+    ...tracker && { tracker }
   };
+}
+function trackerConfig(value) {
+  const { type, write, project, create } = mapping(value, "tracker");
+  const kind = text(type, "tracker.type");
+  if (!flag(write, "tracker.write") || kind !== "jizen") {
+    return;
+  }
+  const id = text(project, "tracker.project");
+  if (!flag(create, "tracker.create")) {
+    return {};
+  }
+  if (id === void 0) {
+    throw new Error("tracker.project: missing");
+  }
+  return { createIn: id };
+}
+function flag(value, key) {
+  if (value !== void 0 && value !== null && typeof value !== "boolean") {
+    throw new TypeError(`${key}: expected true or false`);
+  }
+  return value === true;
 }
 function catalogEntry(value, key) {
   const { agent, model, effort, enabled = true } = mapping(value, key);
@@ -7965,7 +7989,7 @@ function workspacePath(workspace) {
   return path;
 }
 var orchestration = "orchestration";
-var flag = (name, value) => value === void 0 ? [] : [name, value];
+var flag2 = (name, value) => value === void 0 ? [] : [name, value];
 var atPath = (path) => ["--worktree", `path:${path}`];
 var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : (
   // `--setup run`: the repo's orca.yaml setup runs without the PO's approval. Orca rejects it for an existing worktree.
@@ -7992,7 +8016,7 @@ function orcaCli(bin) {
   }
   const call = (command, args, input) => request(command, [...args, "--environment", "local"], input);
   async function workerPages(runId, cursor) {
-    const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag("--cursor", cursor)]);
+    const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag2("--cursor", cursor)]);
     const page = found(workers, toWorker);
     return typeof nextCursor === "string" ? [...page, ...await workerPages(runId, nextCursor)] : page;
   }
@@ -8017,7 +8041,7 @@ function orcaCli(bin) {
     },
     async startWorker(runId, taskId, { worktree, agent, model, effort }) {
       const command = "worker-start";
-      const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag("--model", model), ...flag("--effort", effort)];
+      const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag2("--model", model), ...flag2("--effort", effort)];
       const result = await call(command, args);
       return { dispatchId: text2(command, result, "dispatchId"), workspace: workspacePath(text2(command, result, "workspace")) };
     },
@@ -8545,8 +8569,8 @@ function formatMessageForArgumentScannerError(error, formatter) {
 }
 function resolveAllowedNegationForFlags(flags) {
   return Object.fromEntries(
-    Object.entries(flags).map(([internalFlagName, flag2]) => {
-      return [internalFlagName, flag2.kind === "boolean" && flag2.withNegated !== false];
+    Object.entries(flags).map(([internalFlagName, flag3]) => {
+      return [internalFlagName, flag3.kind === "boolean" && flag3.withNegated !== false];
     })
   );
 }
@@ -8554,12 +8578,12 @@ function resolveAliases(flags, aliases, scannerCaseStyle) {
   return Object.fromEntries(
     Object.entries(aliases).map(([alias, internalFlagName_]) => {
       const internalFlagName = internalFlagName_;
-      const flag2 = flags[internalFlagName];
-      if (!flag2) {
+      const flag3 = flags[internalFlagName];
+      if (!flag3) {
         const externalFlagName = asExternal(internalFlagName, scannerCaseStyle);
         throw new FlagNotFoundError(externalFlagName, [], alias);
       }
-      return [alias, [internalFlagName, flag2]];
+      return [alias, [internalFlagName, flag3]];
     })
   );
 }
@@ -8754,44 +8778,44 @@ function undoNegation(flagName) {
 }
 function findInternalFlagMatch(externalFlagName, flags, allowsNegation, config) {
   const internalFlagName = externalFlagName;
-  let flag2 = flags[internalFlagName];
+  let flag3 = flags[internalFlagName];
   let foundFlagWithNegatedFalse;
   let foundFlagWithNegatedFalseFromKebabConversion = false;
-  if (!flag2) {
+  if (!flag3) {
     const internalWithoutNegation = undoNegation(internalFlagName);
     if (internalWithoutNegation) {
-      flag2 = flags[internalWithoutNegation];
-      if (flag2) {
+      flag3 = flags[internalWithoutNegation];
+      if (flag3) {
         if (allowsNegation[internalWithoutNegation]) {
-          return [internalWithoutNegation, flag2, true];
+          return [internalWithoutNegation, flag3, true];
         } else {
           foundFlagWithNegatedFalse = internalWithoutNegation;
-          flag2 = void 0;
+          flag3 = void 0;
         }
       }
     }
   }
   const camelCaseFlagName = convertKebabCaseToCamelCase(externalFlagName);
-  if (config.caseStyle === "allow-kebab-for-camel" && !flag2) {
-    flag2 = flags[camelCaseFlagName];
-    if (flag2) {
-      return [camelCaseFlagName, flag2];
+  if (config.caseStyle === "allow-kebab-for-camel" && !flag3) {
+    flag3 = flags[camelCaseFlagName];
+    if (flag3) {
+      return [camelCaseFlagName, flag3];
     }
     const camelCaseWithoutNegation = undoNegation(camelCaseFlagName);
     if (camelCaseWithoutNegation) {
-      flag2 = flags[camelCaseWithoutNegation];
-      if (flag2) {
+      flag3 = flags[camelCaseWithoutNegation];
+      if (flag3) {
         if (allowsNegation[camelCaseWithoutNegation]) {
-          return [camelCaseWithoutNegation, flag2, true];
+          return [camelCaseWithoutNegation, flag3, true];
         } else {
           foundFlagWithNegatedFalse = camelCaseWithoutNegation;
           foundFlagWithNegatedFalseFromKebabConversion = true;
-          flag2 = void 0;
+          flag3 = void 0;
         }
       }
     }
   }
-  if (!flag2) {
+  if (!flag3) {
     if (foundFlagWithNegatedFalse) {
       let correction = foundFlagWithNegatedFalse;
       if (foundFlagWithNegatedFalseFromKebabConversion && externalFlagName.includes("-")) {
@@ -8809,7 +8833,7 @@ function findInternalFlagMatch(externalFlagName, flags, allowsNegation, config) 
     const corrections = filterClosestAlternatives(internalFlagName, Object.keys(flags), config.distanceOptions);
     throw new FlagNotFoundError(externalFlagName, corrections);
   }
-  return [internalFlagName, flag2];
+  return [internalFlagName, flag3];
 }
 function isNiladic(namedFlagWithNegation) {
   if (namedFlagWithNegation[1].kind === "boolean" || namedFlagWithNegation[1].kind === "counter") {
@@ -8878,42 +8902,42 @@ function findFlagByArgumentWithInput(arg, flags, allowsNegation, resolvedAliases
     return [namedFlag, valueText];
   }
 }
-async function parseInputsForFlag(externalFlagName, flag2, inputs, config, context) {
+async function parseInputsForFlag(externalFlagName, flag3, inputs, config, context) {
   if (!inputs) {
-    if ("default" in flag2 && typeof flag2.default !== "undefined") {
-      if (flag2.kind === "boolean") {
-        return flag2.default;
+    if ("default" in flag3 && typeof flag3.default !== "undefined") {
+      if (flag3.kind === "boolean") {
+        return flag3.default;
       }
-      if (flag2.kind === "enum") {
-        if ("variadic" in flag2 && flag2.variadic && Array.isArray(flag2.default)) {
-          const defaultArray = flag2.default;
+      if (flag3.kind === "enum") {
+        if ("variadic" in flag3 && flag3.variadic && Array.isArray(flag3.default)) {
+          const defaultArray = flag3.default;
           for (const value of defaultArray) {
-            if (!flag2.values.includes(value)) {
-              const corrections = filterClosestAlternatives(value, flag2.values, config.distanceOptions);
-              throw new EnumValidationError(externalFlagName, value, flag2.values, corrections);
+            if (!flag3.values.includes(value)) {
+              const corrections = filterClosestAlternatives(value, flag3.values, config.distanceOptions);
+              throw new EnumValidationError(externalFlagName, value, flag3.values, corrections);
             }
           }
-          return flag2.default;
+          return flag3.default;
         }
-        return flag2.default;
+        return flag3.default;
       }
-      if ("variadic" in flag2 && flag2.variadic && Array.isArray(flag2.default)) {
-        const defaultArray = flag2.default;
-        return Promise.all(defaultArray.map((input2) => parseInput(externalFlagName, flag2, input2, context)));
+      if ("variadic" in flag3 && flag3.variadic && Array.isArray(flag3.default)) {
+        const defaultArray = flag3.default;
+        return Promise.all(defaultArray.map((input2) => parseInput(externalFlagName, flag3, input2, context)));
       }
-      return parseInput(externalFlagName, flag2, flag2.default, context);
+      return parseInput(externalFlagName, flag3, flag3.default, context);
     }
-    if (flag2.optional) {
+    if (flag3.optional) {
       return;
     }
-    if (flag2.kind === "boolean") {
+    if (flag3.kind === "boolean") {
       return false;
-    } else if (flag2.kind === "counter") {
+    } else if (flag3.kind === "counter") {
       return 0;
     }
     throw new UnsatisfiedFlagError(externalFlagName);
   }
-  if (flag2.kind === "counter") {
+  if (flag3.kind === "counter") {
     return inputs.reduce((total, input2) => {
       try {
         return total + numberParser.call(context, input2);
@@ -8922,34 +8946,34 @@ async function parseInputsForFlag(externalFlagName, flag2, inputs, config, conte
       }
     }, 0);
   }
-  if ("variadic" in flag2 && flag2.variadic) {
-    if (flag2.kind === "enum") {
+  if ("variadic" in flag3 && flag3.variadic) {
+    if (flag3.kind === "enum") {
       for (const input2 of inputs) {
-        if (!flag2.values.includes(input2)) {
-          const corrections = filterClosestAlternatives(input2, flag2.values, config.distanceOptions);
-          throw new EnumValidationError(externalFlagName, input2, flag2.values, corrections);
+        if (!flag3.values.includes(input2)) {
+          const corrections = filterClosestAlternatives(input2, flag3.values, config.distanceOptions);
+          throw new EnumValidationError(externalFlagName, input2, flag3.values, corrections);
         }
       }
       return inputs;
     }
-    return Promise.all(inputs.map((input2) => parseInput(externalFlagName, flag2, input2, context)));
+    return Promise.all(inputs.map((input2) => parseInput(externalFlagName, flag3, input2, context)));
   }
   const input = inputs[0];
-  if (flag2.kind === "boolean") {
+  if (flag3.kind === "boolean") {
     try {
       return looseBooleanParser.call(context, input);
     } catch (exc) {
       throw new ArgumentParseError(externalFlagName, input, exc);
     }
   }
-  if (flag2.kind === "enum") {
-    if (!flag2.values.includes(input)) {
-      const corrections = filterClosestAlternatives(input, flag2.values, config.distanceOptions);
-      throw new EnumValidationError(externalFlagName, input, flag2.values, corrections);
+  if (flag3.kind === "enum") {
+    if (!flag3.values.includes(input)) {
+      const corrections = filterClosestAlternatives(input, flag3.values, config.distanceOptions);
+      throw new EnumValidationError(externalFlagName, input, flag3.values, corrections);
     }
     return input;
   }
-  return parseInput(externalFlagName, flag2, input, context);
+  return parseInput(externalFlagName, flag3, input, context);
 }
 var UnexpectedFlagError = class extends ArgumentScannerError {
   /**
@@ -8971,23 +8995,23 @@ var UnexpectedFlagError = class extends ArgumentScannerError {
     this.input = input;
   }
 };
-function isVariadicFlag(flag2) {
-  if (flag2.kind === "counter") {
+function isVariadicFlag(flag3) {
+  if (flag3.kind === "counter") {
     return true;
   }
-  if ("variadic" in flag2) {
-    return Boolean(flag2.variadic);
+  if ("variadic" in flag3) {
+    return Boolean(flag3.variadic);
   }
   return false;
 }
-function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag2], input) {
+function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag3], input) {
   const inputs = flagInputs.get(internalFlagName) ?? [];
-  if (inputs.length > 0 && !isVariadicFlag(flag2)) {
+  if (inputs.length > 0 && !isVariadicFlag(flag3)) {
     const externalFlagName = asExternal(internalFlagName, scannerCaseStyle);
     throw new UnexpectedFlagError(externalFlagName, inputs[0], input);
   }
-  if ("variadic" in flag2 && typeof flag2.variadic === "string") {
-    const multipleInputs = input.split(flag2.variadic);
+  if ("variadic" in flag3 && typeof flag3.variadic === "string") {
+    const multipleInputs = input.split(flag3.variadic);
     flagInputs.set(internalFlagName, [...inputs, ...multipleInputs]);
   } else {
     flagInputs.set(internalFlagName, [...inputs, input]);
@@ -8996,8 +9020,8 @@ function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag2], inp
 function isFlagSatisfiedByInputs(flags, flagInputs, key) {
   const inputs = flagInputs.get(key);
   if (inputs) {
-    const flag2 = flags[key];
-    if (isVariadicFlag(flag2)) {
+    const flag3 = flags[key];
+    if (isVariadicFlag(flag3)) {
       return false;
     }
     return true;
@@ -9133,13 +9157,13 @@ function buildArgumentScanner(parameters, config) {
       }
       const flagEntries_p = allSettledOrElse(
         Object.entries(flags).map(async (entry) => {
-          const [internalFlagName, flag2] = entry;
+          const [internalFlagName, flag3] = entry;
           const externalFlagName = asExternal(internalFlagName, config.caseStyle);
           if (activeFlag && activeFlag[0] === internalFlagName) {
             throw new UnsatisfiedFlagError(externalFlagName);
           }
           const inputs = flagInputs.get(internalFlagName);
-          const value = await parseInputsForFlag(externalFlagName, flag2, inputs, config, context);
+          const value = await parseInputsForFlag(externalFlagName, flag3, inputs, config, context);
           return [internalFlagName, value];
         })
       );
@@ -9179,12 +9203,12 @@ function buildArgumentScanner(parameters, config) {
               (entry) => !isFlagSatisfiedByInputs(flags, flagInputs, entry[1])
             );
             for (const [alias] of incompleteAliases) {
-              const flag2 = resolvedAliases[alias];
-              if (flag2) {
+              const flag3 = resolvedAliases[alias];
+              if (flag3) {
                 completions.push({
                   kind: "argument:flag",
                   completion: `-${alias}`,
-                  brief: flag2[1].brief
+                  brief: flag3[1].brief
                 });
               }
             }
@@ -9222,12 +9246,12 @@ function buildArgumentScanner(parameters, config) {
               )
             );
             for (const [alias] of incompleteAliases) {
-              const flag2 = resolvedAliases[alias];
-              if (flag2) {
+              const flag3 = resolvedAliases[alias];
+              if (flag3) {
                 completions.push({
                   kind: "argument:flag",
                   completion: `${partial}${alias}`,
-                  brief: flag2[1].brief
+                  brief: flag3[1].brief
                 });
               }
             }
@@ -9298,17 +9322,17 @@ function buildArgumentScanner(parameters, config) {
     }
   };
 }
-async function proposeFlagCompletionsForPartialInput(flag2, context, partial) {
-  if (typeof flag2.variadic === "string") {
-    if (partial.endsWith(flag2.variadic)) {
-      return proposeFlagCompletionsForPartialInput(flag2, context, "");
+async function proposeFlagCompletionsForPartialInput(flag3, context, partial) {
+  if (typeof flag3.variadic === "string") {
+    if (partial.endsWith(flag3.variadic)) {
+      return proposeFlagCompletionsForPartialInput(flag3, context, "");
     }
   }
   let values;
-  if (flag2.kind === "enum") {
-    values = flag2.values;
-  } else if (flag2.proposeCompletions) {
-    values = await flag2.proposeCompletions.call(context, partial);
+  if (flag3.kind === "enum") {
+    values = flag3.values;
+  } else if (flag3.proposeCompletions) {
+    values = await flag3.proposeCompletions.call(context, partial);
   } else {
     values = [];
   }
@@ -9316,7 +9340,7 @@ async function proposeFlagCompletionsForPartialInput(flag2, context, partial) {
     return {
       kind: "argument:value",
       completion: value,
-      brief: flag2.brief
+      brief: flag3.brief
     };
   }).filter(({ completion }) => completion.startsWith(partial));
 }
@@ -9886,12 +9910,12 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text4, ansiColor
   let { activeFlag, ...result } = scanner.finish();
   if (activeFlag || result.target.kind === RouteMapSymbol) {
     if (!activeFlag) {
-      activeFlag = additionalFlags.find((flag2) => flag2.defaultForRouteMap);
+      activeFlag = additionalFlags.find((flag3) => flag3.defaultForRouteMap);
     }
     if (activeFlag) {
       let additionalFlagsForTarget = additionalFlags;
       if (result.target !== app2.root) {
-        additionalFlagsForTarget = additionalFlagsForTarget.filter((flag2) => flag2.global);
+        additionalFlagsForTarget = additionalFlagsForTarget.filter((flag3) => flag3.global);
       }
       try {
         await activeFlag.run.call(context, app2, {
@@ -9957,11 +9981,11 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text4, ansiColor
   }
   return exitCode;
 }
-function hasDefault(flag2) {
-  return "default" in flag2 && typeof flag2.default !== "undefined";
+function hasDefault(flag3) {
+  return "default" in flag3 && typeof flag3.default !== "undefined";
 }
-function isOptionalAtRuntime(flag2) {
-  return flag2.optional ?? hasDefault(flag2);
+function isOptionalAtRuntime(flag3) {
+  return flag3.optional ?? hasDefault(flag3);
 }
 function withDefaultFormattingConfiguration(config, scannerCaseStyle) {
   let displayCaseStyle;
@@ -9998,15 +10022,15 @@ function wrapVariadicParameter(text4) {
   return `<${text4}>...`;
 }
 function formatUsageLineForParameters(parameters, args) {
-  const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag2]) => {
-    if (flag2.hidden) {
+  const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag3]) => {
+    if (flag3.hidden) {
       return false;
     }
-    if (args.config.onlyRequiredInUsageLine && isOptionalAtRuntime(flag2)) {
+    if (args.config.onlyRequiredInUsageLine && isOptionalAtRuntime(flag3)) {
       return false;
     }
     return true;
-  }).map(([name, flag2]) => {
+  }).map(([name, flag3]) => {
     let displayName = args.config.caseStyle === "convert-camel-to-kebab" ? `--${convertCamelCaseToKebabCase(name)}` : `--${name}`;
     if (parameters.aliases && args.config.useAliasInUsageLine) {
       const aliases = Object.entries(parameters.aliases).filter((entry) => entry[1] === name);
@@ -10014,22 +10038,22 @@ function formatUsageLineForParameters(parameters, args) {
         displayName = `-${aliases[0][0]}`;
       }
     }
-    if (flag2.kind === "boolean") {
-      return [flag2, displayName];
+    if (flag3.kind === "boolean") {
+      return [flag3, displayName];
     }
-    if (flag2.kind === "enum" && typeof flag2.placeholder !== "string") {
-      return [flag2, `${displayName} ${flag2.values.join("|")}`];
+    if (flag3.kind === "enum" && typeof flag3.placeholder !== "string") {
+      return [flag3, `${displayName} ${flag3.values.join("|")}`];
     }
-    const placeholder = flag2.placeholder ?? "value";
-    return [flag2, `${displayName} ${placeholder}`];
-  }).map(([flag2, usage]) => {
-    if (flag2.kind === "parsed" && flag2.variadic) {
-      if (isOptionalAtRuntime(flag2)) {
+    const placeholder = flag3.placeholder ?? "value";
+    return [flag3, `${displayName} ${placeholder}`];
+  }).map(([flag3, usage]) => {
+    if (flag3.kind === "parsed" && flag3.variadic) {
+      if (isOptionalAtRuntime(flag3)) {
         return wrapVariadicFlag(wrapOptionalFlag(usage));
       }
       return wrapVariadicFlag(wrapRequiredFlag(usage));
     }
-    if (isOptionalAtRuntime(flag2)) {
+    if (isOptionalAtRuntime(flag3)) {
       return wrapOptionalFlag(usage);
     }
     return wrapRequiredFlag(usage);
@@ -10128,76 +10152,76 @@ function buildApplication(root, appConfig, integrations) {
     integrations
   };
 }
-function formatRowForAdditionalFlag(flag2, caseStyle) {
+function formatRowForAdditionalFlag(flag3, caseStyle) {
   return {
-    aliases: flag2.aliases ? flag2.aliases.map((alias) => `-${alias}`).join(" ") : "",
-    flagName: `--${formatForDisplay(flag2.name, caseStyle)}`,
-    brief: flag2.brief,
-    hidden: flag2.hidden
+    aliases: flag3.aliases ? flag3.aliases.map((alias) => `-${alias}`).join(" ") : "",
+    flagName: `--${formatForDisplay(flag3.name, caseStyle)}`,
+    brief: flag3.brief,
+    hidden: flag3.hidden
   };
 }
 function formatDocumentationForFlagParameters(flags, aliases, args) {
   const { keywords } = args.text;
-  const visibleFlags = Object.entries(flags).filter(([, flag2]) => {
-    if (flag2.hidden && !args.includeHidden) {
+  const visibleFlags = Object.entries(flags).filter(([, flag3]) => {
+    if (flag3.hidden && !args.includeHidden) {
       return false;
     }
     return true;
   });
-  const atLeastOneOptional = visibleFlags.some(([, flag2]) => isOptionalAtRuntime(flag2));
-  const rows2 = visibleFlags.map(([name, flag2]) => {
+  const atLeastOneOptional = visibleFlags.some(([, flag3]) => isOptionalAtRuntime(flag3));
+  const rows2 = visibleFlags.map(([name, flag3]) => {
     const aliasStrings = Object.entries(aliases).filter((entry) => entry[1] === name).map(([alias]) => `-${alias}`);
     let flagName = "--" + formatForDisplay(name, args.config.caseStyle);
-    if (flag2.kind === "boolean" && flag2.default !== false && flag2.withNegated !== false) {
+    if (flag3.kind === "boolean" && flag3.default !== false && flag3.withNegated !== false) {
       const negatedFlagName = formatAsNegated(name, args.config.caseStyle);
       flagName = `${flagName}/--${negatedFlagName}`;
     }
-    if (isOptionalAtRuntime(flag2)) {
+    if (isOptionalAtRuntime(flag3)) {
       flagName = `[${flagName}]`;
     } else if (atLeastOneOptional) {
       flagName = ` ${flagName}`;
     }
-    if (flag2.kind === "parsed" && flag2.variadic) {
+    if (flag3.kind === "parsed" && flag3.variadic) {
       flagName = `${flagName}...`;
     }
     const suffixParts = [];
-    if (flag2.kind === "enum") {
-      const choices = flag2.values.join("|");
+    if (flag3.kind === "enum") {
+      const choices = flag3.values.join("|");
       suffixParts.push(choices);
     }
-    if (hasDefault(flag2)) {
+    if (hasDefault(flag3)) {
       const defaultKeyword = args.ansiColor ? `\x1B[2m${keywords.default}\x1B[22m` : keywords.default;
       let defaultValue;
-      if (Array.isArray(flag2.default)) {
-        if (flag2.default.length === 0) {
+      if (Array.isArray(flag3.default)) {
+        if (flag3.default.length === 0) {
           defaultValue = "[]";
         } else {
-          const separator = "variadic" in flag2 && typeof flag2.variadic === "string" ? flag2.variadic : " ";
-          defaultValue = flag2.default.join(separator);
+          const separator = "variadic" in flag3 && typeof flag3.variadic === "string" ? flag3.variadic : " ";
+          defaultValue = flag3.default.join(separator);
         }
       } else {
-        defaultValue = flag2.default === "" ? `""` : String(flag2.default);
+        defaultValue = flag3.default === "" ? `""` : String(flag3.default);
       }
       suffixParts.push(`${defaultKeyword} ${defaultValue}`);
     }
-    if ("variadic" in flag2 && typeof flag2.variadic === "string") {
+    if ("variadic" in flag3 && typeof flag3.variadic === "string") {
       const separatorKeyword = args.ansiColor ? `\x1B[2m${keywords.separator}\x1B[22m` : keywords.separator;
-      suffixParts.push(`${separatorKeyword} ${flag2.variadic}`);
+      suffixParts.push(`${separatorKeyword} ${flag3.variadic}`);
     }
     const suffix = suffixParts.length > 0 ? `[${suffixParts.join(", ")}]` : void 0;
     return {
       aliases: aliasStrings.join(" "),
       flagName,
-      brief: flag2.brief,
+      brief: flag3.brief,
       suffix,
-      hidden: flag2.hidden
+      hidden: flag3.hidden
     };
   });
-  for (const flag2 of args.additionalFlags) {
-    if (flag2.hidden && !args.includeHidden) {
+  for (const flag3 of args.additionalFlags) {
+    if (flag3.hidden && !args.includeHidden) {
       continue;
     }
-    const row = formatRowForAdditionalFlag(flag2, args.config.caseStyle);
+    const row = formatRowForAdditionalFlag(flag3, args.config.caseStyle);
     rows2.push({
       ...row,
       flagName: atLeastOneOptional ? ` ${row.flagName}` : row.flagName
@@ -10226,14 +10250,14 @@ function formatDocumentationForFlagParameters(flags, aliases, args) {
   );
 }
 function* generateUsageLinesForAdditionalFlags(flags, includeHidden, caseStyle, useAliasInUsageLine) {
-  for (const flag2 of flags) {
-    if (flag2.hidden && !includeHidden) {
+  for (const flag3 of flags) {
+    if (flag3.hidden && !includeHidden) {
       continue;
     }
-    if (useAliasInUsageLine && flag2.aliases && flag2.aliases.length > 0) {
-      yield `-${flag2.aliases[0]}`;
+    if (useAliasInUsageLine && flag3.aliases && flag3.aliases.length > 0) {
+      yield `-${flag3.aliases[0]}`;
     } else {
-      yield `--${formatForDisplay(flag2.name, caseStyle)}`;
+      yield `--${formatForDisplay(flag3.name, caseStyle)}`;
     }
   }
 }
@@ -10323,7 +10347,7 @@ function* asNegationFlagNames(flagName) {
   yield `no${flagName[0].toUpperCase()}${flagName.slice(1)}`;
 }
 function checkForNegationCollisions(flags) {
-  const flagsAllowingNegation = Object.entries(flags).filter(([, flag2]) => flag2.kind === "boolean" && !flag2.optional);
+  const flagsAllowingNegation = Object.entries(flags).filter(([, flag3]) => flag3.kind === "boolean" && !flag3.optional);
   for (const [internalFlagName] of flagsAllowingNegation) {
     for (const negatedFlagName of asNegationFlagNames(internalFlagName)) {
       if (negatedFlagName in flags) {
@@ -10335,16 +10359,16 @@ function checkForNegationCollisions(flags) {
   }
 }
 function checkForInvalidVariadicSeparators(flags) {
-  for (const [internalFlagName, flag2] of Object.entries(flags)) {
-    if ("variadic" in flag2 && typeof flag2.variadic === "string") {
-      if (flag2.variadic.length < 1) {
+  for (const [internalFlagName, flag3] of Object.entries(flags)) {
+    if ("variadic" in flag3 && typeof flag3.variadic === "string") {
+      if (flag3.variadic.length < 1) {
         throw new InternalError(
           `Unable to use "" as variadic separator for --${internalFlagName} as it is empty`
         );
       }
-      if (/\s/.test(flag2.variadic)) {
+      if (/\s/.test(flag3.variadic)) {
         throw new InternalError(
-          `Unable to use "${flag2.variadic}" as variadic separator for --${internalFlagName} as it contains whitespace`
+          `Unable to use "${flag3.variadic}" as variadic separator for --${internalFlagName} as it contains whitespace`
         );
       }
     }
@@ -10595,6 +10619,9 @@ var noFacts = (feature, checkRoles2) => ({
   lastTicketIn: {},
   tickets: [],
   integrations: {},
+  paths: {},
+  links: {},
+  synced: [],
   reports: [],
   overrides: []
 });
@@ -10628,7 +10655,9 @@ function apply(facts, event) {
       return { ...facts, runId: event.runId, branch: field(event, "branch"), base: field(event, "base") };
     }
     case "tickets.planned": {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
+      const plan2 = event.data.tickets;
+      const paths = Object.fromEntries(plan2.flatMap(({ no, path }) => path ? [[ticketNo(no), path]] : []));
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event), paths: { ...facts.paths, ...paths } };
     }
     case "gate.opened": {
       return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "open" } };
@@ -10651,6 +10680,12 @@ function apply(facts, event) {
       const commit = field(event, "commit");
       const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
+    }
+    case "tracker.synced": {
+      const op = field(event, "op");
+      const task = field(event, "task_id");
+      const links = task ? { ...facts.links, [op.slice(op.indexOf(":") + 1)]: task } : facts.links;
+      return { ...facts, links, synced: [...facts.synced, op] };
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
@@ -10928,6 +10963,27 @@ var close = {
   }
 };
 
+// domain/tracker.ts
+function createOp(ticket, projectId, file) {
+  const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
+  return { id: `create:${ticket}`, ticket, tool: "create_task", args, makesTask: true };
+}
+function trackerOps(state, tracker, mainCheckout) {
+  if (!tracker || state.closed) {
+    return [];
+  }
+  return state.tickets.flatMap(({ no }) => {
+    if (!Object.hasOwn(state.links, no)) {
+      const path = state.paths[no];
+      return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith("/") ? path : `${mainCheckout}/${path}`)] : [];
+    }
+    const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
+    const status3 = Object.hasOwn(state.integrations, no) ? "awaiting_review" : started;
+    const id = `status:${no}:${status3 ?? ""}`;
+    return status3 && !state.synced.includes(id) ? [{ id, ticket: no, tool: "update_task", args: { taskId: state.links[no], status: status3 } }] : [];
+  });
+}
+
 // domain/next.ts
 var cli = (feature) => (command) => feature === void 0 ? `team ${command}` : `team ${command} --feature ${feature}`;
 var resolveGate = (gate, team = cli()) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
@@ -11048,7 +11104,8 @@ function strayItems(team, state, delivery, { claim }) {
   });
 }
 var sendsOut = /* @__PURE__ */ new Set(["integrate", "conflict", "fix", "review", "build"]);
-function nextSteps(state, maxAgents, delivery, feature) {
+function nextSteps(state, config, delivery, feature) {
+  const { maxAgents, tracker } = config;
   const team = cli(feature);
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
@@ -11061,7 +11118,8 @@ function nextSteps(state, maxAgents, delivery, feature) {
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate, team) }));
   const rest = actionable(team, state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === "judgement" || state.tasksOut.length === 0);
-  return [...fromOrca, ...allowed, ...waiting];
+  const owed = trackerOps(state, tracker, "").length > 0 ? [{ kind: "tracker", line: `tracker ops are pending: ${team("tracker pending")}` }] : [];
+  return [...fromOrca, ...owed, ...allowed, ...waiting];
 }
 function actionable(team, state, free, delivery) {
   if (state.gates.gate1 !== "approved") {
@@ -11476,11 +11534,11 @@ var gateOpen = {
 var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
 function readTickets(flags) {
   const tickets = [];
-  for (const flag2 of flags) {
-    const { path, no, slug, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
+  for (const flag3 of flags) {
+    const { path, no, slug, blockers } = ticketFlag.exec(flag3)?.groups ?? {};
     if (!path) {
       return {
-        message: `--ticket "${flag2}" does not name a NN-slug.md file`,
+        message: `--ticket "${flag3}" does not name a NN-slug.md file`,
         fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
       };
     }
@@ -11767,8 +11825,8 @@ var findingLines = (groups) => groups.length === 0 ? "no findings\n" : groups.ma
 ).join("");
 
 // usecases/next.ts
-var next = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery);
-var nextNamed = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery, state.feature);
+var next = ({ state, config, delivery }) => nextSteps(state, config, delivery);
+var nextNamed = ({ state, config, delivery }) => nextSteps(state, config, delivery, state.feature);
 
 // usecases/status.ts
 var status2 = ({ state, tasks, config, delivery }) => ({
@@ -11777,8 +11835,82 @@ var status2 = ({ state, tasks, config, delivery }) => ({
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextSteps(state, config.maxAgents, delivery)
+  next: nextSteps(state, config, delivery)
 });
+
+// usecases/tracker-done.ts
+var trackerDone = {
+  name: "tracker done",
+  policies: [],
+  decide: ({ state, config, mainCheckout }, { op, task }) => {
+    const ops = trackerOps(state, config.tracker, mainCheckout);
+    const found2 = ops.find(({ id }) => id === op);
+    if (!found2) {
+      const pending = ops.map(({ id }) => id).join(", ");
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : "nothing is pending: team tracker pending");
+    }
+    if (found2.makesTask && !task) {
+      return refuse(`${op} needs the id of the task it made`, `team tracker done ${op} --task <the id ${found2.tool} returned>`);
+    }
+    if (!found2.makesTask && task !== void 0) {
+      return refuse(`${op} takes no --task`, `team tracker done ${op}; team tracker link ${found2.ticket} <taskId> changes the link`);
+    }
+    return plan([
+      {
+        type: "tracker.synced",
+        v: 1,
+        feature: state.feature,
+        runId: state.runId,
+        actor: "orchestrator",
+        idemKey: `tracker:${state.feature}:${op}`,
+        data: { op, ...task && { task_id: task } }
+      }
+    ]);
+  }
+};
+
+// usecases/tracker-link.ts
+var trackerLink = {
+  name: "tracker link",
+  policies: [],
+  decide: ({ state, events }, { ticket, task }) => {
+    const no = ticketNo(ticket);
+    if (!state.tickets.some((known) => known.no === no)) {
+      const planned2 = state.tickets.map((known) => known.no).join(", ");
+      return refuse(`ticket ${no} is not in the plan`, planned2 ? `link one of: ${planned2}` : "approve gate1 with its --ticket flags first");
+    }
+    if (!task.trim()) {
+      return refuse("the task id is empty", `team tracker link ${no} <taskId>`);
+    }
+    if (state.links[no] === task) {
+      return plan([]);
+    }
+    const op = `link:${no}`;
+    const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
+    return plan([
+      {
+        type: "tracker.synced",
+        v: 1,
+        feature: state.feature,
+        runId: state.runId,
+        actor: "orchestrator",
+        idemKey: `tracker:${state.feature}:${op}${before > 0 ? `:${String(before)}` : ""}`,
+        data: { op, task_id: task }
+      }
+    ]);
+  }
+};
+
+// usecases/tracker-pending.ts
+var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map(({ id, ticket, tool, args, makesTask }) => {
+  const named = feature === void 0 ? "" : ` --feature ${feature}`;
+  const task = makesTask ? ` --task <the id ${tool} returned>` : "";
+  return { op: id, ticket, tool, args, done: `team tracker done ${id}${named}${task}` };
+});
+var pendingLines = (ops) => ops.length > 0 ? ops.map(({ op, tool, args, done }) => `${op}
+  ${tool} ${JSON.stringify(args)}
+  then: ${done}
+`).join("") : "no tracker op is pending\n";
 
 // shell/instrument.ts
 import { dirname as dirname4 } from "node:path";
@@ -11790,8 +11922,8 @@ async function resolvePlace(deps2) {
   const mainCheckout = dirname3(commonDir);
   return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
 }
-function resolveFeature(deps2, store, branch, flag2) {
-  const given = flag2 ?? deps2.featureFromEnv;
+function resolveFeature(deps2, store, branch, flag3) {
+  const given = flag3 ?? deps2.featureFromEnv;
   if (given !== void 0) {
     return given;
   }
@@ -12049,6 +12181,7 @@ var required = {
   },
   "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
   "ticket.integrated": { ticket: "string", commit: "string", head: "string" },
+  "tracker.synced": { op: "string" },
   "policy.overridden": { policy: "string", because: "string", command: "string" },
   "retro.finding": { scope: "string", key: "string", problem: "string", evidence: "string", proposal: "string" },
   "feedback.received": { key: "string", problem: "string", evidence: "string", proposal: "string", source: "object" },
@@ -12517,7 +12650,7 @@ async function deliver(deps2, run3) {
     const events = store.read(context.feature);
     const after = reconcile(fold(context.feature, events, checkRoles2), events, orcaView);
     const delivery = await deliveryOf(deps2.git, context, events, after, false);
-    return { merged: merged2, items: itemLines(nextSteps(after, config.maxAgents, delivery)) };
+    return { merged: merged2, items: itemLines(nextSteps(after, config, delivery)) };
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
     complain(deps2, { message: `recorded, but Git could not be read after it: ${why}`, fix: "team next" });
@@ -12843,6 +12976,56 @@ var inboxTriageCommand = buildCommand({
     fullDescription: "Record what happens to an inbox item; the latest triage of a key counts. Refused on an unknown key, on both or neither of --feature and --decline, and on --decline without --because."
   }
 });
+var trackerPendingCommand = buildCommand({
+  func(flags) {
+    return reported(this, "tracker pending", async () => {
+      const ops = await runQuery(this.deps, trackerPending(flags.feature), { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(ops)}
+` : pendingLines(ops));
+      return 0;
+    });
+  },
+  parameters: { flags: queryFlags },
+  docs: {
+    brief: "The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it",
+    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated."
+  }
+});
+var trackerDoneCommand = buildCommand({
+  func(flags, op) {
+    return reported(this, "tracker done", () => runCommand2(this.deps, trackerDone, { op, task: flags.task }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      task: { kind: "parsed", parse: String, brief: "For a create op: the id create_task returned", placeholder: "id", optional: true }
+    },
+    positional: { kind: "tuple", parameters: [{ brief: "An op team tracker pending lists", parse: String, placeholder: "op" }] }
+  },
+  docs: {
+    brief: "Record that the call of a pending op was made",
+    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, and on --task with any other op."
+  }
+});
+var trackerLinkCommand = buildCommand({
+  func(flags, ticket, task) {
+    return reported(this, "tracker link", () => runCommand2(this.deps, trackerLink, { ticket, task }, options(flags)));
+  },
+  parameters: {
+    flags: commandFlags,
+    positional: {
+      kind: "tuple",
+      parameters: [
+        { brief: "Ticket number in the plan, e.g. 01", parse: String, placeholder: "ticket" },
+        { brief: "The id of its Jizen task", parse: String, placeholder: "taskId" }
+      ]
+    }
+  },
+  docs: {
+    brief: "Tie a ticket to a Jizen task that exists",
+    fullDescription: "Tie a ticket to an existing Jizen task; the latest link counts. Refused for a ticket that is not in the plan, or an empty task id."
+  }
+});
 var gateOpenCommand = buildCommand({
   func(flags, gate) {
     return reported(this, "gate open", () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
@@ -12978,6 +13161,10 @@ var app = buildApplication(
         routes: { list: inboxListCommand, triage: inboxTriageCommand },
         defaultCommand: "list",
         docs: { brief: "Feedback for the team repo" }
+      }),
+      tracker: buildRouteMap({
+        routes: { pending: trackerPendingCommand, done: trackerDoneCommand, link: trackerLinkCommand },
+        docs: { brief: "Jizen writes the Run owes" }
       }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })
     },

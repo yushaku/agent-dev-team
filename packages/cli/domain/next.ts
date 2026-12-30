@@ -1,7 +1,9 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
+import type { ProjectConfig } from './config.ts';
 import { absent, dueTickets, integration, type Obstacle, worktreeAhead, worktreeOfTicket } from './integrate.ts';
 import type { Delivery } from './snapshot.ts';
 import { builder, holderOf, landed, openWork, passed, type RunState, type TicketState, unmerged, type Waiting } from './state.ts';
+import { trackerOps } from './tracker.ts';
 
 /** Writes a `team` command from its words; with a feature, the command names it. */
 type Cli = (command: string) => string;
@@ -21,7 +23,7 @@ const dispatch = (team: Cli, role: string, ticket: string): string => team(`disp
 
 /** `line` is a literal command, or a sentence for the Orchestrator to judge; the other fields are the same facts as data. */
 export type Item = {
-  readonly kind: 'init' | 'waiting' | 'ended' | 'judgement' | 'integrate' | 'conflict' | 'fix' | 'review' | 'build' | 'gate' | 'close';
+  readonly kind: 'init' | 'waiting' | 'ended' | 'tracker' | 'judgement' | 'integrate' | 'conflict' | 'fix' | 'review' | 'build' | 'gate' | 'close';
   readonly line: string;
   readonly ticket?: string;
   readonly role?: string;
@@ -166,11 +168,12 @@ function strayItems(team: Cli, state: RunState, delivery: Delivery | undefined, 
 const sendsOut = new Set<Item['kind']>(['integrate', 'conflict', 'fix', 'review', 'build']);
 
 /**
- * Waiting workers and ended ones first, then integrations and conflicts, judgement, fixes, reviews, new builds, gates and close;
+ * Waiting workers and ended ones first, then pending tracker ops, then integrations and conflicts, judgement, fixes, reviews, new builds, gates and close;
  * tickets in their order. The slots `maxAgents` leaves free go to ended, conflict, fix, review and build in that order;
  * a judgement's send back gets what is left. `feature`: every `team` command names it.
  */
-export function nextSteps(state: RunState, maxAgents: number, delivery?: Delivery, feature?: string): readonly Item[] {
+export function nextSteps(state: RunState, config: Pick<ProjectConfig, 'maxAgents' | 'tracker'>, delivery?: Delivery, feature?: string): readonly Item[] {
+  const { maxAgents, tracker } = config;
   const team = cli(feature);
   if (state.runId === '-') {
     return [{ kind: 'init', line: startRun(state.feature) }];
@@ -185,7 +188,9 @@ export function nextSteps(state: RunState, maxAgents: number, delivery?: Deliver
   const rest = actionable(team, state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   // Gates and close cover all the work: they wait until no worker is out.
   const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === 'judgement' || state.tasksOut.length === 0);
-  return [...fromOrca, ...allowed, ...waiting];
+  // Holds back nothing. No main checkout: only the count of ops matters here, not their arguments.
+  const owed: Item[] = trackerOps(state, tracker, '').length > 0 ? [{ kind: 'tracker', line: `tracker ops are pending: ${team('tracker pending')}` }] : [];
+  return [...fromOrca, ...owed, ...allowed, ...waiting];
 }
 
 function actionable(team: Cli, state: RunState, free: Slots, delivery: Delivery | undefined): readonly Item[] {
