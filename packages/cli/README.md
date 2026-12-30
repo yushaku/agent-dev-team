@@ -8,7 +8,7 @@
 |---|---|---|
 | `domain/` | events, `fold` → `RunState`, policies, `Decision`, next list | nothing |
 | `usecases/` | one file per command: `UseCase` (pure `decide`) or a query | `domain` |
-| `ports/` | interfaces for Orca, git, event store, config, tracker, hooks, telemetry | `domain` |
+| `ports/` | interfaces for Orca, git, event store, config, hooks, telemetry | `domain` |
 | `adapters/` | the real ports: SQLite, CLIs, scripts; `env.ts` is the only reader of `process.env` | `ports`, `domain` |
 | `shell/` | argv (`app.ts`), context, `pipeline.ts`, executor | `usecases`, `ports`, `domain` |
 | `main.ts` | composition root: picks the adapters | all |
@@ -31,7 +31,7 @@
 - **Repeats are stopped by events.** Orca creates a new Run or Task on every call, so `decide` must see from the events that a step is done; Git effects reuse what exists. An effect's `key` names what it made for later effects and for the event.
 - **`after` effects may repeat, hooks may not.** A plan's `after` effects (a worker's `worker_done`) run once the events are committed, and again on a rerun that finds them recorded; a failing one exits 1 and asks for that rerun. Hooks run before them, once per recorded event.
 - **No lock while effects run.** The store is locked only for the append, so a worker's `team submit` never waits on a dispatch. When another call recorded the step meanwhile (`idem_key`), the command says so, names what it made for nothing, and exits 0.
-- **Integrations are hooks** on events (`hooks:` in config): the tracker, PR drafts and `.team/scripts/*` run after the commit, from the main checkout; a failing hook is reported, never undoes the command.
+- **Integrations are hooks** on events (`hooks:` in config): PR drafts and `.team/scripts/*` run after the commit, from the main checkout; a failing hook is reported, never undoes the command. A tracker reached only through the agent's MCP session is no hook: `team` derives its writes from the events (`domain/tracker.ts`) and the Orchestrator makes them.
 - **Telemetry observes only.** No decision reads it, and a failing write changes neither output nor exit code. One command is one trace in the machine's store (`../telemetry/README.md`); `TEAM_TELEMETRY=off` keeps nothing. Each event stores the trace id. Events are the exception to the one batch per command: a command letting go of a store exports those telemetry lacks (`shell/instrument.ts`). What `team` says on stderr goes through `complain` / `refused` (`shell/observe.ts`), which log it; calls out of the process get their span from `shell/instrument.ts`.
 
 ## Adding a command

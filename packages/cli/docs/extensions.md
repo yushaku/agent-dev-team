@@ -1,4 +1,4 @@
-# Mở rộng: role, hook, telemetry
+# Mở rộng: role, hook, tracker, telemetry
 
 ## Role và hook là config
 
@@ -6,12 +6,11 @@
 flowchart LR
     subgraph Config[".team/config.yaml"]
         R["models.roles:<br/>builder, reviewer, qc..."]
-        H["hooks:<br/>report.submitted → tracker.sync<br/>run.closed → pr.draft"]
+        H["hooks:<br/>report.submitted → .team/scripts/notify<br/>run.closed → pr.draft"]
     end
     D["team dispatch &lt;role&gt;"] -- "đọc role" --> R
     D --> EV(("event được ghi"))
     EV -- "sau commit" --> H
-    H --> T["Tracker (Jizen / GitHub / none)"]
     H --> P["PR draft"]
     H --> S[".team/scripts/*"]
 ```
@@ -21,14 +20,18 @@ models:
   roles:                                       # builder, reviewer, support-engineer có sẵn mặc định
     qc: { tier: fast, reviews: builder }       # thêm role = thêm dòng
 hooks:                                         # key là event type (docs/data.md)
-  report.submitted: [tracker.sync]
+  report.submitted: [.team/scripts/notify]
   run.closed: [pr.draft, .team/scripts/run-integration]
 ```
 
 - Thêm một role không cần sửa code. Đây là lý do QC không còn phải gọi `orca` trực tiếp.
-- Hook là pattern **Observer**: domain phát event, subscriber là adapter (`Tracker`) hoặc script dự án (`HookRunner`, event được truyền qua stdin dưới dạng JSON).
+- Hook là pattern **Observer**: domain phát event, subscriber là script dự án (`HookRunner`, event được truyền qua stdin dưới dạng JSON).
 - Hook chạy sau commit, với cwd là main checkout, nên đường dẫn tương đối `.team/scripts/…` luôn đúng. Hook lỗi được báo ra stderr và không rollback lệnh.
 - `.team/SCRIPTS.md` trở thành extension point chính thức. Script nào lặp lại ở nhiều dự án thì nâng thành adapter trong core.
+
+## Tracker (Jizen)
+
+Jizen chỉ tới được qua MCP của agent, còn hook là process con của `team` nên không có phiên MCP. Vì vậy tracker không phải hook: `team` suy ra các lệnh ghi còn nợ từ event (`domain/tracker.ts`), `team tracker pending` in từng lệnh MCP, Orchestrator gọi rồi ghi lại bằng `team tracker done`. Config: `skills/init-team/references/config-schema.md`.
 
 ## OpenTelemetry
 

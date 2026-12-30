@@ -4,6 +4,7 @@ import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Delivery, Worktree } from '../domain/snapshot.ts';
 import { passed, type RunState, unmerged } from '../domain/state.ts';
+import { trackerOps } from '../domain/tracker.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type CloseInput = { readonly removeWorktree: boolean };
@@ -79,6 +80,15 @@ const ticketNotIntegrated: Policy<CloseInput> = {
   },
 };
 
+const trackerPending: Policy<CloseInput> = {
+  id: 'tracker-pending',
+  severity: 'warn',
+  check: ({ state, config, mainCheckout }) => {
+    const ops = trackerOps(state, config.tracker, mainCheckout);
+    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(', ')}`, fix: 'team tracker pending' } : undefined;
+  },
+};
+
 type Removal = { readonly effects: readonly Effect[]; readonly notes: readonly string[] };
 type Refusal = { readonly message: string; readonly fix: string };
 
@@ -110,7 +120,7 @@ function removalOf(worktrees: readonly Worktree[]): Removal | Refusal {
 
 export const close: UseCase<CloseInput> = {
   name: 'close',
-  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated],
+  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated, trackerPending],
   readsChanges: true,
   decide: ({ state, delivery }, { removeWorktree }) => {
     const { feature, runId, base } = state;
