@@ -4,6 +4,7 @@ import { access, chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { orcaCli } from '../adapters/orca-cli.ts';
+import type { ProjectConfig } from '../domain/config.ts';
 import type { OrcaTask } from '../domain/snapshot.ts';
 import { onFeature, type Team } from './on-feature.ts';
 import { branch, commit, git, onRepo, type Repo } from './on-repo.ts';
@@ -283,3 +284,58 @@ void test('hooks run in the main checkout, also for a command run in a ticket wo
     },
     { hooks: { [closedType]: ['.team/scripts/done'] } },
   ));
+
+const tracked = async (work: (run: Team) => Promise<void>, policies: ProjectConfig['policies'] = {}) =>
+  onFeature(
+    async (run) => {
+      await run.record({ type: 'tickets.planned', data: { tickets: [{ no: 1, slug: 'api', path: 't/01-api.md', blocked_by: [] }] } });
+      await approveGate2(run);
+      await work(run);
+    },
+    { config: { tracker: { createIn: 'p' }, policies } },
+  );
+
+const pendingWarning = 'tracker ops are pending: create:01';
+
+const pendingFix = 'team tracker pending --feature f';
+
+void test('close warns while tracker ops are pending, and they stay doable on the closed Run', async () => {
+  await tracked(async (run) => {
+    const closed = await run.team('close');
+    assert.equal(closed.code, 0);
+    assert.match(closed.err, new RegExp(`${pendingWarning}\n {2}fix: ${pendingFix}\n`));
+    assert.equal((await closedEvents(run)).length, 1);
+    assert.match((await run.team('tracker', 'pending', '--feature', 'f')).out, /^create:01\n/);
+    const done = await run.team('tracker', 'done', 'create:01', '--feature', 'f', '--task', 'T1');
+    assert.equal(done.code, 0, done.err);
+    assert.deepEqual((await run.record()).at(-1)?.data, { op: 'create:01', task_id: 'T1' });
+    const linked = await run.team('tracker', 'link', '01', 'T2', '--feature', 'f');
+    assert.equal(linked.code, 0, linked.err);
+    assert.equal((await run.team('tracker', 'pending', '--feature', 'f')).out, 'no tracker op is pending\n');
+  });
+  await tracked(async (run) => {
+    await run.team('tracker', 'done', 'create:01', '--task', 'T1');
+    assert.deepEqual([(await run.team('close')).err, (await closedEvents(run)).length], ['', 1]);
+  });
+});
+
+void test('tracker-pending set to deny refuses close until overridden; off says nothing', async () => {
+  await tracked(
+    async (run) => {
+      const before = await run.record();
+      const denied = await run.team('close');
+      assert.equal(denied.code, 1);
+      assert.match(denied.err, new RegExp(`${pendingWarning}\n {2}fix: ${pendingFix}, or --override tracker-pending --because`));
+      assert.deepEqual(await run.record(), before);
+      assert.equal((await run.team('close', overrideFlag, 'tracker-pending', '--because', 'Jizen is down')).code, 0);
+      assert.deepEqual((await run.record()).at(-1)?.data, { policy: 'tracker-pending', because: 'Jizen is down', command: 'close' });
+    },
+    { 'tracker-pending': 'deny' },
+  );
+  await tracked(
+    async (run) => {
+      assert.deepEqual([(await run.team('close')).err, (await closedEvents(run)).length], ['', 1]);
+    },
+    { 'tracker-pending': 'off' },
+  );
+});

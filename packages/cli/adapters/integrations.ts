@@ -1,9 +1,6 @@
-// Tracker and project scripts, run by the hooks of `.team/config.yaml`.
+// Project scripts, run by the hooks of `.team/config.yaml`.
 import { spawn } from 'node:child_process';
-import type { HookRunner, Tracker } from '../ports/integrations.ts';
-
-/** `tracker.type: none`. A Jizen or GitHub tracker is another Tracker. */
-export const noTracker: Tracker = { sync: () => Promise.resolve() };
+import type { HookRunner } from '../ports/integrations.ts';
 
 export const scriptHooks = (cwd: string): HookRunner => ({
   run: (script, event) =>

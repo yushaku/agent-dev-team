@@ -7923,7 +7923,6 @@ var gitCli = {
 
 // adapters/integrations.ts
 import { spawn } from "node:child_process";
-var noTracker = { sync: () => Promise.resolve() };
 var scriptHooks = (cwd) => ({
   run: (script, event) => new Promise((resolve3, reject) => {
     const child = spawn(script, { cwd, stdio: ["pipe", "inherit", "inherit"] });
@@ -10885,114 +10884,6 @@ function integration(state, delivery, no) {
   };
 }
 
-// usecases/close.ts
-var closeBeforeGate2 = {
-  id: "close-before-gate2",
-  severity: "deny",
-  check: ({ state }) => state.gates.gate2 !== "approved" ? {
-    message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
-    fix: "team next lists what comes before it"
-  } : void 0
-};
-var workerRunning = {
-  id: "worker-running",
-  severity: "deny",
-  check: ({ tasks }) => {
-    const running = tasks.filter(({ status: status3 }) => status3 === "dispatched");
-    return running.length > 0 ? {
-      message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
-      fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
-    } : void 0;
-  }
-};
-function unverifiable(state, delivery, no) {
-  const work = delivery.tickets[no];
-  if (!work) {
-    return "no report names the commit that passed";
-  }
-  return work.error ?? worktreeOfTicket(state, delivery, no)?.error;
-}
-var ticketNotIntegrated = {
-  id: "ticket-not-integrated",
-  severity: "deny",
-  check: ({ state, delivery }) => {
-    if (!delivery) {
-      return;
-    }
-    const unverified = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, why: delivery.head && unverifiable(state, delivery, no) })).find(({ why }) => why);
-    if (unverified) {
-      return {
-        message: `cannot verify that ticket ${unverified.no} is in ${delivery.branch}: ${unverified.why ?? ""}`,
-        fix: "repair what it names, or check the branch yourself"
-      };
-    }
-    const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no));
-    if (missing) {
-      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
-    }
-    const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeAhead(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
-    return ahead ? {
-      message: `the worktree ${ahead.worktree?.path ?? ""} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
-      fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`
-    } : void 0;
-  }
-};
-function removalOf(worktrees) {
-  const present = worktrees.filter(({ head }) => head);
-  const current = present.find(({ isCurrent }) => isCurrent);
-  if (current) {
-    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: "run team close from the main checkout" };
-  }
-  const dirty = present.find(({ changes }) => changes.length > 0);
-  if (dirty) {
-    return {
-      message: `the worktree ${dirty.path} has uncommitted changes: ${dirty.changes.join(", ")}`,
-      fix: "commit or discard them there, or close without --remove-worktree"
-    };
-  }
-  const kept = worktrees.filter(({ error }) => error).map(({ path }) => `kept ${path}: Git cannot read it`);
-  if (present.length === 0) {
-    return { effects: [], notes: kept.length > 0 ? kept : ["no ticket worktree to remove"] };
-  }
-  return {
-    effects: present.map(({ path, reports }) => ({ kind: "orca.removeWorktree", path, discardUntracked: reports })),
-    notes: [...present.map(({ path }) => `removed ${path}`), ...kept]
-  };
-}
-var close = {
-  name: "close",
-  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated],
-  readsChanges: true,
-  decide: ({ state, delivery }, { removeWorktree }) => {
-    const { feature, runId, base } = state;
-    if (!delivery) {
-      throw new Error("team close: the snapshot has no delivery");
-    }
-    const { branch, head, worktrees } = delivery;
-    if (!head) {
-      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
-    }
-    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
-    if ("message" in removal) {
-      return refuse(removal.message, removal.fix);
-    }
-    return plan(
-      [
-        {
-          type: "run.closed",
-          v: 1,
-          feature,
-          runId,
-          actor: "orchestrator",
-          idemKey: `close:${feature}`,
-          data: { merged: false, branch, commit: head, worktree_removed: removal.effects.length > 0 }
-        }
-      ],
-      { effects: removal.effects, notes: [`${branch} is at ${head}`, ...removal.notes] }
-    );
-  }
-};
-
 // domain/worker-spec.ts
 var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
 var verdicts = {
@@ -11101,7 +10992,7 @@ function syncedEvent({ feature, runId }, events, op, given = {}) {
   return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...given } };
 }
 function trackerOps(state, tracker, mainCheckout) {
-  if (!tracker || state.closed) {
+  if (!tracker) {
     return [];
   }
   const comments = state.submissions.filter(({ ticket, role, verdict }) => Object.hasOwn(state.links, ticket) && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((submission) => commentOp(state.links[submission.ticket], submission));
@@ -11118,6 +11009,123 @@ function trackerOps(state, tracker, mainCheckout) {
   const worklogs = state.integrations.filter(({ ticket }) => Object.hasOwn(state.links, ticket)).map((one) => worklogOp(state.links[one.ticket], one));
   return [...planned2, ...comments, ...worklogs].filter(({ id }) => !state.synced.includes(id));
 }
+
+// usecases/close.ts
+var closeBeforeGate2 = {
+  id: "close-before-gate2",
+  severity: "deny",
+  check: ({ state }) => state.gates.gate2 !== "approved" ? {
+    message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
+    fix: "team next lists what comes before it"
+  } : void 0
+};
+var workerRunning = {
+  id: "worker-running",
+  severity: "deny",
+  check: ({ tasks }) => {
+    const running = tasks.filter(({ status: status3 }) => status3 === "dispatched");
+    return running.length > 0 ? {
+      message: `a worker still has ${running.map(({ id, title }) => `${id} (${title})`).join(", ")}`,
+      fix: "end the turn and wait for its team submit; if that worker is gone, stop it in Orca first"
+    } : void 0;
+  }
+};
+function unverifiable(state, delivery, no) {
+  const work = delivery.tickets[no];
+  if (!work) {
+    return "no report names the commit that passed";
+  }
+  return work.error ?? worktreeOfTicket(state, delivery, no)?.error;
+}
+var ticketNotIntegrated = {
+  id: "ticket-not-integrated",
+  severity: "deny",
+  check: ({ state, delivery }) => {
+    if (!delivery) {
+      return;
+    }
+    const unverified = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, why: delivery.head && unverifiable(state, delivery, no) })).find(({ why }) => why);
+    if (unverified) {
+      return {
+        message: `cannot verify that ticket ${unverified.no} is in ${delivery.branch}: ${unverified.why ?? ""}`,
+        fix: "repair what it names, or check the branch yourself"
+      };
+    }
+    const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no));
+    if (missing) {
+      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
+    }
+    const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeAhead(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
+    return ahead ? {
+      message: `the worktree ${ahead.worktree?.path ?? ""} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
+      fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`
+    } : void 0;
+  }
+};
+var trackerPending = {
+  id: "tracker-pending",
+  severity: "warn",
+  check: ({ state, config, mainCheckout }) => {
+    const ops = trackerOps(state, config.tracker, mainCheckout);
+    const fix = `team tracker pending --feature ${quoted(state.feature)}`;
+    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(", ")}`, fix } : void 0;
+  }
+};
+function removalOf(worktrees) {
+  const present = worktrees.filter(({ head }) => head);
+  const current = present.find(({ isCurrent }) => isCurrent);
+  if (current) {
+    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: "run team close from the main checkout" };
+  }
+  const dirty = present.find(({ changes }) => changes.length > 0);
+  if (dirty) {
+    return {
+      message: `the worktree ${dirty.path} has uncommitted changes: ${dirty.changes.join(", ")}`,
+      fix: "commit or discard them there, or close without --remove-worktree"
+    };
+  }
+  const kept = worktrees.filter(({ error }) => error).map(({ path }) => `kept ${path}: Git cannot read it`);
+  if (present.length === 0) {
+    return { effects: [], notes: kept.length > 0 ? kept : ["no ticket worktree to remove"] };
+  }
+  return {
+    effects: present.map(({ path, reports }) => ({ kind: "orca.removeWorktree", path, discardUntracked: reports })),
+    notes: [...present.map(({ path }) => `removed ${path}`), ...kept]
+  };
+}
+var close = {
+  name: "close",
+  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated, trackerPending],
+  readsChanges: true,
+  decide: ({ state, delivery }, { removeWorktree }) => {
+    const { feature, runId, base } = state;
+    if (!delivery) {
+      throw new Error("team close: the snapshot has no delivery");
+    }
+    const { branch, head, worktrees } = delivery;
+    if (!head) {
+      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
+    }
+    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
+    if ("message" in removal) {
+      return refuse(removal.message, removal.fix);
+    }
+    return plan(
+      [
+        {
+          type: "run.closed",
+          v: 1,
+          feature,
+          runId,
+          actor: "orchestrator",
+          idemKey: `close:${feature}`,
+          data: { merged: false, branch, commit: head, worktree_removed: removal.effects.length > 0 }
+        }
+      ],
+      { effects: removal.effects, notes: [`${branch} is at ${head}`, ...removal.notes] }
+    );
+  }
+};
 
 // domain/next.ts
 var cli = (feature) => (command) => feature === void 0 ? `team ${command}` : `team ${command} --feature ${feature}`;
@@ -11924,6 +11932,7 @@ function flagError({ id, takes }, { task, hours }) {
 }
 var trackerDone = {
   name: "tracker done",
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, events, config, mainCheckout }, input) => {
     const { op, task, hours } = input;
@@ -11945,6 +11954,7 @@ var trackerDone = {
 // usecases/tracker-link.ts
 var trackerLink = {
   name: "tracker link",
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, events }, { ticket, task }) => {
     const no = ticketNo(ticket);
@@ -11963,7 +11973,7 @@ var trackerLink = {
 };
 
 // usecases/tracker-pending.ts
-var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
+var trackerPending2 = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
   const { id, ticket, tool, args, agentTime: agentTime2 } = found2;
   return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: doneCommand(found2, {}, feature) };
 });
@@ -12496,7 +12506,7 @@ async function notify(deps2, context, config, events) {
   await calls.reduce(async (previous, { hook, event }) => {
     await previous;
     try {
-      await (hook === "tracker.sync" ? deps2.tracker.sync(event) : runner.run(hook, event));
+      await runner.run(hook, event);
     } catch (error) {
       complain(deps2, { message: `hook ${hook} on ${event.type} failed: ${error.message}` });
     }
@@ -13045,7 +13055,7 @@ var inboxTriageCommand = buildCommand({
 var trackerPendingCommand = buildCommand({
   func(flags) {
     return reported(this, "tracker pending", async () => {
-      const ops = await runQuery(this.deps, trackerPending(flags.feature), { feature: flags.feature });
+      const ops = await runQuery(this.deps, trackerPending2(flags.feature), { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(ops)}
 ` : pendingLines(ops));
       return 0;
@@ -13195,7 +13205,7 @@ var closeCommand = buildCommand({
   },
   docs: {
     brief: "Close the Run once every passed ticket is in the feature branch; never merges into the base branch",
-    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
+    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add, tracker done and tracker link. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). Warns while tracker ops are pending (tracker-pending): they stay pending after close. --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
   }
 });
 var initCommand = buildCommand({
@@ -13281,7 +13291,6 @@ var deps = {
   config: configFile,
   telemetry: telemetryPath === void 0 ? noopTelemetry : sqliteTelemetry(telemetryPath, { "service.name": "team-cli" }),
   sessions: sessions(),
-  tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
   isFile,

@@ -37,6 +37,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 ## Judgement
 
 - **`partial`, `blocked`, `failed`, `inconclusive`:** find the cause in the report. Send back when the ticket still holds and the obstacle is gone (add the missing fact to the ticket, or pick a stronger `--tier`). Re-scope through a new Gate 1 when the ticket is wrong or too big. Ask the PO when it turns on scope, a business rule or access.
+- **Tracker ops** (`team next` lists them): follow `team tracker pending`. Ask the PO for the hours of all pending work logs in one question, with the agent time it shows.
 - **Support Engineer or QC report:** `team` prints no fixed step after these; use the findings to choose the ticket's next dispatch.
 - **Gate 2 rejected:** dispatch the Builder on the ticket the answer concerns; a new requirement goes through Gate 1.
 - **Same worker or a new one:** a later step of a ticket, and the next ticket after a merged one, go to the session of the last worker in that role in the worktree, which knows the work. Add `--fresh` when that session went wrong (looping, lost in a long context) or the step needs a clean read.

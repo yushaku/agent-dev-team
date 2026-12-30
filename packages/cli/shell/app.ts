@@ -406,8 +406,9 @@ const closeCommand = buildCommand<CommandFlags & { readonly 'remove-worktree'?: 
   docs: {
     brief: 'Close the Run once every passed ticket is in the feature branch; never merges into the base branch',
     fullDescription:
-      'Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), ' +
+      'Close the Run; never merges into the base branch. A closed Run takes no write but retro add, tracker done and tracker link. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), ' +
       'and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). ' +
+      'Warns while tracker ops are pending (tracker-pending): they stay pending after close. ' +
       '--remove-worktree is refused from inside a ticket worktree or over uncommitted changes.',
   },
 });

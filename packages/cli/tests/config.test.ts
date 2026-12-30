@@ -8,7 +8,7 @@ import { configFile } from '../adapters/config-file.ts';
 import { exec } from '../adapters/exec.ts';
 import { isDirectory, isFile } from '../adapters/files.ts';
 import { gitCli } from '../adapters/git-cli.ts';
-import { noTracker, scriptHooks } from '../adapters/integrations.ts';
+import { scriptHooks } from '../adapters/integrations.ts';
 import { orcaCli } from '../adapters/orca-cli.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
@@ -29,7 +29,6 @@ const deps: Omit<Deps, 'cwd'> = {
   config: configFile,
   telemetry: noopTelemetry,
   sessions: {},
-  tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
   teamHome: '/team',

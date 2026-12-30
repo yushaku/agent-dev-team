@@ -8,6 +8,7 @@ export type TrackerLinkInput = { readonly ticket: string; readonly task: string 
 
 export const trackerLink: UseCase<TrackerLinkInput> = {
   name: 'tracker link',
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, events }, { ticket, task }) => {
     const no = ticketNo(ticket);

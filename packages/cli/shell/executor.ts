@@ -134,7 +134,7 @@ export async function notify(deps: Deps, context: Pick<Context, 'mainCheckout'>,
   await calls.reduce(async (previous, { hook, event }) => {
     await previous;
     try {
-      await (hook === 'tracker.sync' ? deps.tracker.sync(event) : runner.run(hook, event));
+      await runner.run(hook, event);
     } catch (error) {
       complain(deps, { message: `hook ${hook} on ${event.type} failed: ${(error as Error).message}` });
     }

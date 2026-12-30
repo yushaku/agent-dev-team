@@ -40,7 +40,7 @@ export type ProjectConfig = {
   readonly maxAgents: number;
   /** A project's own severity for a policy id; 'off' skips it. */
   readonly policies: Readonly<Record<string, Severity | 'off'>>;
-  /** By event type: `tracker.sync`, `pr.draft` or a script path under `.team/scripts/`. */
+  /** By event type: `pr.draft` or a script path under `.team/scripts/`. */
   readonly hooks: Readonly<Partial<Record<EventType, readonly string[]>>>;
 };
 

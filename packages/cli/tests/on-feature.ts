@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDirectory, isFile } from '../adapters/files.ts';
-import { noTracker, scriptHooks } from '../adapters/integrations.ts';
+import { scriptHooks } from '../adapters/integrations.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
@@ -99,7 +99,6 @@ export async function onFeature(
       config: { load: loadConfig },
       telemetry,
       sessions,
-      tracker: noTracker,
       hooks: scriptHooks,
       openStore: openSqliteStore,
       isFile,

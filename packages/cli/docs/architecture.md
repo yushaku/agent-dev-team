@@ -22,7 +22,7 @@ flowchart TB
         D3["nextSteps(state)"]
     end
     subgraph Ports["ports/: interface"]
-        P1["EventStore, Orca, Git, ConfigSource,<br/>Tracker, HookRunner, Telemetry"]
+        P1["EventStore, Orca, Git, ConfigSource,<br/>HookRunner, Telemetry"]
     end
     subgraph Adapters["adapters/: hiện thực"]
         A1["sqlite-store, orca-cli, git-cli,<br/>config-file, integrations, telemetry-sqlite / noop"]

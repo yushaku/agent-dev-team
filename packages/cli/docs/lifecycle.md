@@ -70,4 +70,4 @@ Khi Run còn nợ lệnh ghi tracker (`team tracker pending`), danh sách có th
 | `team integrate --ticket` | `ticket.integrated` | chỉ cần khi `team next` liệt kê nó; flag và điều kiện từ chối: `team integrate --help` |
 | `team close` | `run.closed` | kiểm mọi ticket đạt đã vào branch của feature, không bao giờ merge vào base. Điều kiện từ chối: `team close --help` |
 
-Tracker sync và tạo PR không phải lệnh riêng mà là hook ([extensions.md](extensions.md)).
+Tạo PR không phải lệnh riêng mà là hook; lệnh ghi tracker do `team tracker` liệt kê cho Orchestrator ([extensions.md](extensions.md)).
