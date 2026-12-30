@@ -1,4 +1,5 @@
 import { mountDateRange, recentRange } from './components/date-range.js';
+import { mountHandoffFlow } from './components/handoff-flow.js';
 import { mountLiveRuns } from './components/live-runs.js';
 import { renderTreemap } from './components/treemap.js';
 
@@ -9,7 +10,12 @@ const allProjects = document.querySelector('#all-projects');
 const activeProject = document.querySelector('#active-project');
 const activeTask = document.querySelector('#active-task');
 const taskDivider = document.querySelector('#task-divider');
+const handoffLink = document.querySelector('#handoff-link');
 const host = window.orca;
+const showHandoff = mountHandoffFlow(document.querySelector('#handoff-flow'), async (runId) => {
+  const reply = await host.plugin.request('telemetry.handoffs', { runId });
+  return reply && 'output' in reply ? reply.output : reply;
+});
 let range = recentRange();
 let sequence = 0;
 let loading = false;
@@ -61,6 +67,7 @@ function updateUsage() {
 
 function selectScope(project, task = null) {
   selection = project === null ? null : { project, task };
+  void showHandoff(task);
   scope.hidden = !selection;
   activeProject.textContent = project ?? '';
   if (project !== null && !task) {
@@ -69,7 +76,7 @@ function selectScope(project, task = null) {
     activeProject.removeAttribute('aria-current');
   }
   activeTask.textContent = task?.title ?? '';
-  activeTask.hidden = taskDivider.hidden = !task;
+  activeTask.hidden = taskDivider.hidden = handoffLink.hidden = !task;
   updateUsage();
   if (selection) {
     (task ? activeProject : allProjects).focus();

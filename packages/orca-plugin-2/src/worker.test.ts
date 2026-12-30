@@ -97,7 +97,7 @@ async function over(steps: Step[], spans: (project: string) => Span[] = () => []
 }
 
 const closedRun: Step[] = [
-  started,
+  [0, 'run.started', { objective: 'Fix the checkout crash' }],
   gate(1, 'gate.opened', 'gate1'),
   gate(3, 'gate.resolved', 'gate1'),
   planned,
@@ -114,6 +114,8 @@ void test('a Run becomes Ticket timelines with durations, fix rounds, attempts a
   const store = await over(closedRun, (project) => [span(project, { 'team.agent': 'claude', 'team.model': 'sonnet' }, { traceId: 'trace-t1' })]);
   const detail = await store.detail();
   assert.ok(detail);
+  assert.equal(detail.run.objective, 'Fix the checkout crash');
+  assert.equal((await store.list()).runs[0]?.objective, detail.run.objective);
   assert.deepEqual(detail.gates, [{ gate: 'gate1', startMs: minute(1), endMs: minute(3), running: false }]);
   assert.deepEqual(await store.bars(), [
     ['build', 1, 1, 4, 10, 'implemented', false],

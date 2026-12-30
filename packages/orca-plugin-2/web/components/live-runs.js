@@ -1,6 +1,20 @@
 const projectName = (project) => project.split(/[\\/]/).filter(Boolean).at(-1) ?? project;
 const runKey = ({ project, feature, runId }) => JSON.stringify([project, feature, runId]);
+const runTitle = ({ objective, feature }) => objective || feature.replaceAll('-', ' ');
 const working = 'Đang chạy';
+
+function runOptions(runs) {
+  const labels = runs.map((run) => `${runTitle(run)} · ${projectName(run.project)}`);
+  const counts = new Map();
+  for (const label of labels) {
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return runs.map((run, index) => {
+    const label = labels[index];
+    const suffix = counts.get(label) > 1 ? ` · ${run.runId.slice(-8)}` : '';
+    return new Option(label + suffix, runKey(run));
+  });
+}
 
 function element(tag, className, text = '') {
   const node = document.createElement(tag);
@@ -75,12 +89,13 @@ function renderTree(container, { run, tickets, gates }) {
   const waiting = [...new Set(gates.filter((gate) => gate.running).map((gate) => gate.gate))];
   const count = tickets.reduce((total, ticket) => total + ticket.dispatches.filter((work) => work.running).length, 0);
   const root = card({
-    title: run.feature,
+    title: runTitle(run),
     status: waiting.length ? 'Chờ duyệt' : working,
     tone: waiting.length ? 'waiting' : 'working',
-    meta: `${projectName(run.project)} · ${run.runId}`,
+    meta: projectName(run.project),
     info: [`${count} lượt đang chạy`, time(run), ...waiting].join(' · '),
   });
+  root.title = run.runId;
   root.classList.add('live-root');
   container.replaceChildren(root);
   if (tickets.length) {
@@ -154,7 +169,7 @@ export function mountLiveRuns(section, request) {
       const first = runs[0];
       const fallback = first ? runKey(first) : '';
       pick(runs.some((run) => runKey(run) === selected) ? selected : fallback);
-      select.replaceChildren(...runs.map((run) => new Option(`${run.feature} · ${projectName(run.project)} · ${run.runId}`, runKey(run))));
+      select.replaceChildren(...runOptions(runs));
       select.value = selected;
       select.hidden = runs.length < 2;
       if (!runs.length) {

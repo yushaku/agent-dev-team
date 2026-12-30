@@ -1,10 +1,7 @@
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { build } from '../../orca-plugin/ledger/dashboard.ts';
 import { NO_REPO } from '../../orca-plugin/ledger/metadata.ts';
 import type { DashboardData } from '../../orca-plugin/ledger/protocol.ts';
+import { openLedger } from './ledger.ts';
 import type { UsageProject, UsageRange, UsageSnapshot } from './protocol.ts';
 
 function date(value: string): Date {
@@ -52,12 +49,8 @@ export function readUsage({ start, end }: UsageRange): UsageSnapshot {
     throw new Error('Ngày kết thúc phải từ ngày bắt đầu trở đi.');
   }
   last.setDate(last.getDate() + 1);
-  const path = join(process.env['AGENT_LEDGER_HOME'] || join(homedir(), '.agents/ledger'), 'ledger.sqlite');
-  if (!existsSync(path)) {
-    return { available: false, projects: [] };
-  }
-  using db = new DatabaseSync(path, { readOnly: true, timeout: 3000 });
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'dashboard_sessions'").get()) {
+  using db = openLedger();
+  if (!db?.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'dashboard_sessions'").get()) {
     return { available: false, projects: [] };
   }
   db.exec('BEGIN');

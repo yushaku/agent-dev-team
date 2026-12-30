@@ -43,6 +43,7 @@ export interface RunKey {
 }
 
 export interface RunSummary extends RunKey, Bar, Totals {
+  objective: string | null;
   tickets: number;
 }
 
@@ -86,9 +87,33 @@ export interface UsageSnapshot {
   projects: UsageProject[];
 }
 
+interface HandoffEvent {
+  at: number;
+  kind: string;
+  from: string;
+  to: string;
+  text: string;
+}
+
+interface HandoffBlock {
+  title: string;
+  role: string;
+  start: number;
+  end: number | null;
+  kind: 'worker' | 'gate';
+}
+
+export interface HandoffFlow {
+  title: string;
+  start: number;
+  blocks: HandoffBlock[];
+  events: HandoffEvent[];
+}
+
 declare module 'orca' {
   interface PluginRequests {
     'telemetry.usage': { input: UsageRange; output: UsageSnapshot };
+    'telemetry.handoffs': { input: { runId: string }; output: HandoffFlow | null };
     /** Newest Run first, at most 100; project totals cover every Run. */
     'telemetry.runs': { output: { runs: RunSummary[]; projects: ProjectTotals[]; failed: ProjectFailure[] } };
     /** null: the store has no such Run. */

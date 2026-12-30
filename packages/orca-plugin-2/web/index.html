@@ -6,6 +6,7 @@
     <title>Monitor</title>
     <link rel="stylesheet" href="./monitor.css" />
     <link rel="stylesheet" href="./components/live-runs.css" />
+    <link rel="stylesheet" href="./components/handoff-flow.css" />
     <script type="module" src="./monitor.js"></script>
   </head>
   <body>
@@ -33,9 +34,15 @@
             <button type="button" id="active-project"></button>
             <span id="task-divider" aria-hidden="true" hidden>/</span>
             <span id="active-task" aria-current="true" hidden></span>
+            <a id="handoff-link" href="#handoff-flow" hidden>Xem flow bàn giao</a>
           </nav>
           <p id="status" class="status" role="status">Đang tải dữ liệu…</p>
           <div id="treemap" class="treemap" aria-label="Token theo project và công việc" hidden></div>
+        </section>
+        <section id="handoff-flow" class="usage handoff-flow" aria-labelledby="handoff-title" tabindex="-1" hidden>
+          <h2 id="handoff-title">Flow bàn giao</h2>
+          <p class="handoff-status" role="status"></p>
+          <div class="handoff-content"></div>
         </section>
       </div>
     </main>

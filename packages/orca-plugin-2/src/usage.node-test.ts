@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PARSER_VERSION, projections } from '../../orca-plugin/ledger/derived.ts';
 import { Store } from '../../orca-plugin/ledger/store.ts';
+import { readHandoffs } from './handoffs.ts';
 import { readUsage } from './usage.ts';
 
 const at = (day: number, hour = 0) => new Date(2026, 0, day, hour).getTime() / 1000;
@@ -17,7 +18,7 @@ const call = (ts: number, fresh: number) => ({
   kind: 'call',
 });
 
-test('the monitor reads projected usage and groups only calls in the inclusive range', () => {
+test('the monitor groups usage by date and looks up the selected Run’s recorded handoffs', () => {
   const home = mkdtempSync(join(tmpdir(), 'monitor-ledger-'));
   const original = process.env['AGENT_LEDGER_HOME'];
   process.env['AGENT_LEDGER_HOME'] = home;
@@ -29,13 +30,23 @@ test('the monitor reads projected usage and groups only calls in the inclusive r
       const runSource = store.source('orca', JSON.stringify(['run-list', '--page', '0']));
       const runs = [{ id: 'demo', objective: 'Task title', created_at: new Date(at(1) * 1000).toISOString() }];
       store.record(runSource, 1, 'result', Buffer.from(JSON.stringify({ runs })));
-      for (const [command, key] of [
-        ['task-list', 'tasks'],
-        ['gate-list', 'gates'],
-        ['worker-list', 'workers'],
-      ]) {
-        const source = store.source('orca', JSON.stringify([command, '--run', 'demo']));
-        store.record(source, 1, 'result', Buffer.from(JSON.stringify({ [key]: [] })));
+      const records = [
+        [['task-list', '--run', 'demo'], { tasks: [{ id: 't1', title: 'builder: Implement' }] }],
+        [['gate-list', '--run', 'demo'], { gates: [] }],
+        [['worker-list', '--run', 'demo'], { workers: [{ dispatchId: 'd1', taskId: 't1' }] }],
+        [['worker-show', '--dispatch', 'd1'], { dispatch: { taskId: 't1', dispatchedAt: new Date(at(1) * 1000).toISOString() } }],
+        [
+          ['inbox', '--run', 'demo'],
+          {
+            messages: [
+              { id: 'm1', from_handle: 'dispatch:d1', to_handle: 'run:demo', subject: 'Report ready', created_at: new Date(at(2) * 1000).toISOString() },
+            ],
+          },
+        ],
+      ];
+      for (const [args, result] of records) {
+        const source = store.source('orca', JSON.stringify(args));
+        store.record(source, 1, 'result', Buffer.from(JSON.stringify(result)));
       }
       projections(store)();
       const source = store.source('codex', '/fixture');
@@ -82,6 +93,17 @@ test('the monitor reads projected usage and groups only calls in the inclusive r
     assert.deepEqual(usage('2026-01-04', '2026-01-04'), { available: true, projects: [] });
     assert.throws(() => usage('2026-02-30', '2026-03-01'));
     assert.throws(() => usage('2026-01-03', '2026-01-02'));
+    const flow = readHandoffs({ runId: 'demo' });
+    assert.equal(flow?.title, 'Task title');
+    assert.deepEqual(flow.blocks, [{ title: 'builder: Implement', role: 'builder', start: at(1), end: null, kind: 'worker' }]);
+    assert.deepEqual(
+      flow.events.map(({ from, to }) => [from, to]),
+      [
+        ['Orchestrator', 'builder: Implement'],
+        ['builder: Implement', 'Orchestrator'],
+      ],
+    );
+    assert.equal(readHandoffs({ runId: 'unknown' }), null);
   } finally {
     if (original === undefined) {
       delete process.env['AGENT_LEDGER_HOME'];

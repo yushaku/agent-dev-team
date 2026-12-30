@@ -303,293 +303,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 var telemetryDbPath = (env2) => join(env2["AGENT_TELEMETRY_HOME"] || join(env2["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
 
-// ../cli/domain/events.ts
-var field = (event2, key) => {
-  const value = event2.data[key];
-  return typeof value === "string" ? value : "";
-};
-
-// ../cli/domain/state.ts
-var dispatchedType = "task.dispatched";
-var noFacts = (feature, checkRoles2) => ({
-  feature,
-  checkRoles: checkRoles2,
-  runId: "-",
-  branch: "",
-  base: "",
-  closed: false,
-  gates: {},
-  workspaces: {},
-  lastTicketIn: {},
-  tickets: [],
-  integrations: {},
-  reports: [],
-  overrides: []
-});
-function untilClosed(events) {
-  const closed = events.findIndex(({ type }) => type === "run.closed");
-  return closed === -1 ? events : events.slice(0, closed + 1);
-}
-function gateWaits(events) {
-  const open = /* @__PURE__ */ new Map();
-  const ended = [];
-  let facts = noFacts("", []);
-  for (const event2 of untilClosed(events)) {
-    facts = apply(facts, event2);
-    for (const [gate3, opened] of open) {
-      if (facts.closed || facts.gates[gate3] !== "open") {
-        ended.push({ gate: gate3, opened, ended: event2 });
-        open.delete(gate3);
-      }
-    }
-    const gate2 = field(event2, "gate");
-    if (event2.type === "gate.opened" && !open.has(gate2)) {
-      open.set(gate2, event2);
-    }
-  }
-  const waiting = [...open].map(([gate2, opened]) => ({ gate: gate2, opened }));
-  return [...ended, ...waiting].sort((a, b) => a.opened.seq - b.opened.seq);
-}
-function ticketHistory(events, checkRoles2) {
-  const last = /* @__PURE__ */ new Map();
-  let facts = noFacts("", checkRoles2);
-  const counted = untilClosed(events);
-  for (const event2 of counted) {
-    facts = apply(facts, event2);
-    for (const ticket of facts.tickets) {
-      last.set(ticket.no, ticket);
-    }
-  }
-  const planned2 = new Set(facts.tickets.map(({ no }) => no));
-  const worked = new Set(counted.filter(({ type }) => type === dispatchedType).map((event2) => ticketNo(field(event2, "ticket"))));
-  return inOrder([...last.values()].filter(({ no }) => planned2.has(no) || worked.has(no)));
-}
-function apply(facts, event2) {
-  switch (event2.type) {
-    case "run.started": {
-      return { ...facts, runId: event2.runId, branch: field(event2, "branch"), base: field(event2, "base") };
-    }
-    case "tickets.planned": {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event2) };
-    }
-    case "gate.opened": {
-      return { ...facts, gates: { ...facts.gates, [field(event2, "gate")]: "open" } };
-    }
-    case "gate.resolved": {
-      return { ...facts, gates: { ...facts.gates, [field(event2, "gate")]: event2.data.approved === true ? "approved" : "rejected" } };
-    }
-    case "task.dispatched": {
-      const path = field(event2, "workspace");
-      const no = ticketNo(field(event2, "ticket"));
-      const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
-      const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event2) };
-    }
-    case "report.submitted": {
-      return withReport(facts, event2);
-    }
-    case "ticket.integrated": {
-      const no = field(event2, "ticket");
-      const commit = field(event2, "commit");
-      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
-      return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
-    }
-    case "policy.overridden": {
-      return { ...facts, overrides: [...facts.overrides, field(event2, "policy")] };
-    }
-    // Findings and the team repo's inbox (domain/inbox.ts): the Run goes on as before.
-    case "retro.finding":
-    case "feedback.received":
-    case "feedback.triaged": {
-      return facts;
-    }
-    case "run.closed": {
-      return { ...facts, closed: true };
-    }
-  }
-}
-var withoutGate2 = (gates) => Object.fromEntries(Object.entries(gates).filter(([gate2]) => gate2 !== "gate2"));
-var ticketNo = (no) => String(no).padStart(2, "0");
-var inOrder = (tickets) => tickets.toSorted((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
-function planned(tickets, event2) {
-  const plan = event2.data.tickets;
-  return inOrder(
-    plan.map(({ no, blocked_by = [] }) => ({
-      round: 1,
-      checks: {},
-      ...tickets.find((ticket) => ticket.no === ticketNo(no)),
-      no: ticketNo(no),
-      blockedBy: blocked_by.map(ticketNo)
-    }))
-  );
-}
-function dispatched(tickets, event2) {
-  const no = ticketNo(field(event2, "ticket"));
-  const ticket = {
-    // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
-    ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [], checks: {} },
-    round: event2.data.round,
-    taskOut: { id: field(event2, "orca_task_id"), role: field(event2, "role") }
-  };
-  return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
-}
-function withReport(facts, event2) {
-  const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event2, "orca_task_id"));
-  if (!ticket?.taskOut) {
-    return facts;
-  }
-  const { taskOut, integrated, ...rest } = ticket;
-  const report = { role: taskOut.role, verdict: field(event2, "verdict") };
-  const isCheck = facts.checkRoles.includes(report.role);
-  const isBuild = report.role === builder;
-  const before = isBuild ? {} : ticket.checks;
-  const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
-  const newRound = !asksChanges(ticket) && asksChanges({ checks });
-  const after = {
-    ...rest,
-    ...!isBuild && integrated !== void 0 && { integrated },
-    ...isBuild && { build: report.verdict },
-    report,
-    checks,
-    round: newRound ? ticket.round + 1 : ticket.round
-  };
-  return {
-    ...facts,
-    tickets: facts.tickets.map((known) => known === ticket ? after : known),
-    reports: [...facts.reports, { ...report, seq: event2.seq, ticket: ticket.no, path: field(event2, "report_path"), commit: field(event2, "commit") }]
-  };
-}
-var builder = "builder";
-var changesRequested = "changes requested";
-var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
-
-// src/runs.ts
-var projectOf = (span2) => span2.attributes["team.project"] ?? span2.resource?.["team.project"];
-var atMs = (event2) => Date.parse(event2.at);
-var barOf = (start, end, now) => ({
-  startMs: atMs(start),
-  endMs: end ? atMs(end) : now,
-  running: end === void 0
-});
-function spansOf(spans, dispatched2, report) {
-  const traces = new Set([dispatched2.traceId, report?.traceId].filter((id) => id !== void 0));
-  const dispatchId = field(dispatched2, "dispatch_id");
-  return spans.filter(
-    (span2) => traces.has(span2.traceId) || span2.links.some((link) => link.traceId === dispatched2.traceId) || span2.attributes["team.dispatch_id"] === dispatchId
-  );
-}
-function said(spans, name) {
-  for (const attributes2 of spans.flatMap((span2) => [span2.attributes, ...span2.events.map((event2) => event2.attributes)])) {
-    const value = attributes2[name];
-    if (typeof value === "string") {
-      return value;
-    }
-  }
-  return null;
-}
-function kindOf(reviewRoles, role2, round) {
-  if (reviewRoles.includes(role2)) {
-    return "review";
-  }
-  return round > 1 ? "fix" : "build";
-}
-var reportOf = (events, dispatched2) => events.find((other) => other.type === "report.submitted" && field(other, "orca_task_id") === field(dispatched2, "orca_task_id"));
-function dispatches(events, closed, { reviewRoles, spans, now }) {
-  return events.filter((event2) => event2.type === "task.dispatched").map((event2) => {
-    const report = reportOf(events, event2);
-    const end = report ?? closed;
-    const role2 = field(event2, "role");
-    const round = Number(event2.data["round"]);
-    const own = spansOf(spans, event2, report);
-    return {
-      ...barOf(event2, end, now),
-      ticket: ticketNo(field(event2, "ticket")),
-      kind: kindOf(reviewRoles, role2, round),
-      role: role2,
-      round,
-      attempt: Number(event2.data["attempt"]),
-      catalog: field(event2, "catalog") || null,
-      agent: said(own, "team.agent"),
-      model: said(own, "team.model"),
-      verdict: report ? field(report, "verdict") : null
-    };
-  });
-}
-var sum = (values) => values.reduce((total, value) => total + value, 0);
-var totals = (work, fixRounds) => ({
-  workerMs: sum(work.map((w) => w.endMs - w.startMs)),
-  fixRounds,
-  attempts: work.length
-});
-function toRun(path, started, events, source) {
-  const { reviewRoles, now } = source;
-  const { feature, runId } = started;
-  const closed = events.find((event2) => event2.type === "run.closed");
-  const work = dispatches(events, closed, source);
-  const tickets = ticketHistory(events, reviewRoles).map(({ no, round }) => {
-    const own = work.filter((w) => w.ticket === no);
-    return {
-      ticket: no,
-      ...totals(own, round - 1),
-      dispatches: own.map(({ ticket: _ticket, ...dispatch }) => dispatch)
-    };
-  });
-  const gates = gateWaits(events).map(({ gate: gate2, opened, ended }) => ({ gate: gate2, ...barOf(opened, ended, now) }));
-  const summary = {
-    project: path,
-    feature,
-    runId,
-    ...barOf(started, closed, now),
-    ...totals(work, sum(tickets.map((ticket) => ticket.fixRounds))),
-    tickets: tickets.length
-  };
-  return { summary, tickets, gates };
-}
-function runsOf({ path, reviewRoles, events }, spans, now) {
-  const source = { reviewRoles, spans: spans.filter((span2) => projectOf(span2) === path), now };
-  return events.filter((event2) => event2.type === "run.started").map((started) => {
-    const own = [...untilClosed(events.filter((event2) => event2.feature === started.feature && event2.runId === started.runId))];
-    return toRun(path, started, own, source);
-  });
-}
-function runList(paths, read3, now) {
-  const failed = [];
-  const found = paths.flatMap((path) => {
-    try {
-      const runs = runsOf(read3(path), [], now);
-      return runs.length > 0 ? [{ path, runs }] : [];
-    } catch (error) {
-      failed.push({ project: path, error: String(error) });
-      return [];
-    }
-  });
-  return {
-    failed,
-    runs: found.flatMap(({ runs }) => runs.map((run2) => run2.summary)).sort((a, b) => b.startMs - a.startMs).slice(0, 100),
-    projects: found.map(({ path, runs }) => {
-      const each = runs.map((run2) => run2.summary);
-      return {
-        project: path,
-        runs: runs.length,
-        workerMs: sum(each.map((run2) => run2.workerMs)),
-        // Ticket numbers repeat from Run to Run, so fix rounds add up per Run.
-        fixRounds: sum(each.map((run2) => run2.fixRounds)),
-        attempts: sum(each.map((run2) => run2.attempts))
-      };
-    })
-  };
-}
-function runDetail(project2, key, spans, now) {
-  const run2 = runsOf(project2, spans, now).find(({ summary }) => summary.feature === key.feature && summary.runId === key.runId);
-  return run2 ? { run: run2.summary, tickets: run2.tickets, gates: run2.gates } : null;
-}
-
-// src/usage.ts
-import { existsSync as existsSync5 } from "node:fs";
-import { homedir as homedir6 } from "node:os";
-import { join as join9 } from "node:path";
-import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
-
 // ../orca-plugin/ledger/json.ts
 function parse(text3) {
   return JSON.parse(text3);
@@ -680,75 +393,6 @@ function required(value) {
   }
   return value;
 }
-
-// ../orca-plugin/ledger/session-json.ts
-var time = nullable(number);
-var context = requiredFields({ cwd: nullable(string), branch: nullable(string) });
-var readContext = (value) => {
-  const base = context(value);
-  return base ? { ...base, ...fields({ branch_source: string })(value) } : void 0;
-};
-var tokens = requiredFields({ fresh: number, cacheRead: number, cacheWrite: number, output: number, reasoning: number });
-var readSpan = (value) => {
-  const base = requiredFields({ ts: time, model: string, effort: nullable(string), tokens, key: nullable(string), kind: string })(value);
-  if (!base || base.kind !== "call" && base.kind !== "aggregate" && base.kind !== "residual") {
-    return void 0;
-  }
-  const result = { ...base, kind: base.kind };
-  const source = object(value);
-  if ("context" in source) {
-    result.context = readContext(source.context);
-  }
-  return result;
-};
-var event = pair(string, time);
-var readBase = requiredFields({
-  agent: string,
-  id: string,
-  cwd: nullable(string),
-  branch: nullable(string),
-  start: time,
-  end: time,
-  originator: nullable(string),
-  skills: array(event),
-  tasks: array(event),
-  subagent: boolean,
-  spans: array(readSpan),
-  preview: string,
-  role_line: nullable(string),
-  discussion: nullable(string)
-});
-var extraShape = {
-  sid: nullable(string),
-  hooks: dictionary(pair(time, string)),
-  dispatcher: boolean,
-  search: array(event),
-  runs: array(event),
-  branch_segments: array((value) => {
-    const ctx = readContext(value), at = requiredFields({ at: time })(value);
-    return ctx && at ? { ...ctx, ...at } : void 0;
-  }),
-  title: string,
-  tool_count: number,
-  discussion_read: nullable(string),
-  auxiliary: boolean
-};
-var readExtra = fields(extraShape);
-function sessionJson(text3) {
-  const value = parse(text3), base = readBase(value), extra = readExtra(value);
-  if (!base || !extra) {
-    throw new Error("Invalid cached session");
-  }
-  for (const [key, item] of Object.entries(extra)) {
-    if (Object.hasOwn(extraShape, key)) {
-      Object.assign(base, { [key]: item });
-    }
-  }
-  return base;
-}
-
-// ../orca-plugin/ledger/dashboard.ts
-import { relative as relative2, normalize as normalize2 } from "node:path";
 
 // ../orca-plugin/ledger/adapters/transcript.ts
 var usage = fields({
@@ -2025,15 +1669,15 @@ function assistantMessage3(m, s, ts, d, content2) {
 var usageKeys = ["fresh", "cacheRead", "cacheWrite", "output", "reasoning"];
 var zero = () => ({ fresh: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 });
 var readModel = fields({ id: string, providerID: string, variant: string });
-var time2 = fields({ completed: number, created: number });
+var time = fields({ completed: number, created: number });
 var readPart = fields({
   type: string,
   name: string,
-  time: time2,
+  time,
   state: fields({ input: unknown, status: string, output: string, content: array(fields({ text: string })) })
 });
 var readMessage = fields({
-  time: time2,
+  time,
   text: string,
   model: readModel,
   tokens: fields({ input: number, output: number, reasoning: number, cache: fields({ read: number, write: number }) })
@@ -2356,71 +2000,6 @@ var sourceOf = (kind) => SOURCES.find((s) => s.kind === kind);
 // ../orca-plugin/ledger/derived.ts
 var PARSER_VERSION = 16;
 
-// ../orca-plugin/ledger/features.ts
-import { basename as basename8, join as join7 } from "node:path";
-var median = (ns) => {
-  const a = ns.slice().sort((a2, b) => a2 - b), i = Math.floor(a.length / 2);
-  return a.length ? (a[i] + a[a.length - 1 >> 1]) / 2 : null;
-};
-function featureDir(repo, branch2) {
-  const name = basename8(branch2 || "");
-  return repo && !["", ".", ".."].includes(name) ? join7(repo, ".team", name) : null;
-}
-function rounds(folder) {
-  if (!folder || !dir(join7(folder, "reports"))) {
-    return null;
-  }
-  return new Set(
-    ls(join7(folder, "reports")).filter((n) => /.*-builder-r.*\.md$/.test(n)).map((n) => n.match(/-builder-r(\d+)/)?.[1]).filter(Boolean).map(Number)
-  ).size;
-}
-
-// ../orca-plugin/ledger/agents.ts
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-var AGENT_INVENTORY_TTL_MS = 10 * 60 * 1e3;
-var AGENT_LABELS_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
-function readAgents(db, now = Date.now()) {
-  const row = db.prepare("SELECT fetched_at, data FROM agent_inventory WHERE id=1").get();
-  if (!row || now - Number(row.fetched_at) > AGENT_LABELS_MAX_AGE_MS) {
-    return [];
-  }
-  try {
-    return objects(parse(String(row.data))).flatMap(({ id, name }) => typeof id === "string" && id && typeof name === "string" && name ? [{ id, name }] : []);
-  } catch {
-    return [];
-  }
-}
-
-// ../orca-plugin/ledger/sources.ts
-import { homedir as homedir5 } from "node:os";
-import { join as join8, resolve as resolve5 } from "node:path";
-var SOURCE_PATHS = Object.fromEntries(SOURCES.map((s) => [s.kind, s.root]));
-var rootOf = (kind, env2 = env) => resolve5(env2["AGENT_LEDGER_" + kind.toUpperCase()] || join8(homedir5(), required(sourceOf(kind)).root));
-var SOURCE_NOTES = {
-  ...Object.fromEntries(SOURCES.map((s) => [s.kind, s.note])),
-  orca: "orca orchestration run-list, task-list, gate-list, worker-list, worker-show, inbox --json --full, l\xE0m m\u1EDBi \u1EDF n\u1EC1n. Orca kh\xF4ng ch\u1EA1y th\xEC c\xE1c tab kh\xE1c v\u1EABn ho\u1EA1t \u0111\u1ED9ng."
-};
-function readSources(db) {
-  const saved = new Map(
-    db.prepare("SELECT kind,path FROM source_roots").all().map((r) => [String(r.kind), String(r.path)])
-  );
-  const count = db.prepare("SELECT count(*) n FROM sources WHERE kind=? AND source_gone_at IS NULL");
-  const home2 = homedir5();
-  const shown = (path) => path === home2 || path.startsWith(home2 + "/") ? "~" + path.slice(home2.length) : path;
-  return [...SOURCES.map((s) => s.kind), "orca"].map((kind) => {
-    const n = Number(count.get(kind)?.n ?? 0), adapter = adapters().find((a) => a.kind === kind);
-    return {
-      kind,
-      id: adapter?.id ?? kind,
-      colour: adapter?.colour ?? null,
-      path: shown(saved.get(kind) ?? (kind === "orca" ? env.AGENT_LEDGER_ORCA || "orca" : rootOf(kind))),
-      files: sourceOf(kind) && sourceOf(kind)?.capture.strategy !== "sqlite-tables" ? n : null,
-      present: n > 0,
-      note: (kind === "orca" ? SOURCE_NOTES.orca : sourceOf(kind)?.note) ?? ""
-    };
-  });
-}
-
 // ../orca-plugin/ledger/orca-json.ts
 function entity(shape) {
   const read3 = fields(shape);
@@ -2460,7 +2039,7 @@ var routingEntry = fields({ task: string, tier: string, catalog: string, agent: 
 
 // ../orca-plugin/ledger/run-data.ts
 import { realpathSync as realpathSync4 } from "node:fs";
-import { basename as basename9, isAbsolute as isAbsolute2 } from "node:path";
+import { basename as basename8, isAbsolute as isAbsolute2 } from "node:path";
 function measurement2(t) {
   const match = /^Measurement:\s*(.+)$/m.exec(t.spec || "");
   const result = { kind: "unknown", round: null, cause: null, source: "unknown" };
@@ -2510,7 +2089,7 @@ function titleKind(title) {
 function routing(t) {
   const raw = Array.from((t.spec || "").matchAll(/^Routing:\s*(.+)$/gm), (m) => routingEntry(json2(m[1])));
   const path = t.spec?.match(/^Routing-log:\s*(.+)$/m)?.[1].trim();
-  if (path && isAbsolute2(path) && path.includes("/.team/") && basename9(path) === "routing.jsonl") {
+  if (path && isAbsolute2(path) && path.includes("/.team/") && basename8(path) === "routing.jsonl") {
     try {
       const real = realpathSync4(path), team = realpathSync4(path.split("/.team/")[0] + "/.team");
       if (real.startsWith(team + "/")) {
@@ -2811,6 +2390,482 @@ function gateKind(status, answer) {
     return "approve";
   }
   return /^changes/i.test(answer) ? "changes" : "other";
+}
+
+// src/ledger.ts
+import { existsSync as existsSync5 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import { join as join7 } from "node:path";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+function openLedger() {
+  const path = join7(process.env["AGENT_LEDGER_HOME"] || join7(homedir5(), ".agents/ledger"), "ledger.sqlite");
+  return existsSync5(path) ? new DatabaseSync2(path, { readOnly: true, timeout: 3e3 }) : null;
+}
+
+// src/handoffs.ts
+function readHandoffs({ runId }) {
+  var _stack = [];
+  try {
+    const db = __using(_stack, openLedger());
+    if (!db?.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'dashboard_orca'").get()) {
+      return null;
+    }
+    const rows2 = db.prepare("SELECT path,data FROM dashboard_orca WHERE version=? ORDER BY source").all(PARSER_VERSION);
+    const { runs, dispatches: dispatches2 } = runData(rows2, Date.now() / 1e3, null);
+    const run2 = runs.find(({ id }) => id === runId);
+    if (!run2) {
+      return null;
+    }
+    const tasks2 = new Map(run2.tasks.map((task2) => [task2.id, task2]));
+    const blocks = [];
+    for (const dispatch of dispatches2) {
+      const task2 = dispatch.task ? tasks2.get(dispatch.task) : void 0;
+      if (task2 && dispatch.from !== null) {
+        blocks.push({
+          title: task2.title || "Giao vi\u1EC7c",
+          role: task2.role || "Worker",
+          start: dispatch.from,
+          end: dispatch.to,
+          kind: "worker"
+        });
+      }
+    }
+    for (const gate2 of run2.gates) {
+      if (gate2.created !== null) {
+        blocks.push({
+          title: gate2.question.slice(0, 180) || "Ch\u1EDD duy\u1EC7t",
+          role: gate2.stage === "delivery" ? "Duy\u1EC7t b\xE0n giao" : "Duy\u1EC7t",
+          start: gate2.created,
+          end: gate2.resolved,
+          kind: "gate"
+        });
+      }
+    }
+    const events = run2.events.map(({ at, kind, from, to, text: text3 }) => ({ at, kind, from, to, text: text3.slice(0, 180) }));
+    blocks.sort((a, b) => a.start - b.start);
+    const start = Math.min(run2.created ?? Infinity, blocks[0]?.start ?? Infinity, events[0]?.at ?? Infinity);
+    return { title: run2.objective, start: Number.isFinite(start) ? start : 0, blocks, events };
+  } catch (_) {
+    var _error = _, _hasError = true;
+  } finally {
+    __callDispose(_stack, _error, _hasError);
+  }
+}
+
+// ../cli/domain/events.ts
+var field = (event2, key) => {
+  const value = event2.data[key];
+  return typeof value === "string" ? value : "";
+};
+
+// ../cli/domain/state.ts
+var dispatchedType = "task.dispatched";
+var noFacts = (feature, checkRoles2) => ({
+  feature,
+  checkRoles: checkRoles2,
+  runId: "-",
+  branch: "",
+  base: "",
+  closed: false,
+  gates: {},
+  workspaces: {},
+  lastTicketIn: {},
+  tickets: [],
+  integrations: {},
+  reports: [],
+  overrides: []
+});
+function untilClosed(events) {
+  const closed = events.findIndex(({ type }) => type === "run.closed");
+  return closed === -1 ? events : events.slice(0, closed + 1);
+}
+function gateWaits(events) {
+  const open = /* @__PURE__ */ new Map();
+  const ended = [];
+  let facts = noFacts("", []);
+  for (const event2 of untilClosed(events)) {
+    facts = apply(facts, event2);
+    for (const [gate3, opened] of open) {
+      if (facts.closed || facts.gates[gate3] !== "open") {
+        ended.push({ gate: gate3, opened, ended: event2 });
+        open.delete(gate3);
+      }
+    }
+    const gate2 = field(event2, "gate");
+    if (event2.type === "gate.opened" && !open.has(gate2)) {
+      open.set(gate2, event2);
+    }
+  }
+  const waiting = [...open].map(([gate2, opened]) => ({ gate: gate2, opened }));
+  return [...ended, ...waiting].sort((a, b) => a.opened.seq - b.opened.seq);
+}
+function ticketHistory(events, checkRoles2) {
+  const last = /* @__PURE__ */ new Map();
+  let facts = noFacts("", checkRoles2);
+  const counted = untilClosed(events);
+  for (const event2 of counted) {
+    facts = apply(facts, event2);
+    for (const ticket of facts.tickets) {
+      last.set(ticket.no, ticket);
+    }
+  }
+  const planned2 = new Set(facts.tickets.map(({ no }) => no));
+  const worked = new Set(counted.filter(({ type }) => type === dispatchedType).map((event2) => ticketNo(field(event2, "ticket"))));
+  return inOrder([...last.values()].filter(({ no }) => planned2.has(no) || worked.has(no)));
+}
+function apply(facts, event2) {
+  switch (event2.type) {
+    case "run.started": {
+      return { ...facts, runId: event2.runId, branch: field(event2, "branch"), base: field(event2, "base") };
+    }
+    case "tickets.planned": {
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event2) };
+    }
+    case "gate.opened": {
+      return { ...facts, gates: { ...facts.gates, [field(event2, "gate")]: "open" } };
+    }
+    case "gate.resolved": {
+      return { ...facts, gates: { ...facts.gates, [field(event2, "gate")]: event2.data.approved === true ? "approved" : "rejected" } };
+    }
+    case "task.dispatched": {
+      const path = field(event2, "workspace");
+      const no = ticketNo(field(event2, "ticket"));
+      const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
+      const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
+      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event2) };
+    }
+    case "report.submitted": {
+      return withReport(facts, event2);
+    }
+    case "ticket.integrated": {
+      const no = field(event2, "ticket");
+      const commit = field(event2, "commit");
+      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
+    }
+    case "policy.overridden": {
+      return { ...facts, overrides: [...facts.overrides, field(event2, "policy")] };
+    }
+    // Findings and the team repo's inbox (domain/inbox.ts): the Run goes on as before.
+    case "retro.finding":
+    case "feedback.received":
+    case "feedback.triaged": {
+      return facts;
+    }
+    case "run.closed": {
+      return { ...facts, closed: true };
+    }
+  }
+}
+var withoutGate2 = (gates) => Object.fromEntries(Object.entries(gates).filter(([gate2]) => gate2 !== "gate2"));
+var ticketNo = (no) => String(no).padStart(2, "0");
+var inOrder = (tickets) => tickets.toSorted((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
+function planned(tickets, event2) {
+  const plan = event2.data.tickets;
+  return inOrder(
+    plan.map(({ no, blocked_by = [] }) => ({
+      round: 1,
+      checks: {},
+      ...tickets.find((ticket) => ticket.no === ticketNo(no)),
+      no: ticketNo(no),
+      blockedBy: blocked_by.map(ticketNo)
+    }))
+  );
+}
+function dispatched(tickets, event2) {
+  const no = ticketNo(field(event2, "ticket"));
+  const ticket = {
+    // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
+    ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [], checks: {} },
+    round: event2.data.round,
+    taskOut: { id: field(event2, "orca_task_id"), role: field(event2, "role") }
+  };
+  return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
+}
+function withReport(facts, event2) {
+  const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event2, "orca_task_id"));
+  if (!ticket?.taskOut) {
+    return facts;
+  }
+  const { taskOut, integrated, ...rest } = ticket;
+  const report = { role: taskOut.role, verdict: field(event2, "verdict") };
+  const isCheck = facts.checkRoles.includes(report.role);
+  const isBuild = report.role === builder;
+  const before = isBuild ? {} : ticket.checks;
+  const checks = isCheck ? { ...before, [report.role]: report.verdict } : before;
+  const newRound = !asksChanges(ticket) && asksChanges({ checks });
+  const after = {
+    ...rest,
+    ...!isBuild && integrated !== void 0 && { integrated },
+    ...isBuild && { build: report.verdict },
+    report,
+    checks,
+    round: newRound ? ticket.round + 1 : ticket.round
+  };
+  return {
+    ...facts,
+    tickets: facts.tickets.map((known) => known === ticket ? after : known),
+    reports: [...facts.reports, { ...report, seq: event2.seq, ticket: ticket.no, path: field(event2, "report_path"), commit: field(event2, "commit") }]
+  };
+}
+var builder = "builder";
+var changesRequested = "changes requested";
+var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequested);
+
+// src/runs.ts
+var projectOf = (span2) => span2.attributes["team.project"] ?? span2.resource?.["team.project"];
+var atMs = (event2) => Date.parse(event2.at);
+var barOf = (start, end, now) => ({
+  startMs: atMs(start),
+  endMs: end ? atMs(end) : now,
+  running: end === void 0
+});
+function spansOf(spans, dispatched2, report) {
+  const traces = new Set([dispatched2.traceId, report?.traceId].filter((id) => id !== void 0));
+  const dispatchId = field(dispatched2, "dispatch_id");
+  return spans.filter(
+    (span2) => traces.has(span2.traceId) || span2.links.some((link) => link.traceId === dispatched2.traceId) || span2.attributes["team.dispatch_id"] === dispatchId
+  );
+}
+function said(spans, name) {
+  for (const attributes2 of spans.flatMap((span2) => [span2.attributes, ...span2.events.map((event2) => event2.attributes)])) {
+    const value = attributes2[name];
+    if (typeof value === "string") {
+      return value;
+    }
+  }
+  return null;
+}
+function kindOf(reviewRoles, role2, round) {
+  if (reviewRoles.includes(role2)) {
+    return "review";
+  }
+  return round > 1 ? "fix" : "build";
+}
+var reportOf = (events, dispatched2) => events.find((other) => other.type === "report.submitted" && field(other, "orca_task_id") === field(dispatched2, "orca_task_id"));
+function dispatches(events, closed, { reviewRoles, spans, now }) {
+  return events.filter((event2) => event2.type === "task.dispatched").map((event2) => {
+    const report = reportOf(events, event2);
+    const end = report ?? closed;
+    const role2 = field(event2, "role");
+    const round = Number(event2.data["round"]);
+    const own = spansOf(spans, event2, report);
+    return {
+      ...barOf(event2, end, now),
+      ticket: ticketNo(field(event2, "ticket")),
+      kind: kindOf(reviewRoles, role2, round),
+      role: role2,
+      round,
+      attempt: Number(event2.data["attempt"]),
+      catalog: field(event2, "catalog") || null,
+      agent: said(own, "team.agent"),
+      model: said(own, "team.model"),
+      verdict: report ? field(report, "verdict") : null
+    };
+  });
+}
+var sum = (values) => values.reduce((total, value) => total + value, 0);
+var totals = (work, fixRounds) => ({
+  workerMs: sum(work.map((w) => w.endMs - w.startMs)),
+  fixRounds,
+  attempts: work.length
+});
+function toRun(path, started, events, source) {
+  const { reviewRoles, now } = source;
+  const { feature, runId } = started;
+  const closed = events.find((event2) => event2.type === "run.closed");
+  const work = dispatches(events, closed, source);
+  const tickets = ticketHistory(events, reviewRoles).map(({ no, round }) => {
+    const own = work.filter((w) => w.ticket === no);
+    return {
+      ticket: no,
+      ...totals(own, round - 1),
+      dispatches: own.map(({ ticket: _ticket, ...dispatch }) => dispatch)
+    };
+  });
+  const gates = gateWaits(events).map(({ gate: gate2, opened, ended }) => ({ gate: gate2, ...barOf(opened, ended, now) }));
+  const summary = {
+    project: path,
+    feature,
+    runId,
+    objective: field(started, "objective").trim() || null,
+    ...barOf(started, closed, now),
+    ...totals(work, sum(tickets.map((ticket) => ticket.fixRounds))),
+    tickets: tickets.length
+  };
+  return { summary, tickets, gates };
+}
+function runsOf({ path, reviewRoles, events }, spans, now) {
+  const source = { reviewRoles, spans: spans.filter((span2) => projectOf(span2) === path), now };
+  return events.filter((event2) => event2.type === "run.started").map((started) => {
+    const own = [...untilClosed(events.filter((event2) => event2.feature === started.feature && event2.runId === started.runId))];
+    return toRun(path, started, own, source);
+  });
+}
+function runList(paths, read3, now) {
+  const failed = [];
+  const found = paths.flatMap((path) => {
+    try {
+      const runs = runsOf(read3(path), [], now);
+      return runs.length > 0 ? [{ path, runs }] : [];
+    } catch (error) {
+      failed.push({ project: path, error: String(error) });
+      return [];
+    }
+  });
+  return {
+    failed,
+    runs: found.flatMap(({ runs }) => runs.map((run2) => run2.summary)).sort((a, b) => b.startMs - a.startMs).slice(0, 100),
+    projects: found.map(({ path, runs }) => {
+      const each = runs.map((run2) => run2.summary);
+      return {
+        project: path,
+        runs: runs.length,
+        workerMs: sum(each.map((run2) => run2.workerMs)),
+        // Ticket numbers repeat from Run to Run, so fix rounds add up per Run.
+        fixRounds: sum(each.map((run2) => run2.fixRounds)),
+        attempts: sum(each.map((run2) => run2.attempts))
+      };
+    })
+  };
+}
+function runDetail(project2, key, spans, now) {
+  const run2 = runsOf(project2, spans, now).find(({ summary }) => summary.feature === key.feature && summary.runId === key.runId);
+  return run2 ? { run: run2.summary, tickets: run2.tickets, gates: run2.gates } : null;
+}
+
+// ../orca-plugin/ledger/session-json.ts
+var time2 = nullable(number);
+var context = requiredFields({ cwd: nullable(string), branch: nullable(string) });
+var readContext = (value) => {
+  const base = context(value);
+  return base ? { ...base, ...fields({ branch_source: string })(value) } : void 0;
+};
+var tokens = requiredFields({ fresh: number, cacheRead: number, cacheWrite: number, output: number, reasoning: number });
+var readSpan = (value) => {
+  const base = requiredFields({ ts: time2, model: string, effort: nullable(string), tokens, key: nullable(string), kind: string })(value);
+  if (!base || base.kind !== "call" && base.kind !== "aggregate" && base.kind !== "residual") {
+    return void 0;
+  }
+  const result = { ...base, kind: base.kind };
+  const source = object(value);
+  if ("context" in source) {
+    result.context = readContext(source.context);
+  }
+  return result;
+};
+var event = pair(string, time2);
+var readBase = requiredFields({
+  agent: string,
+  id: string,
+  cwd: nullable(string),
+  branch: nullable(string),
+  start: time2,
+  end: time2,
+  originator: nullable(string),
+  skills: array(event),
+  tasks: array(event),
+  subagent: boolean,
+  spans: array(readSpan),
+  preview: string,
+  role_line: nullable(string),
+  discussion: nullable(string)
+});
+var extraShape = {
+  sid: nullable(string),
+  hooks: dictionary(pair(time2, string)),
+  dispatcher: boolean,
+  search: array(event),
+  runs: array(event),
+  branch_segments: array((value) => {
+    const ctx = readContext(value), at = requiredFields({ at: time2 })(value);
+    return ctx && at ? { ...ctx, ...at } : void 0;
+  }),
+  title: string,
+  tool_count: number,
+  discussion_read: nullable(string),
+  auxiliary: boolean
+};
+var readExtra = fields(extraShape);
+function sessionJson(text3) {
+  const value = parse(text3), base = readBase(value), extra = readExtra(value);
+  if (!base || !extra) {
+    throw new Error("Invalid cached session");
+  }
+  for (const [key, item] of Object.entries(extra)) {
+    if (Object.hasOwn(extraShape, key)) {
+      Object.assign(base, { [key]: item });
+    }
+  }
+  return base;
+}
+
+// ../orca-plugin/ledger/dashboard.ts
+import { relative as relative2, normalize as normalize2 } from "node:path";
+
+// ../orca-plugin/ledger/features.ts
+import { basename as basename9, join as join8 } from "node:path";
+var median = (ns) => {
+  const a = ns.slice().sort((a2, b) => a2 - b), i = Math.floor(a.length / 2);
+  return a.length ? (a[i] + a[a.length - 1 >> 1]) / 2 : null;
+};
+function featureDir(repo, branch2) {
+  const name = basename9(branch2 || "");
+  return repo && !["", ".", ".."].includes(name) ? join8(repo, ".team", name) : null;
+}
+function rounds(folder) {
+  if (!folder || !dir(join8(folder, "reports"))) {
+    return null;
+  }
+  return new Set(
+    ls(join8(folder, "reports")).filter((n) => /.*-builder-r.*\.md$/.test(n)).map((n) => n.match(/-builder-r(\d+)/)?.[1]).filter(Boolean).map(Number)
+  ).size;
+}
+
+// ../orca-plugin/ledger/agents.ts
+import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
+var AGENT_INVENTORY_TTL_MS = 10 * 60 * 1e3;
+var AGENT_LABELS_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
+function readAgents(db, now = Date.now()) {
+  const row = db.prepare("SELECT fetched_at, data FROM agent_inventory WHERE id=1").get();
+  if (!row || now - Number(row.fetched_at) > AGENT_LABELS_MAX_AGE_MS) {
+    return [];
+  }
+  try {
+    return objects(parse(String(row.data))).flatMap(({ id, name }) => typeof id === "string" && id && typeof name === "string" && name ? [{ id, name }] : []);
+  } catch {
+    return [];
+  }
+}
+
+// ../orca-plugin/ledger/sources.ts
+import { homedir as homedir6 } from "node:os";
+import { join as join9, resolve as resolve5 } from "node:path";
+var SOURCE_PATHS = Object.fromEntries(SOURCES.map((s) => [s.kind, s.root]));
+var rootOf = (kind, env2 = env) => resolve5(env2["AGENT_LEDGER_" + kind.toUpperCase()] || join9(homedir6(), required(sourceOf(kind)).root));
+var SOURCE_NOTES = {
+  ...Object.fromEntries(SOURCES.map((s) => [s.kind, s.note])),
+  orca: "orca orchestration run-list, task-list, gate-list, worker-list, worker-show, inbox --json --full, l\xE0m m\u1EDBi \u1EDF n\u1EC1n. Orca kh\xF4ng ch\u1EA1y th\xEC c\xE1c tab kh\xE1c v\u1EABn ho\u1EA1t \u0111\u1ED9ng."
+};
+function readSources(db) {
+  const saved = new Map(
+    db.prepare("SELECT kind,path FROM source_roots").all().map((r) => [String(r.kind), String(r.path)])
+  );
+  const count = db.prepare("SELECT count(*) n FROM sources WHERE kind=? AND source_gone_at IS NULL");
+  const home2 = homedir6();
+  const shown = (path) => path === home2 || path.startsWith(home2 + "/") ? "~" + path.slice(home2.length) : path;
+  return [...SOURCES.map((s) => s.kind), "orca"].map((kind) => {
+    const n = Number(count.get(kind)?.n ?? 0), adapter = adapters().find((a) => a.kind === kind);
+    return {
+      kind,
+      id: adapter?.id ?? kind,
+      colour: adapter?.colour ?? null,
+      path: shown(saved.get(kind) ?? (kind === "orca" ? env.AGENT_LEDGER_ORCA || "orca" : rootOf(kind))),
+      files: sourceOf(kind) && sourceOf(kind)?.capture.strategy !== "sqlite-tables" ? n : null,
+      present: n > 0,
+      note: (kind === "orca" ? SOURCE_NOTES.orca : sourceOf(kind)?.note) ?? ""
+    };
+  });
 }
 
 // ../orca-plugin/ledger/assignment.ts
@@ -3390,12 +3445,8 @@ function readUsage({ start, end }) {
       throw new Error("Ng\xE0y k\u1EBFt th\xFAc ph\u1EA3i t\u1EEB ng\xE0y b\u1EAFt \u0111\u1EA7u tr\u1EDF \u0111i.");
     }
     last.setDate(last.getDate() + 1);
-    const path = join9(process.env["AGENT_LEDGER_HOME"] || join9(homedir6(), ".agents/ledger"), "ledger.sqlite");
-    if (!existsSync5(path)) {
-      return { available: false, projects: [] };
-    }
-    const db = __using(_stack, new DatabaseSync3(path, { readOnly: true, timeout: 3e3 }));
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'dashboard_sessions'").get()) {
+    const db = __using(_stack, openLedger());
+    if (!db?.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'dashboard_sessions'").get()) {
       return { available: false, projects: [] };
     }
     db.exec("BEGIN");
@@ -3424,6 +3475,7 @@ function project(path) {
 }
 function activate(orca) {
   orca.panels.handle("telemetry.usage", readUsage);
+  orca.panels.handle("telemetry.handoffs", readHandoffs);
   orca.panels.handle("telemetry.runs", () => runList(eventProjects(telemetryDbPath(process.env)), project, Date.now()));
   orca.panels.handle("telemetry.run", (key) => runDetail(project(key.project), key, readSpans(telemetryDbPath(process.env)), Date.now()));
   orca.events.on("agent.status.changed", () => {

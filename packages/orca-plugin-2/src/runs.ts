@@ -120,6 +120,7 @@ function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: So
     project: path,
     feature,
     runId,
+    objective: field(started, 'objective').trim() || null,
     ...barOf(started, closed, now),
     ...totals(work, sum(tickets.map((ticket) => ticket.fixRounds))),
     tickets: tickets.length,
