@@ -234,18 +234,21 @@ const trackerPendingCommand = buildCommand<QueryFlags, [], AppContext>({
       'List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. ' +
       'A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. ' +
       'Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. ' +
-      'Each pass or changes requested of a check role is a comment.',
+      'Each pass or changes requested of a check role is a comment. ' +
+      'Each integration is a work log: the agent time since the one before is shown, and the PO chooses the hours to log.',
   },
 });
 
-const trackerDoneCommand = buildCommand<CommandFlags & { readonly task?: string }, [string], AppContext>({
+const trackerDoneCommand = buildCommand<CommandFlags & { readonly task?: string; readonly hours?: number }, [string], AppContext>({
   func(flags, op) {
-    return reported(this, 'tracker done', () => runCommand(this.deps, trackerDone, { op, task: flags.task }, options(flags)));
+    const { task, hours } = flags;
+    return reported(this, 'tracker done', () => runCommand(this.deps, trackerDone, { op, task, hours }, options(flags)));
   },
   parameters: {
     flags: {
       ...commandFlags,
       task: { kind: 'parsed', parse: String, brief: 'For a create op: the id create_task returned', placeholder: 'id', optional: true },
+      hours: { kind: 'parsed', parse: Number, brief: 'For a work log op: the hours the PO chose', placeholder: 'h', optional: true },
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'An op team tracker pending lists', parse: String, placeholder: 'op' }] },
   },
@@ -253,7 +256,7 @@ const trackerDoneCommand = buildCommand<CommandFlags & { readonly task?: string 
     brief: 'Record that the call of a pending op was made',
     fullDescription:
       'Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, ' +
-      'on a create op without --task, and on --task with any other op.',
+      'on a create op without --task, on a work log op without --hours in (0, 24] with at most 2 decimals, and on either flag with any other op.',
   },
 });
 

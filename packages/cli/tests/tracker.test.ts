@@ -52,7 +52,7 @@ void test('an unlinked ticket gets a create op, which names its file; done of it
     assert.deepEqual(await run.team('tracker', 'done', 'create:01'), {
       code: 1,
       out: '',
-      err: 'team: create:01 needs the id of the task it made\n  fix: team tracker done create:01 --task <the id create_task returned>\n',
+      err: 'team: create:01 needs the id of the task it made\n  fix: team tracker done create:01 --feature f --task <the id create_task returned>\n',
     });
     assert.deepEqual(await run.record(), before);
     assert.equal((await run.team('tracker', 'done', 'create:01', '--task', '   ')).code, 1);
@@ -80,8 +80,9 @@ void test('only the latest wanted status is listed, and not again once recorded'
       },
     ]);
     await integrated(run);
-    assert.deepEqual(await ops(run), ['status:01:awaiting_review']);
+    assert.deepEqual(await ops(run), ['status:01:awaiting_review', 'worklog:01:1']);
     assert.equal((await run.team('tracker', 'done', 'status:01:awaiting_review')).code, 0);
+    assert.equal((await run.team('tracker', 'done', 'worklog:01:1', '--hours', '1')).code, 0);
     assert.deepEqual(await ops(run), []);
     assert.equal((await run.team('tracker', 'pending')).out, 'no tracker op is pending\n');
   }, linking));
@@ -99,11 +100,11 @@ void test('done refuses what is not pending, naming the pending ids', () =>
     await dispatch(run);
     await refusedDone(
       [inProgress, '--task', 'T2'],
-      'team: status:01:in_progress takes no --task\n  fix: team tracker done status:01:in_progress; team tracker link 01 <taskId> changes the link\n',
+      'team: status:01:in_progress takes no --task\n  fix: team tracker done status:01:in_progress --feature f\n',
     );
     await run.team('tracker', 'done', inProgress);
     await run.team('tracker', 'done', 'create:02', '--task', 'T2');
-    await refusedDone([inProgress], 'team: status:01:in_progress is not pending\n  fix: nothing is pending: team tracker pending\n');
+    await refusedDone([inProgress], 'team: status:01:in_progress is not pending\n  fix: nothing is pending: team tracker pending --feature f\n');
   }, creating));
 
 void test('a status recorded for one task is owed again to the task that replaces it', () =>
@@ -254,3 +255,26 @@ void test('a comment of a ticket a later plan dropped stays owed, and is acknowl
     assert.deepEqual(await comments(run), []);
     assert.equal((await run.team('tracker', 'done', op)).code, 1);
   }, linking));
+
+void test('a refused done names its own Run in the fix, and keeps a value as one shell word', () =>
+  onFeature(async (run) => {
+    const other = ['--feature', 'other'];
+    await plan(run);
+    await run.team('init', 'other', '--objective', 'o');
+    await run.team('gate', 'open', 'gate1', '--material', 'm.md', ...other);
+    await run.team('gate', 'resolve', 'gate1', '--approve', '--answer', 'ok', '--ticket', 't/01-api.md', ...other);
+    const pendingOf = async (...argv: string[]) => (await run.team('tracker', 'pending', ...argv)).out;
+
+    const spaced = await run.team('tracker', 'done', 'create:01', ...other, '--task', 'Task ID', '--hours', '1');
+    assert.ok(spaced.err.endsWith("  fix: team tracker done create:01 --feature other --task 'Task ID'\n"), spaced.err);
+    const unknown = await run.team('tracker', 'done', 'create:09', ...other);
+    assert.ok(unknown.err.endsWith('  fix: pending: create:01\n'), unknown.err);
+
+    const { err } = await run.team('tracker', 'done', 'create:01', ...other, '--task', 'K', '--hours', '1');
+    const fix = err.slice(err.indexOf('fix: ') + 5, -1);
+    assert.equal((await run.team(...fix.split(' ').slice(1))).code, 0, fix);
+    assert.equal(await pendingOf(...other), 'no tracker op is pending\n');
+    assert.match(await pendingOf(), /^create:01\n/);
+    const none = await run.team('tracker', 'done', 'create:01', ...other);
+    assert.ok(none.err.endsWith('  fix: nothing is pending: team tracker pending --feature other\n'), none.err);
+  }, creating));

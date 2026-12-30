@@ -10622,7 +10622,7 @@ var noFacts = (feature, checkRoles2) => ({
   workspaces: {},
   lastTicketIn: {},
   tickets: [],
-  integrations: {},
+  integrations: [],
   paths: {},
   links: {},
   synced: [],
@@ -10676,7 +10676,7 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      const task = { ticket: no, role: field(event, "role"), round: event.data.round };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round, seq: event.seq, at: event.at };
       const dispatches = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
       return { ...facts, workspaces, lastTicketIn, dispatches, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
@@ -10686,7 +10686,7 @@ function apply(facts, event) {
     case "ticket.integrated": {
       const no = field(event, "ticket");
       const commit = field(event, "commit");
-      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      const integrations = [...facts.integrations, integrationOf(facts, no, event)];
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
     }
     case "tracker.synced": {
@@ -10743,8 +10743,18 @@ function withSubmission(facts, event) {
   if (!Object.hasOwn(facts.dispatches, id)) {
     return facts;
   }
-  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  const { ticket, role, round, at } = facts.dispatches[id];
+  const ms = Date.parse(event.at) - Date.parse(at);
+  const submission = { ticket, role, round, task: id, ms, seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
   return { ...facts, submissions: [...facts.submissions, submission] };
+}
+function integrationOf({ integrations, submissions, dispatches }, ticket, { seq, at }) {
+  const earlier = integrations.filter((known) => known.ticket === ticket);
+  const since = earlier.at(-1)?.seq ?? 0;
+  const reported2 = new Set(submissions.map(({ task }) => task));
+  const unreported = Object.entries(dispatches).filter(([id, sent]) => sent.ticket === ticket && sent.seq > since && !reported2.has(id)).length;
+  const work = submissions.filter((given) => given.ticket === ticket && given.seq > since);
+  return { ticket, n: earlier.length + 1, seq, at, work, unreported };
 }
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
@@ -10843,7 +10853,7 @@ var dueTickets = (state, delivery) => (state.closed ? [] : state.tickets).filter
   (ticket) => (unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no)) && !ticket.lost && !holderOf(state, ticket.no) && state.tickets.every((other) => state.workspaces[other.no] !== state.workspaces[ticket.no] || passed(other))
 );
 function integratedEvent({ feature, runId, integrations }, no, commit, head) {
-  const idemKey = `integrate:${feature}:${no}:${String(integrations[no] ?? 0)}`;
+  const idemKey = `integrate:${feature}:${no}:${String(integrations.filter(({ ticket }) => ticket === no).length)}`;
   return { type: "ticket.integrated", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { ticket: no, commit, head } };
 }
 function integration(state, delivery, no) {
@@ -10983,20 +10993,112 @@ var close = {
   }
 };
 
+// domain/worker-spec.ts
+var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+var verdicts = {
+  work: ["implemented", "partial", "blocked", "failed"],
+  review: ["pass", changesRequested, "inconclusive"]
+};
+var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
+var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
+var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
+function workerSpec(input) {
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
+  const report = reportFile(input);
+  const review = work.kind === "review";
+  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
+  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.`;
+  return `# Ticket ${ticket}: ${role}, round ${String(round)}
+
+${start}
+- Round: ${String(round)}.
+
+## Work
+
+${workText(work)}
+
+## Report
+
+Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
+\`\`\`
+
+- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
+- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`;
+}
+var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
+function workText(work) {
+  switch (work.kind) {
+    case "ticket": {
+      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
+    }
+    case "fix": {
+      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
+
+${work.poAnswer.replaceAll(/^/gm, "> ")}`;
+      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
+      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
+      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
+      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
+    }
+    case "review": {
+      const to = work.commit ?? "HEAD";
+      return `Review the ${work.of}'s work; change no code.
+
+- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
+- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
+- Range: ${rangeText(work.from, to)}.`;
+    }
+  }
+}
+
 // domain/tracker.ts
 function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
-  return { id: `create:${ticket}`, ticket, tool: "create_task", args, makesTask: true };
+  return { id: `create:${ticket}`, ticket, tool: "create_task", args, takes: "task" };
 }
 function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
   const text4 = `${role} r${String(round)}: ${verdict}${commit && ` \xB7 commit ${commit.slice(0, 7)}`}`;
   return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
 }
 var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
-function syncedEvent({ feature, runId }, events, op, task) {
+function doneCommand({ id, takes, tool }, given = {}, feature) {
+  const named = feature === void 0 ? "" : ` --feature ${quoted(feature)}`;
+  const command = `team tracker done ${id}${named}`;
+  if (takes === "task") {
+    return `${command} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
+  }
+  return takes === "hours" ? `${command} --hours ${given.hours ?? "<the hours the PO chose>"}` : command;
+}
+var hourMs = 36e5;
+function agentTime({ work, unreported }) {
+  const total = (list) => list.reduce((sum, { ms }) => sum + ms, 0) / hourMs;
+  const steps = Object.values(Object.groupBy(work, ({ role, round }) => `${role} ${String(round)}`));
+  const split = steps.map((list) => ({ role: list[0].role, round: list[0].round, hours: Math.round(total(list) * 100) / 100 }));
+  return { hours: Math.ceil(total(work) * 4) / 4, split, skipped: unreported };
+}
+function localDate(at) {
+  const date = new Date(at);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+}
+function worklogOp(taskId, integration2) {
+  const { ticket, n, at } = integration2;
+  const args = { taskId, workDate: localDate(at), hours: "<the hours the PO chose>" };
+  return { id: `worklog:${ticket}:${String(n)}`, ticket, tool: "log_work", args, takes: "hours", agentTime: agentTime(integration2) };
+}
+function syncedEvent({ feature, runId }, events, op, given = {}) {
   const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
   const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ""}`;
-  return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...task && { task_id: task } } };
+  return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...given } };
 }
 function trackerOps(state, tracker, mainCheckout) {
   if (!tracker || state.closed) {
@@ -11010,10 +11112,11 @@ function trackerOps(state, tracker, mainCheckout) {
     }
     const taskId = state.links[no];
     const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
-    const status3 = Object.hasOwn(state.integrations, no) ? "awaiting_review" : started;
+    const status3 = state.integrations.some(({ ticket }) => ticket === no) ? "awaiting_review" : started;
     return status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
   });
-  return [...planned2, ...comments].filter(({ id }) => !state.synced.includes(id));
+  const worklogs = state.integrations.filter(({ ticket }) => Object.hasOwn(state.links, ticket)).map((one) => worklogOp(state.links[one.ticket], one));
+  return [...planned2, ...comments, ...worklogs].filter(({ id }) => !state.synced.includes(id));
 }
 
 // domain/next.ts
@@ -11227,74 +11330,6 @@ function pickAlias(config, role, flags = {}) {
   return { alias, ...config.catalog[alias], tier, fallback: tier !== own };
 }
 var names = (list) => list.join(", ") || "(none)";
-
-// domain/worker-spec.ts
-var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
-var verdicts = {
-  work: ["implemented", "partial", "blocked", "failed"],
-  review: ["pass", changesRequested, "inconclusive"]
-};
-var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
-var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
-var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
-function workerSpec(input) {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
-  const report = reportFile(input);
-  const review = work.kind === "review";
-  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
-  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
-- Ticket: \`${ticketFile}\`. Read it in full.`;
-  return `# Ticket ${ticket}: ${role}, round ${String(round)}
-
-${start}
-- Round: ${String(round)}.
-
-## Work
-
-${workText(work)}
-
-## Report
-
-Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
-
-## Finish
-
-Run this from this worktree, once:
-
-\`\`\`sh
-${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
-\`\`\`
-
-- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
-- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
-- It reports to the Orchestrator for you: do not send worker_done yourself.
-`;
-}
-var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
-function workText(work) {
-  switch (work.kind) {
-    case "ticket": {
-      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
-    }
-    case "fix": {
-      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
-
-${work.poAnswer.replaceAll(/^/gm, "> ")}`;
-      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
-      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
-      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
-    }
-    case "review": {
-      const to = work.commit ?? "HEAD";
-      return `Review the ${work.of}'s work; change no code.
-
-- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
-- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
-- Range: ${rangeText(work.from, to)}.`;
-    }
-  }
-}
 
 // usecases/dispatch.ts
 var implemented = "implemented";
@@ -11871,23 +11906,39 @@ var status2 = ({ state, tasks, config, delivery }) => ({
 });
 
 // usecases/tracker-done.ts
+var loggable = (hours) => hours > 0 && hours <= 24 && Math.round(hours * 100) / 100 === hours;
+function flagError({ id, takes }, { task, hours }) {
+  if (takes === "task" && !task?.trim()) {
+    return `${id} needs the id of the task it made`;
+  }
+  if (takes !== "task" && task !== void 0) {
+    return `${id} takes no --task`;
+  }
+  if (takes !== "hours") {
+    return hours === void 0 ? void 0 : `${id} takes no --hours`;
+  }
+  if (hours === void 0) {
+    return `${id} needs the hours to log`;
+  }
+  return loggable(hours) ? void 0 : `--hours ${String(hours)} is not in (0, 24] with at most 2 decimals`;
+}
 var trackerDone = {
   name: "tracker done",
   policies: [],
-  decide: ({ state, events, config, mainCheckout }, { op, task }) => {
+  decide: ({ state, events, config, mainCheckout }, input) => {
+    const { op, task, hours } = input;
     const ops = trackerOps(state, config.tracker, mainCheckout);
     const found2 = ops.find(({ id }) => id === op);
     if (!found2) {
       const pending = ops.map(({ id }) => id).join(", ");
-      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : "nothing is pending: team tracker pending");
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: team tracker pending --feature ${state.feature}`);
     }
-    if (found2.makesTask && !task?.trim()) {
-      return refuse(`${op} needs the id of the task it made`, `team tracker done ${op} --task <the id ${found2.tool} returned>`);
+    const wrong = flagError(found2, input);
+    if (wrong) {
+      const kept = { ...task?.trim() && { task }, ...hours !== void 0 && loggable(hours) && { hours: String(hours) } };
+      return refuse(wrong, doneCommand(found2, kept, state.feature));
     }
-    if (!found2.makesTask && task !== void 0) {
-      return refuse(`${op} takes no --task`, `team tracker done ${op}; team tracker link ${found2.ticket} <taskId> changes the link`);
-    }
-    return plan([syncedEvent(state, events, op, task)]);
+    return plan([syncedEvent(state, events, op, { ...task && { task_id: task }, ...hours !== void 0 && { hours } })]);
   }
 };
 
@@ -11907,18 +11958,23 @@ var trackerLink = {
     if (state.links[no] === task) {
       return plan([]);
     }
-    return plan([syncedEvent(state, events, `link:${no}`, task)]);
+    return plan([syncedEvent(state, events, `link:${no}`, { task_id: task })]);
   }
 };
 
 // usecases/tracker-pending.ts
-var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map(({ id, ticket, tool, args, makesTask }) => {
-  const named = feature === void 0 ? "" : ` --feature ${feature}`;
-  const task = makesTask ? ` --task <the id ${tool} returned>` : "";
-  return { op: id, ticket, tool, args, done: `team tracker done ${id}${named}${task}` };
+var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
+  const { id, ticket, tool, args, agentTime: agentTime2 } = found2;
+  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: doneCommand(found2, {}, feature) };
 });
-var pendingLines = (ops) => ops.length > 0 ? ops.map(({ op, tool, args, done }) => `${op}
-  ${tool} ${JSON.stringify(args)}
+function timeLine({ hours, split, skipped }) {
+  const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(", ");
+  const left = skipped > 0 ? `; ${String(skipped)} dispatch${skipped > 1 ? "es" : ""} without a report not counted` : "";
+  return `  agent time ${String(hours)} h${steps && `: ${steps}`}${left}
+`;
+}
+var pendingLines = (ops) => ops.length > 0 ? ops.map(({ op, tool, args, agentTime: agentTime2, done }) => `${op}
+${agentTime2 ? timeLine(agentTime2) : ""}  ${tool} ${JSON.stringify(args)}
   then: ${done}
 `).join("") : "no tracker op is pending\n";
 
@@ -12998,23 +13054,25 @@ var trackerPendingCommand = buildCommand({
   parameters: { flags: queryFlags },
   docs: {
     brief: "The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it",
-    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment."
+    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment. Each integration is a work log: the agent time since the one before is shown, and the PO chooses the hours to log."
   }
 });
 var trackerDoneCommand = buildCommand({
   func(flags, op) {
-    return reported(this, "tracker done", () => runCommand2(this.deps, trackerDone, { op, task: flags.task }, options(flags)));
+    const { task, hours } = flags;
+    return reported(this, "tracker done", () => runCommand2(this.deps, trackerDone, { op, task, hours }, options(flags)));
   },
   parameters: {
     flags: {
       ...commandFlags,
-      task: { kind: "parsed", parse: String, brief: "For a create op: the id create_task returned", placeholder: "id", optional: true }
+      task: { kind: "parsed", parse: String, brief: "For a create op: the id create_task returned", placeholder: "id", optional: true },
+      hours: { kind: "parsed", parse: Number, brief: "For a work log op: the hours the PO chose", placeholder: "h", optional: true }
     },
     positional: { kind: "tuple", parameters: [{ brief: "An op team tracker pending lists", parse: String, placeholder: "op" }] }
   },
   docs: {
     brief: "Record that the call of a pending op was made",
-    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, and on --task with any other op."
+    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, on a work log op without --hours in (0, 24] with at most 2 decimals, and on either flag with any other op."
   }
 });
 var trackerLinkCommand = buildCommand({
