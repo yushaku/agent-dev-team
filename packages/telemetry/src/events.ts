@@ -1,7 +1,7 @@
 // The `team` CLI's events as log records (../README.md): this file is the only place that knows the attribute names.
 import { existsSync } from 'node:fs';
 import type { Attributes } from './model.ts';
-import { readLogs, type ReadFilter } from './read.ts';
+import { readEventLogs, type ReadFilter } from './read.ts';
 import { attributeSql, EVENT_SEQ, FILTER_ATTRIBUTES, openDatabase } from './schema.ts';
 import { appendEventLogs, type WriteResult } from './write.ts';
 
@@ -88,7 +88,7 @@ export function readEvents(
   path: string,
   filter: Pick<ReadFilter, 'project' | 'feature' | 'runId'> = {},
 ): (StoredEvent & { project: string; reviewRoles?: string[] })[] {
-  return readLogs(path, filter, EVENT_SEQ)
+  return readEventLogs(path, filter)
     .map(({ attributes, traceId }) => ({
       ...(traceId !== undefined && { traceId }),
       project: String(attributes['team.project']),

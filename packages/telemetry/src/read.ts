@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import type { Attributes, LogRecord, MetricPoint, Span, SpanEvent, SpanLink } from './model.ts';
-import { attributeSql, FILTER_ATTRIBUTES, openDatabase } from './schema.ts';
+import { attributeSql, EVENT_SEQ, FILTER_ATTRIBUTES, openDatabase } from './schema.ts';
 
 /** `fromNs` is included, `toNs` is not; a span is placed by its start. */
 export interface ReadFilter {
@@ -28,7 +28,7 @@ function select(db: DatabaseSync, sql: string, values: SQLInputValue[]): Row[] {
   return statement.all(...values);
 }
 
-function rows(db: DatabaseSync, table: string, time: string, filter: ReadFilter, present?: string): Row[] {
+function rows(db: DatabaseSync, table: string, time: string, filter: ReadFilter, eventsOnly = false): Row[] {
   // `resources` has an `attributes` column too.
   const sqlOf = (name: string): string => attributeSql(name).replace('attributes', 't.attributes');
   const conditions: [string, SQLInputValue | undefined][] = [
@@ -42,7 +42,7 @@ function rows(db: DatabaseSync, table: string, time: string, filter: ReadFilter,
     ]),
   ];
   const used = conditions.filter((condition): condition is [string, SQLInputValue] => condition[1] !== undefined);
-  const all = [...used.map(([sql]) => sql), ...(present === undefined ? [] : [`${sqlOf(present)} IS NOT NULL`])];
+  const all = [...used.map(([sql]) => sql), ...(eventsOnly ? [`${sqlOf(EVENT_SEQ)} IS NOT NULL`] : [])];
   const where = all.length ? `WHERE ${all.join(' AND ')}` : '';
   return select(
     db,
@@ -99,10 +99,9 @@ export const readSpans = (path: string, filter: ReadFilter = {}): Stored<Span>[]
     })),
   );
 
-/** `present` names an attribute a record must have. */
-export const readLogs = (path: string, filter: ReadFilter = {}, present?: string): Stored<LogRecord>[] =>
+const logs = (path: string, filter: ReadFilter, eventsOnly: boolean): Stored<LogRecord>[] =>
   read(path, (db) =>
-    rows(db, 'logs', 'time_ns', filter, present).map((row) => ({
+    rows(db, 'logs', 'time_ns', filter, eventsOnly).map((row) => ({
       timeNs: row['time_ns'] as bigint,
       severity: text(row['severity']) as LogRecord['severity'],
       body: text(row['body']),
@@ -111,6 +110,11 @@ export const readLogs = (path: string, filter: ReadFilter = {}, present?: string
       resource: json(row['resource']) as Attributes,
     })),
   );
+
+export const readLogs = (path: string, filter: ReadFilter = {}): Stored<LogRecord>[] => logs(path, filter, false);
+
+/** The records that carry an exported event. */
+export const readEventLogs = (path: string, filter: ReadFilter): Stored<LogRecord>[] => logs(path, filter, true);
 
 /** Metric points belong to no trace, so `traceId` is not one of their filters. */
 export const readMetricPoints = (path: string, filter: Omit<ReadFilter, 'traceId'> = {}): Stored<MetricPoint>[] =>
