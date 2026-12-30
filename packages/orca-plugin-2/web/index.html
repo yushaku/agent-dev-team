@@ -10,7 +10,11 @@
   </head>
   <body>
     <main>
-      <section id="live-runs" class="live-runs" aria-labelledby="live-title">
+      <div class="monitor-tabs" role="tablist" aria-label="Chế độ xem Monitor">
+        <button id="usage-tab" role="tab" type="button" aria-selected="true" aria-controls="usage-panel">Token theo công việc</button>
+        <button id="live-tab" role="tab" type="button" aria-selected="false" aria-controls="live-runs" tabindex="-1">Run đang chạy</button>
+      </div>
+      <section id="live-runs" class="live-runs" role="tabpanel" aria-labelledby="live-tab" tabindex="0" hidden>
         <div class="live-toolbar">
           <h2 id="live-title">Đang chạy</h2>
           <select aria-label="Chọn Run đang chạy" hidden></select>
@@ -18,20 +22,22 @@
         <p class="live-status" role="status">Đang tải Run…</p>
         <div class="live-tree"></div>
       </section>
-      <header id="filters"></header>
-      <section class="usage" aria-labelledby="usage-title">
-        <h1 id="usage-title">Token theo công việc</h1>
-        <p class="description">Diện tích ô thể hiện số token. Các phiên cùng Run được gộp vào một ô. Phiên lẻ được gộp theo thư mục.</p>
-        <nav id="scope" aria-label="Bộ lọc công việc" hidden>
-          <button type="button" id="all-projects">Tất cả project</button>
-          <span aria-hidden="true">/</span>
-          <button type="button" id="active-project"></button>
-          <span id="task-divider" aria-hidden="true" hidden>/</span>
-          <span id="active-task" aria-current="true" hidden></span>
-        </nav>
-        <p id="status" class="status" role="status">Đang tải dữ liệu…</p>
-        <div id="treemap" class="treemap" aria-label="Token theo project và công việc" hidden></div>
-      </section>
+      <div id="usage-panel" role="tabpanel" aria-labelledby="usage-tab" tabindex="0">
+        <header id="filters"></header>
+        <section class="usage" aria-labelledby="usage-title">
+          <h1 id="usage-title">Token theo công việc</h1>
+          <p class="description">Diện tích ô thể hiện số token. Các phiên cùng Run được gộp vào một ô. Phiên lẻ được gộp theo thư mục.</p>
+          <nav id="scope" aria-label="Bộ lọc công việc" hidden>
+            <button type="button" id="all-projects">Tất cả project</button>
+            <span aria-hidden="true">/</span>
+            <button type="button" id="active-project"></button>
+            <span id="task-divider" aria-hidden="true" hidden>/</span>
+            <span id="active-task" aria-current="true" hidden></span>
+          </nav>
+          <p id="status" class="status" role="status">Đang tải dữ liệu…</p>
+          <div id="treemap" class="treemap" aria-label="Token theo project và công việc" hidden></div>
+        </section>
+      </div>
     </main>
   </body>
 </html>

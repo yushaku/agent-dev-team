@@ -45,6 +45,27 @@ body {
 main {
   padding: clamp(10px, 2.4vw, 24px);
 }
+.monitor-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.monitor-tabs button {
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+}
+.monitor-tabs button:hover {
+  color: var(--text);
+}
+.monitor-tabs [aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
 header {
   display: flex;
   justify-content: flex-end;

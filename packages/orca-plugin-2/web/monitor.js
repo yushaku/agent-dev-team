@@ -122,27 +122,53 @@ const refreshLive = mountLiveRuns(document.querySelector('#live-runs'), async (n
   const reply = await host.plugin.request(name, input);
   return reply?.output ?? reply;
 });
-host?.plugin.on('telemetry.changed', () => {
+const tabs = [...document.querySelectorAll('.monitor-tabs [role="tab"]')];
+let activeTab = tabs[0];
+
+function refreshVisible() {
   if (!document.hidden) {
-    void refresh();
-    void refreshLive();
+    void (activeTab.id === 'live-tab' ? refreshLive() : refresh());
   }
-});
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    void refresh();
-    void refreshLive();
+}
+
+function showTab(next) {
+  if (next === activeTab) {
+    return;
   }
-});
+  activeTab = next;
+  for (const tab of tabs) {
+    const active = tab === activeTab;
+    tab.ariaSelected = String(active);
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+  refreshVisible();
+}
+
+for (const [index, tab] of tabs.entries()) {
+  tab.addEventListener('click', () => showTab(tab));
+  tab.addEventListener('keydown', (event) => {
+    const nextIndex = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (nextIndex === undefined) {
+      return;
+    }
+    event.preventDefault();
+    const next = tabs[(nextIndex + tabs.length) % tabs.length];
+    next.focus();
+    showTab(next);
+  });
+}
+
+host?.plugin.on('telemetry.changed', refreshVisible);
+document.addEventListener('visibilitychange', refreshVisible);
 window.setInterval(() => {
-  if (!document.hidden) {
-    void refresh();
+  if (activeTab.id === 'usage-tab') {
+    refreshVisible();
   }
 }, 30_000);
 window.setInterval(() => {
-  if (!document.hidden) {
-    void refreshLive();
+  if (activeTab.id === 'live-tab') {
+    refreshVisible();
   }
 }, 10_000);
-void refreshLive();
-void refresh();
+refreshVisible();
