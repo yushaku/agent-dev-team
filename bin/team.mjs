@@ -7977,10 +7977,10 @@ function openPrompts(messages) {
   return approvals.filter(({ id, asks }) => asks && !closed.has(id)).map(({ id, dispatchId, title, approvable }) => ({ id, dispatchId, title, approvable }));
 }
 var found = (value, read) => rows(value).map((row) => read(row)).filter((one) => one !== void 0);
-function text2(command, result, name) {
+function text2(command2, result, name) {
   const value = result[name];
   if (typeof value !== "string" || value === "") {
-    throw new TypeError(`orca ${command}: no ${name} in the reply`);
+    throw new TypeError(`orca ${command2}: no ${name} in the reply`);
   }
   return value;
 }
@@ -8003,11 +8003,11 @@ var failure = (error) => {
   return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
 };
 function orcaCli(bin) {
-  async function request(command, args, input, group2 = orchestration) {
-    const name = group2 === orchestration ? `orca ${command}` : `orca ${group2} ${command}`;
+  async function request(command2, args, input, group2 = orchestration) {
+    const name = group2 === orchestration ? `orca ${command2}` : `orca ${group2} ${command2}`;
     let stdout;
     try {
-      stdout = await exec(bin, [group2, command, ...args, "--json"], void 0, input);
+      stdout = await exec(bin, [group2, command2, ...args, "--json"], void 0, input);
     } catch (error) {
       throw new Error(`${name} failed: ${failure(error)}`, { cause: error });
     }
@@ -8017,7 +8017,7 @@ function orcaCli(bin) {
     }
     return reply.result;
   }
-  const call = (command, args, input) => request(command, [...args, "--environment", "local"], input);
+  const call = (command2, args, input) => request(command2, [...args, "--environment", "local"], input);
   async function workerPages(runId, cursor) {
     const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag2("--cursor", cursor)]);
     const page = found(workers, toWorker);
@@ -8043,18 +8043,18 @@ function orcaCli(bin) {
       return text2("task-create", await call("task-create", ["--run", runId, "--task-title", title, "--spec-file", "-"], spec), "taskId");
     },
     async startWorker(runId, taskId, { worktree, agent, model, effort }) {
-      const command = "worker-start";
+      const command2 = "worker-start";
       const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag2("--model", model), ...flag2("--effort", effort)];
-      const result = await call(command, args);
-      return { dispatchId: text2(command, result, "dispatchId"), workspace: workspacePath(text2(command, result, "workspace")) };
+      const result = await call(command2, args);
+      return { dispatchId: text2(command2, result, "dispatchId"), workspace: workspacePath(text2(command2, result, "workspace")) };
     },
     async followUp(runId, dispatchId, subject, spec) {
-      const command = "send";
-      const result = await call(command, ["--to", `dispatch:${dispatchId}`, "--run", runId, "--subject", subject, "--body-file", "-"], spec);
+      const command2 = "send";
+      const result = await call(command2, ["--to", `dispatch:${dispatchId}`, "--run", runId, "--subject", subject, "--body-file", "-"], spec);
       if (result.delivery !== "follow_up" && result.delivery !== "reopened") {
         throw new Error(`orca send: ${dispatchId} took it as mail (delivery ${String(result.delivery)}), not as a new Task`);
       }
-      return { taskId: text2(command, result, "taskId"), dispatchId: text2(command, result, "dispatchId") };
+      return { taskId: text2(command2, result, "taskId"), dispatchId: text2(command2, result, "dispatchId") };
     },
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }) {
       const ids = ["--task-id", taskId, "--dispatch-id", dispatchId, "--report-path", reportPath];
@@ -10964,11 +10964,11 @@ function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
 var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
 function doneCommand({ id, takes, tool }, given = {}, feature) {
   const named = feature === void 0 ? "" : ` --feature ${quoted(feature)}`;
-  const command = `team tracker done ${id}${named}`;
+  const command2 = `team tracker done ${id}${named}`;
   if (takes === "task") {
-    return `${command} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
+    return `${command2} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
   }
-  return takes === "hours" ? `${command} --hours ${given.hours ?? "<the hours the PO chose>"}` : command;
+  return takes === "hours" ? `${command2} --hours ${given.hours ?? "<the hours the PO chose>"}` : command2;
 }
 var hourMs = 36e5;
 function agentTime({ work, unreported }) {
@@ -11128,7 +11128,7 @@ var close = {
 };
 
 // domain/next.ts
-var cli = (feature) => (command) => feature === void 0 ? `team ${command}` : `team ${command} --feature ${feature}`;
+var cli = (feature) => (command2) => feature === void 0 ? `team ${command2}` : `team ${command2} --feature ${feature}`;
 var resolveGate = (gate, team = cli()) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
 var askPo = (gate, team) => `wait for the PO, then: ${resolveGate(gate, team)}`;
 var openGate1 = (team) => `${team("gate open gate1")} --material <spec>`;
@@ -11149,7 +11149,7 @@ function answer(waiting, runId) {
   const read = readWorker(dispatchId);
   if (waiting.on === "approval" && waiting.prompt) {
     const { id, title, approvable } = waiting.prompt;
-    const decide = (command, reason) => `${orcaCommand} ${command} --dispatch ${dispatchId} --prompt ${id} --reason "<${reason}>"`;
+    const decide = (command2, reason) => `${orcaCommand} ${command2} --dispatch ${dispatchId} --prompt ${id} --reason "<${reason}>"`;
     const allow = approvable ? `${decide("approve", "why it is safe")}, or ` : "";
     const otherwise = approvable ? "" : `, or ask the PO to allow it in the worker's chat`;
     return `waits for permission ("${title}"); read: ${read}, then: ${allow}${decide("deny", "what to do instead")}${otherwise}`;
@@ -12193,6 +12193,29 @@ function evaluate(policies, snapshot, input, overrides) {
   return { warnings, overridden };
 }
 
+// domain/fix.ts
+var takesFeature = /* @__PURE__ */ new Set([
+  "dispatch",
+  "submit",
+  "integrate",
+  "close",
+  "status",
+  "next",
+  "log",
+  "gate open",
+  "gate resolve",
+  "retro add",
+  "retro list",
+  "tracker pending",
+  "tracker done",
+  "tracker link"
+]);
+var command = /\bteam ((?:gate|retro|tracker) [a-z]+|[a-z]+)([^,;]*)/g;
+var nameFeature = (text4, feature) => text4.replaceAll(
+  command,
+  (whole, words, rest) => takesFeature.has(words) && !rest.includes("--feature") ? `team ${words} --feature ${feature}${rest}` : whole
+);
+
 // domain/reconcile.ts
 var endedTasks = /* @__PURE__ */ new Set(["completed", "failed", "blocked"]);
 var endedWorkers = /* @__PURE__ */ new Set(["succeeded", "failed", "stopped", "abandoned"]);
@@ -12567,9 +12590,17 @@ async function withSnapshot(deps2, { feature, readsChanges = false }, work) {
     const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
     deps2.telemetry.set({ "team.feature": context.feature });
     setRun(deps2, store.read(context.feature));
-    return await work(await load(deps2, context, store, readsChanges));
+    const fixFor = bareFeature(deps2, store, place.branch) === context.feature ? (fix) => fix : (fix) => nameFeature(fix, context.feature);
+    return await work({ ...await load(deps2, context, store, readsChanges), fixFor });
   } finally {
     store.close();
+  }
+}
+function bareFeature(deps2, store, branch) {
+  try {
+    return resolveFeature(deps2, store, branch, void 0);
+  } catch {
+    return void 0;
   }
 }
 function setRun(deps2, events) {
@@ -12663,46 +12694,51 @@ async function runInbox(deps2, decide) {
 async function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
   deps2.telemetry.set(inputFacts(input));
-  const outcome = await withSnapshot(deps2, { feature: options2.feature, readsChanges: useCase.readsChanges }, async ({ context, snapshot, orcaView, store }) => {
-    if (!useCase.startsRun && snapshot.state.runId === "-") {
-      return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
+  const outcome = await withSnapshot(
+    deps2,
+    { feature: options2.feature, readsChanges: useCase.readsChanges },
+    async ({ context, snapshot, orcaView, store, fixFor }) => {
+      if (!useCase.startsRun && snapshot.state.runId === "-") {
+        return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
+      }
+      if (snapshot.state.closed && !useCase.takesClosedRun) {
+        return refused(deps2, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun("<new-feature>"));
+      }
+      const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
+      if (verdict.denied) {
+        const { message, fix, policy } = verdict.denied;
+        return refused(deps2, message, `${fixFor(fix)}, or --override ${policy} --because "<why>"`, policy);
+      }
+      const decision = useCase.decide(snapshot, input);
+      if (decision.kind === "refusal") {
+        return refused(deps2, decision.message, fixFor(decision.fix));
+      }
+      const warnings = verdict.warnings.map((warning) => ({ ...warning, fix: fixFor(warning.fix) }));
+      const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
+      const toRecord = traced(deps2, [
+        ...decision.record(made),
+        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
+      ]);
+      assertShape(toRecord);
+      const appended = store.append(toRecord, useCase.takesClosedRun ? void 0 : context.feature);
+      if (appended.closed) {
+        return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
+      }
+      observe(deps2, { ...appended, warnings });
+      await notify(deps2, context, snapshot.config, appended.recorded);
+      const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
+      return {
+        ...appended,
+        ...delivered,
+        recorded: [...appended.recorded, ...delivered.merged],
+        context,
+        snapshot,
+        made,
+        warnings,
+        decision
+      };
     }
-    if (snapshot.state.closed && !useCase.takesClosedRun) {
-      return refused(deps2, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun("<new-feature>"));
-    }
-    const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
-    if (verdict.denied) {
-      const { message, fix, policy } = verdict.denied;
-      return refused(deps2, message, `${fix}, or --override ${policy} --because "<why>"`, policy);
-    }
-    const decision = useCase.decide(snapshot, input);
-    if (decision.kind === "refusal") {
-      return refused(deps2, decision.message, decision.fix);
-    }
-    const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
-    const toRecord = traced(deps2, [
-      ...decision.record(made),
-      ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
-    ]);
-    assertShape(toRecord);
-    const appended = store.append(toRecord, useCase.takesClosedRun ? void 0 : context.feature);
-    if (appended.closed) {
-      return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
-    }
-    observe(deps2, { ...appended, warnings: verdict.warnings });
-    await notify(deps2, context, snapshot.config, appended.recorded);
-    const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
-    return {
-      ...appended,
-      ...delivered,
-      recorded: [...appended.recorded, ...delivered.merged],
-      context,
-      snapshot,
-      made,
-      warnings: verdict.warnings,
-      decision
-    };
-  });
+  );
   if (typeof outcome === "number") {
     return outcome;
   }
@@ -12733,13 +12769,13 @@ async function deliver(deps2, run3) {
     return { merged: merged2, items: "next: team next\n" };
   }
 }
-var overrideEvent = (context, runId, command, policy, because) => ({
+var overrideEvent = (context, runId, command2, policy, because) => ({
   type: "policy.overridden",
   v: 1,
   feature: context.feature,
   runId,
   actor: "orchestrator",
-  data: { policy, because, command }
+  data: { policy, because, command: command2 }
 });
 function closedMeanwhile(deps2, feature, effects, made) {
   const idsOf = (kind) => effects.flatMap((effect) => effect.kind === kind && "key" in effect ? [made.get(effect.key) ?? ""] : []);

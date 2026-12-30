@@ -36,7 +36,7 @@
 
 ## Adding a command
 
-1. `usecases/<cmd>.ts`: input type, its policies, `decide` returning `plan(events, { effects, after, notes, next })` or `refuse(message, fix)`. `usecases/gate-open.ts` is the reference.
+1. `usecases/<cmd>.ts`: input type, its policies, `decide` returning `plan(events, { effects, after, notes, next })` or `refuse(message, fix)`. `usecases/gate-open.ts` is the reference. A fix writes its `team` commands without `--feature`: the shell adds it when the bare command would pick another Run (`domain/fix.ts`; a new command that takes `--feature` goes in its list).
 2. A new event type: add it to `EventType`, to `fold` in `domain/state.ts` and to the type table in `docs/data.md`, with its `idemKey` when recording it twice must not repeat it.
 3. A new effect: add it to `Effect` (or `AfterEffect`) in `domain/plan.ts` and to `shell/executor.ts`, with the port method it needs.
 4. Flags and help in `shell/app.ts`; the command runs through `runCommand` (or `runQuery` for a read).

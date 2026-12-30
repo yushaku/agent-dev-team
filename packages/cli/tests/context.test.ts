@@ -72,6 +72,24 @@ void test('several open Runs: refused with their list, nothing recorded', () =>
     assert.equal((await run.record()).length, 1);
   }));
 
+void test('a fix names the feature when the bare command would pick another Run', () =>
+  onMain(async (run) => {
+    await init(run, 'g');
+    assert.deepEqual(await run.team('gate', 'resolve', 'gate1', '--reject', '--answer', 'no', '--feature', 'g'), {
+      code: 1,
+      out: '',
+      err: 'team: gate1 is not open\n  fix: open it first: team gate open --feature g <gate1 or gate2> --material <path>\n',
+    });
+    const { err } = await run.team('close', '--feature', 'g');
+    assert.match(err, /not approved gate2[^\n]*\n {2}fix: team next --feature g lists what comes before it, or --override close-before-gate2/);
+  }));
+
+void test('a fix leaves the feature out when the bare command picks the same Run', () =>
+  onMain(async (run) => {
+    const { err } = await run.team('gate', 'resolve', 'gate1', '--reject', '--answer', 'no', '--feature', 'f');
+    assert.equal(err, 'team: gate1 is not open\n  fix: open it first: team gate open <gate1 or gate2> --material <path>\n');
+  }));
+
 void test('no open Run: refused with team init and the closed features', () =>
   onMain(async (run) => {
     await closeRun(run, 'f');
