@@ -9,6 +9,9 @@ const scope = document.querySelector('#scope');
 const allProjects = document.querySelector('#all-projects');
 const activeProject = document.querySelector('#active-project');
 const activeTask = document.querySelector('#active-task');
+const taskUsage = document.querySelector('#task-usage');
+const usageDescription = document.querySelector('.usage > .description');
+const formatCount = new Intl.NumberFormat('vi-VN');
 const taskDivider = document.querySelector('#task-divider');
 const handoffLink = document.querySelector('#handoff-link');
 const host = window.orca;
@@ -39,14 +42,7 @@ function filterProjects(projects) {
     return projects;
   }
   const project = projects.find(({ name }) => name === selection.project);
-  if (!project) {
-    return [];
-  }
-  if (!selection.task) {
-    return [project];
-  }
-  const task = project.tasks.find(({ id }) => id === selection.task.id);
-  return task ? [{ ...project, tokens: task.tokens, tasks: [task] }] : [];
+  return project ? [project] : [];
 }
 
 function updateUsage() {
@@ -54,11 +50,17 @@ function updateUsage() {
     return;
   }
   visibleProjects = filterProjects(snapshot.projects);
-  treemap.hidden = visibleProjects.length === 0;
+  const taskId = selection?.task?.id;
+  const task = taskId && visibleProjects[0]?.tasks.find(({ id }) => id === taskId);
+  const hasUsage = taskId ? Boolean(task) : visibleProjects.length > 0;
+  treemap.hidden = Boolean(taskId) || !hasUsage;
+  usageDescription.hidden = Boolean(taskId);
+  taskUsage.hidden = !task;
+  taskUsage.textContent = task ? `${formatCount.format(task.tokens)} token · ${formatCount.format(task.sessions)} phiên` : '';
   let message = '';
   if (!snapshot.available) {
     message = 'Chưa có dữ liệu token từ agent ledger.';
-  } else if (treemap.hidden) {
+  } else if (!hasUsage) {
     message = selection ? 'Bộ lọc này không có token trong khoảng ngày đang chọn.' : 'Không có token được ghi nhận trong khoảng ngày này.';
   }
   showStatus(message);
@@ -81,7 +83,8 @@ function selectScope(project, task = null) {
   if (selection) {
     (task ? activeProject : allProjects).focus();
   } else {
-    (treemap.querySelector('button') ?? document.querySelector('#filters button')).focus();
+    const firstTile = treemap.hidden ? null : treemap.querySelector('button');
+    (firstTile ?? document.querySelector('#filters button')).focus();
   }
 }
 
@@ -97,6 +100,7 @@ async function refresh({ changed = false } = {}) {
   if (changed) {
     snapshot = null;
     treemap.hidden = true;
+    taskUsage.hidden = true;
     showStatus('Đang tải dữ liệu…');
   }
   try {

@@ -28,6 +28,15 @@ function elapsed(seconds) {
 
 const duration = (block) => (block.end === null ? 'Chưa có mốc kết thúc' : elapsed(Math.max(0, block.end - block.start)));
 
+function participantName(label) {
+  const handle = /^(structworker_|orca_session_id:|dispatch:)([\da-z-]+)$/i.exec(label);
+  if (!handle) {
+    return label;
+  }
+  const type = { structworker_: 'Worker', 'orca_session_id:': 'Phiên Orca', 'dispatch:': 'Lượt giao việc' }[handle[1].toLowerCase()];
+  return `${type} · ${handle[2].slice(-6)}`;
+}
+
 function historyOf({ events, blocks }) {
   const unmatched = new Set(blocks);
   const history = events.map((event) => {
@@ -38,13 +47,16 @@ function historyOf({ events, blocks }) {
       unmatched.delete(block);
     }
     const sameRole = fromRole && fromRole === toRole;
-    const from = sameRole ? event.from : fromRole || event.from;
-    const to = sameRole ? event.to : toRole || event.to;
+    const sender = participantName(event.from);
+    const receiver = participantName(event.to);
+    const from = sameRole ? sender : fromRole || sender;
+    const to = sameRole ? receiver : toRole || receiver;
     const summary = block ? `${event.text} · ${block.title}` : event.text;
     return {
       at: event.at,
       heading: `${from} → ${to}`,
-      participants: block ? '' : `${event.from} → ${event.to}`,
+      participants: block ? '' : `${sender} → ${receiver}`,
+      rawParticipants: `${event.from} → ${event.to}`,
       excerpt: event.excerpt,
       summary,
       duration: block ? duration(block) : '',
@@ -86,6 +98,7 @@ function renderHistory(flow) {
         const item = element('li', 'handoff-entry');
         const card = element('div', 'handoff-entry-copy');
         const heading = element('strong', '', entry.heading);
+        heading.title = entry.rawParticipants ?? '';
         const meta = [timestamp(entry.at), entry.duration].filter(Boolean).join(' · ');
         card.append(heading);
         if (entry.participants && entry.participants !== entry.heading) {
@@ -118,6 +131,7 @@ export function mountHandoffFlow(section, request) {
     if (!task) {
       return;
     }
+    status.hidden = false;
     if (!task.id.startsWith('run:')) {
       status.textContent = 'Các phiên lẻ không có flow bàn giao theo Run.';
       return;
@@ -132,7 +146,8 @@ export function mountHandoffFlow(section, request) {
         status.textContent = 'Run này chưa có dữ liệu bàn giao.';
         return;
       }
-      status.textContent = flow.title || task.title;
+      status.textContent = flow.title || '';
+      status.hidden = !flow.title || flow.title === task.title;
       const diagram = renderHandoffDiagram(flow, { element, roleName, preferredRoles: TEAM_ROLES, timestamp, elapsed, duration });
       if (diagram) {
         content.append(diagram);
