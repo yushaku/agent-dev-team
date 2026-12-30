@@ -165,3 +165,55 @@ void test('no tracker to write: no ops and no item', () =>
     assert.equal((await run.team('tracker', 'pending', '--json')).out, '[]\n');
     assert.doesNotMatch((await run.team('next')).out, /tracker/);
   }));
+
+const commit = '0123456789abcdef';
+
+/** One Task of ticket 01 and its report; returns the report's comment op. */
+async function reported({ record }: Team, role: string, verdict: string, extra: { round?: number; commit?: string } = {}): Promise<string> {
+  const id = `task_${String((await record()).length)}`;
+  const { round = 1, ...named } = extra;
+  const events = await record(
+    { type: 'task.dispatched', data: { ticket: '01', role, round, attempt: 1, orca_task_id: id, dispatch_id: `d_${id}`, catalog: 'c', workspace: '/w' } },
+    { type: 'report.submitted', data: { orca_task_id: id, verdict, report_path: '/w/r.md', ...named } },
+  );
+  return `comment:${String(events.at(-1)?.seq)}`;
+}
+
+const comments = async (run: Team) => (await ops(run)).filter((op) => op.startsWith('comment:'));
+
+void test('a final check verdict is a comment on the task, gone once done; a build or an inconclusive check is none', () =>
+  onFeature(async (run) => {
+    await plan(run);
+    await run.team('tracker', 'link', '01', 'T1');
+    await reported(run, 'builder', 'implemented', { commit });
+    await reported(run, 'reviewer', 'inconclusive', { commit });
+    assert.deepEqual(await comments(run), []);
+    const changes = await reported(run, 'reviewer', 'changes requested', { commit });
+    await reported(run, 'builder', 'implemented', { round: 2, commit });
+    const passed = await reported(run, 'reviewer', 'pass', { round: 2 });
+    assert.deepEqual(await comments(run), [changes, passed]);
+    const listed = JSON.parse((await run.team('tracker', 'pending', '--json')).out) as { op: string; tool: string; args: unknown }[];
+    assert.deepEqual(
+      listed.filter(({ op }) => op.startsWith('comment:')).map(({ tool, args }) => ({ tool, args })),
+      [
+        { tool: 'add_task_comment', args: { taskId: 'T1', text: 'reviewer r1: changes requested · commit 0123456' } },
+        // No commit given: none is named.
+        { tool: 'add_task_comment', args: { taskId: 'T1', text: 'reviewer r2: pass' } },
+      ],
+    );
+
+    assert.equal((await run.team('tracker', 'done', changes)).code, 0);
+    assert.deepEqual(await comments(run), [passed]);
+    // A new task takes the status again, not the comments already made.
+    await run.team('tracker', 'link', '01', 'T2');
+    assert.deepEqual(await comments(run), [passed]);
+  }, linking));
+
+void test('a comment waits until the ticket has a task', () =>
+  onFeature(async (run) => {
+    await plan(run);
+    const op = await reported(run, 'reviewer', 'pass', { commit });
+    assert.deepEqual(await comments(run), []);
+    await run.team('tracker', 'link', '01', 'T1');
+    assert.deepEqual(await comments(run), [op]);
+  }, linking));

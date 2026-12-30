@@ -32,6 +32,8 @@ export type Report = {
   readonly seq: number;
   readonly ticket: string;
   readonly role: string;
+  /** The round its Task was dispatched in. */
+  readonly round: number;
   readonly verdict: string;
   readonly path: string;
   readonly commit: string;
@@ -311,7 +313,10 @@ function withReport(facts: Facts, event: TeamEvent): Facts {
   return {
     ...facts,
     tickets: facts.tickets.map((known) => (known === ticket ? after : known)),
-    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, 'report_path'), commit: field(event, 'commit') }],
+    reports: [
+      ...facts.reports,
+      { ...report, seq: event.seq, ticket: ticket.no, round: ticket.round, path: field(event, 'report_path'), commit: field(event, 'commit') },
+    ],
   };
 }
 

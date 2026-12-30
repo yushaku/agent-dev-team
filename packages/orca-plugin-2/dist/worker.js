@@ -426,7 +426,10 @@ function withReport(facts, event) {
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
-    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
+    reports: [
+      ...facts.reports,
+      { ...report, seq: event.seq, ticket: ticket.no, round: ticket.round, path: field(event, "report_path"), commit: field(event, "commit") }
+    ]
   };
 }
 var builder = "builder";

@@ -10757,7 +10757,10 @@ function withReport(facts, event) {
   return {
     ...facts,
     tickets: facts.tickets.map((known) => known === ticket ? after : known),
-    reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
+    reports: [
+      ...facts.reports,
+      { ...report, seq: event.seq, ticket: ticket.no, round: ticket.round, path: field(event, "report_path"), commit: field(event, "commit") }
+    ]
   };
 }
 var builder = "builder";
@@ -10976,6 +10979,11 @@ function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
   return { id: `create:${ticket}`, ticket, tool: "create_task", args, makesTask: true };
 }
+function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
+  const text4 = `${role} r${String(round)}: ${verdict}${commit && ` \xB7 commit ${commit.slice(0, 7)}`}`;
+  return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
+}
+var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
 function syncedEvent({ feature, runId }, events, op, task) {
   const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
   const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ""}`;
@@ -10990,10 +10998,12 @@ function trackerOps(state, tracker, mainCheckout) {
       const path = state.paths[no];
       return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith("/") ? path : `${mainCheckout}/${path}`)] : [];
     }
+    const taskId = state.links[no];
     const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
     const status3 = Object.hasOwn(state.integrations, no) ? "awaiting_review" : started;
-    const id = `status:${no}:${status3 ?? ""}`;
-    return status3 && !state.synced.includes(id) ? [{ id, ticket: no, tool: "update_task", args: { taskId: state.links[no], status: status3 } }] : [];
+    const statusOps = status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
+    const comments = state.reports.filter(({ ticket, role, verdict }) => ticket === no && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((report) => commentOp(taskId, report));
+    return [...statusOps, ...comments].filter(({ id }) => !state.synced.includes(id));
   });
 }
 
@@ -12979,7 +12989,7 @@ var trackerPendingCommand = buildCommand({
   parameters: { flags: queryFlags },
   docs: {
     brief: "The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it",
-    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated."
+    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment."
   }
 });
 var trackerDoneCommand = buildCommand({

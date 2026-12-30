@@ -1,14 +1,14 @@
 // The tracker writes a Run owes: what its events call for, minus what is recorded as made. `team` never calls the tracker.
 import type { TrackerConfig } from './config.ts';
 import type { NewEvent, TeamEvent } from './events.ts';
-import type { RunState } from './state.ts';
+import { changesRequested, type Report, type RunState } from './state.ts';
 
 export type TrackerOp = {
   /** Deterministic: what `team tracker done` takes and `tracker.synced` records. */
   readonly id: string;
   readonly ticket: string;
   /** The Jizen MCP tool and its arguments. */
-  readonly tool: 'create_task' | 'update_task';
+  readonly tool: 'create_task' | 'update_task' | 'add_task_comment';
   readonly args: Readonly<Record<string, string>>;
   /** The call makes a task, whose id `done` takes. */
   readonly makesTask?: true;
@@ -18,6 +18,15 @@ function createOp(ticket: string, projectId: string, file: string): TrackerOp {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
   return { id: `create:${ticket}`, ticket, tool: 'create_task', args, makesTask: true };
 }
+
+/** The report's path is local to the machine: it stays out. */
+function commentOp(taskId: string, { seq, ticket, role, round, verdict, commit }: Report): TrackerOp {
+  const text = `${role} r${String(round)}: ${verdict}${commit && ` · commit ${commit.slice(0, 7)}`}`;
+  return { id: `comment:${String(seq)}`, ticket, tool: 'add_task_comment', args: { taskId, text } };
+}
+
+/** The verdicts of a check the tracker is told of. */
+const finalVerdicts = new Set(['pass', changesRequested]);
 
 /** An op can be owed again after a link change, so each recording of one is a step of its own. */
 export function syncedEvent({ feature, runId }: RunState, events: readonly TeamEvent[], op: string, task?: string): NewEvent {
@@ -36,10 +45,14 @@ export function trackerOps(state: RunState, tracker: TrackerConfig | undefined, 
       const path = state.paths[no];
       return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith('/') ? path : `${mainCheckout}/${path}`)] : [];
     }
+    const taskId = state.links[no];
     // Only the latest: Jizen would lose an earlier one at once.
     const started = Object.hasOwn(state.workspaces, no) ? 'in_progress' : undefined;
     const status = Object.hasOwn(state.integrations, no) ? 'awaiting_review' : started;
-    const id = `status:${no}:${status ?? ''}`;
-    return status && !state.synced.includes(id) ? [{ id, ticket: no, tool: 'update_task', args: { taskId: state.links[no], status } }] : [];
+    const statusOps: TrackerOp[] = status ? [{ id: `status:${no}:${status}`, ticket: no, tool: 'update_task', args: { taskId, status } }] : [];
+    const comments = state.reports
+      .filter(({ ticket, role, verdict }) => ticket === no && state.checkRoles.includes(role) && finalVerdicts.has(verdict))
+      .map((report) => commentOp(taskId, report));
+    return [...statusOps, ...comments].filter(({ id }) => !state.synced.includes(id));
   });
 }
