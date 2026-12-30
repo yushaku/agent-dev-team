@@ -12019,8 +12019,8 @@ function waitingOf(events, { workers, questions, prompts }) {
     }
     const who = { dispatchId, ...workerOf(events, dispatchId) };
     const open = prompts.filter((known) => known.dispatchId === dispatchId).map(({ id, title, approvable }) => ({ on: "approval", ...who, prompt: { id, title, approvable } }));
-    const approvals = open.length > 0 ? open : [{ on: "approval", ...who }];
-    return [...attention.includes("approval") ? approvals : [], ...attention.includes("input") ? [{ on: "input", ...who }] : []];
+    const flagged = open.length === 0 && attention.includes("approval") ? [{ on: "approval", ...who }] : [];
+    return [...open, ...flagged, ...attention.includes("input") ? [{ on: "input", ...who }] : []];
   });
   return [...asked, ...prompted];
 }
@@ -12347,7 +12347,7 @@ async function viewOf(orca, runId) {
     return { tasks: [], workers: [], questions: [], prompts: [] };
   }
   const [tasks, workers, questions] = await Promise.all([orca.tasks(runId), orca.workers(runId), orca.questions(runId)]);
-  const prompts = workers.some(({ attention }) => attention.includes("approval")) ? await orca.prompts(runId) : [];
+  const prompts = workers.some(({ state }) => !endedWorkers.has(state)) ? await orca.prompts(runId) : [];
   return { tasks, workers, questions, prompts };
 }
 async function withSnapshot(deps2, { feature, readsChanges = false }, work) {

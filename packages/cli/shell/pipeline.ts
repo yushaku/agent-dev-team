@@ -8,7 +8,7 @@ import { inboxFeature, type InboxItem, inboxItems } from '../domain/inbox.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
 import { type Decision, type Effect, isGitKey, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
-import { reconcile } from '../domain/reconcile.ts';
+import { endedWorkers, reconcile } from '../domain/reconcile.ts';
 import { assertShape } from '../domain/event-data.ts';
 import type { OrcaView, Snapshot } from '../domain/snapshot.ts';
 import { fold } from '../domain/state.ts';
@@ -37,8 +37,8 @@ async function viewOf(orca: Orca, runId: string): Promise<OrcaView> {
     return { tasks: [], workers: [], questions: [], prompts: [] };
   }
   const [tasks, workers, questions] = await Promise.all([orca.tasks(runId), orca.workers(runId), orca.questions(runId)]);
-  // The mail is read only when a worker waits for permission.
-  const prompts = workers.some(({ attention }) => attention.includes('approval')) ? await orca.prompts(runId) : [];
+  // Read while any worker runs: worker-list does not always flag a worker that waits for permission.
+  const prompts = workers.some(({ state }) => !endedWorkers.has(state)) ? await orca.prompts(runId) : [];
   return { tasks, workers, questions, prompts };
 }
 

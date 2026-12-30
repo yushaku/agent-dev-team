@@ -114,6 +114,15 @@ void test('a permission prompt gives the deny command; without its mail, or for 
     assert.equal(await listed(run), `01 builder (ctx_1) waits on a prompt; read: ${read}, then ask the PO to answer it in the worker's chat\n`);
   }));
 
+void test('an open prompt is listed when worker-list shows no attention, and not once its worker ended', () =>
+  onBuild(async (run) => {
+    run.seen.workers = [worker('ready')];
+    run.seen.prompts = [prompt('p1')];
+    assert.match(await listed(run), /^01 builder \(ctx_1\) waits for permission \("Allow Bash\?"\); .*deny --dispatch ctx_1 --prompt p1 /);
+    run.seen.workers = [worker('stopped')];
+    assert.doesNotMatch(await listed(run), /permission/);
+  }));
+
 void test('every open prompt is listed, and approve is offered only when Orca offers it', () =>
   onBuild(async (run) => {
     run.seen.workers = [worker('ready', 'approval')];

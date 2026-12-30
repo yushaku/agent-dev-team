@@ -4,7 +4,7 @@ import type { OrcaTask, OrcaView, OrcaWorker } from './snapshot.ts';
 import { dispatchedType, type RunState, stageOf, ticketNo, type TicketState, type Waiting } from './state.ts';
 
 const endedTasks = new Set<OrcaTask['status']>(['completed', 'failed', 'blocked']);
-const endedWorkers = new Set(['succeeded', 'failed', 'stopped', 'abandoned']);
+export const endedWorkers = new Set(['succeeded', 'failed', 'stopped', 'abandoned']);
 
 /**
  * How Orca says the Task ended, or undefined while it has not. A worker that died may leave its Task `ready`
@@ -45,12 +45,12 @@ function waitingOf(events: readonly TeamEvent[], { workers, questions, prompts }
       return [];
     }
     const who = { dispatchId, ...workerOf(events, dispatchId) };
-    // One item per open prompt; without its mail, one that names none.
+    // One item per open prompt, whether or not worker-list flags it; a flag without its mail is one that names none.
     const open = prompts
       .filter((known) => known.dispatchId === dispatchId)
       .map(({ id, title, approvable }): Waiting => ({ on: 'approval', ...who, prompt: { id, title, approvable } }));
-    const approvals: Waiting[] = open.length > 0 ? open : [{ on: 'approval', ...who }];
-    return [...(attention.includes('approval') ? approvals : []), ...(attention.includes('input') ? [{ on: 'input' as const, ...who }] : [])];
+    const flagged: Waiting[] = open.length === 0 && attention.includes('approval') ? [{ on: 'approval', ...who }] : [];
+    return [...open, ...flagged, ...(attention.includes('input') ? [{ on: 'input' as const, ...who }] : [])];
   });
   return [...asked, ...prompted];
 }
