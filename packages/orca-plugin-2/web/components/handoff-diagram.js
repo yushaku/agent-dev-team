@@ -43,6 +43,40 @@ function anchor(lane, task, at) {
   return block?.y ?? lane.top + TRACK_TOP;
 }
 
+function zoomControls(viewport, canvas, element) {
+  const levels = [1, 2, 4, 8];
+  let index = 1;
+  const controls = element('div', 'handoff-zoom');
+  const out = element('button', '', '−');
+  const value = element('span', 'handoff-zoom-value');
+  const up = element('button', '', '+');
+  out.type = up.type = 'button';
+  out.ariaLabel = 'Thu nhỏ timeline';
+  up.ariaLabel = 'Phóng to timeline';
+  value.setAttribute('role', 'status');
+  controls.append(out, value, up);
+
+  function apply() {
+    canvas.style.setProperty('--handoff-zoom', levels[index]);
+    value.textContent = `${levels[index]}×`;
+    out.disabled = index === 0;
+    up.disabled = index === levels.length - 1;
+  }
+
+  function change(step) {
+    const center = viewport.clientWidth / 2;
+    const fraction = (viewport.scrollLeft + center) / viewport.scrollWidth;
+    index += step;
+    apply();
+    viewport.scrollLeft = fraction * viewport.scrollWidth - center;
+  }
+
+  out.addEventListener('click', () => change(-1));
+  up.addEventListener('click', () => change(1));
+  apply();
+  return controls;
+}
+
 export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, timestamp, elapsed, duration }) {
   const lanes = layOutLanes(flow, roleName, preferredRoles);
   if (!lanes.size) {
@@ -117,6 +151,6 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
   const canvas = element('div', 'handoff-diagram-canvas');
   canvas.append(axis, plot);
   viewport.append(canvas);
-  diagram.append(viewport, detail);
+  diagram.append(zoomControls(viewport, canvas, element), viewport, detail);
   return diagram;
 }

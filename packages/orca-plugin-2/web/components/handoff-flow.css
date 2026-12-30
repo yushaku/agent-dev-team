@@ -21,6 +21,31 @@
   border-radius: 9px;
   background: var(--page);
 }
+.handoff-zoom {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.handoff-zoom button {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+}
+.handoff-zoom button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.handoff-zoom-value {
+  width: 3ch;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .handoff-diagram-scroll {
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -33,7 +58,7 @@
   outline-offset: -2px;
 }
 .handoff-diagram-canvas {
-  min-width: 640px;
+  min-width: calc(max(100%, 640px) * var(--handoff-zoom, 1));
   padding: 8px 12px 10px;
 }
 .handoff-diagram-axis {
