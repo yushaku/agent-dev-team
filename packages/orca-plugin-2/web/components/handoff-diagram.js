@@ -43,6 +43,45 @@ function anchor(lane, task, at) {
   return block?.y ?? lane.top + TRACK_TOP;
 }
 
+function timeScale({ start, blocks, events }) {
+  const marks = [...new Set([start, ...events.map(({ at }) => at), ...blocks.flatMap((block) => [block.start, block.end ?? block.start])])].sort(
+    (a, b) => a - b,
+  );
+  const gaps = [];
+  let removed = 0;
+  for (let i = 1; i < marks.length; i++) {
+    const from = marks[i - 1];
+    const to = marks[i];
+    if (to - from > 300) {
+      const saved = to - from - 75;
+      gaps.push({ from, to, saved, removed });
+      removed += saved;
+    }
+  }
+  const last = marks.at(-1);
+  const span = Math.max(1, last - start - removed);
+  function offset(at) {
+    const gap = gaps.findLast(({ from }) => at >= from);
+    if (!gap) {
+      return at - start;
+    }
+    const inside = Math.min(1, (at - gap.from) / (gap.to - gap.from));
+    return at - start - gap.removed - inside * gap.saved;
+  }
+  const position = (at) => `${(offset(at) / span) * 100}%`;
+  const width = (from, to) => `${(Math.max(0, offset(to) - offset(from)) / span) * 100}%`;
+  const ticks = [];
+  let previous = 0;
+  for (const mark of marks) {
+    const fraction = offset(mark) / span;
+    if (fraction - previous >= 0.13 && fraction <= 0.87) {
+      ticks.push(mark);
+      previous = fraction;
+    }
+  }
+  return { gaps, last, position, width, ticks };
+}
+
 function zoomControls(viewport, canvas, element) {
   const levels = [1, 2, 4, 8];
   let index = 1;
@@ -83,18 +122,34 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
     return null;
   }
   const start = flow.start;
-  const last = flow.blocks.reduce((end, block) => Math.max(end, block.start, block.end ?? 0), Math.max(start, flow.events.at(-1)?.at ?? 0));
-  const span = Math.max(1, last - start);
-  const position = (at) => `${((at - start) / span) * 100}%`;
+  const { last, gaps, position, width, ticks } = timeScale(flow);
   const diagram = element('div', 'handoff-diagram');
   const axis = element('div', 'handoff-diagram-axis');
-  const middle = start + (last - start) / 2;
-  const tick = element('span', '', `+${elapsed(middle - start)}`);
-  tick.title = timestamp(middle);
-  axis.append(element('span', '', timestamp(start)), tick, element('span', '', timestamp(last)));
+  axis.append(element('span', '', timestamp(start)), element('span', '', timestamp(last)));
+  for (const time of ticks) {
+    const tick = element('span', 'handoff-axis-tick', timestamp(time));
+    tick.style.left = position(time);
+    axis.append(tick);
+  }
   const plot = element('div', 'handoff-plot');
-  const detail = element('p', 'handoff-diagram-detail');
+  const detail = element('p', 'handoff-diagram-detail', 'Chọn một thanh hoặc điểm nối để xem chi tiết.');
   detail.setAttribute('role', 'status');
+  let selected;
+
+  function inspect(control, text) {
+    selected?.removeAttribute('aria-pressed');
+    selected = control;
+    control.setAttribute('aria-pressed', 'true');
+    detail.textContent = text;
+  }
+
+  for (const { from, to } of gaps) {
+    const gap = element('div', 'handoff-gap');
+    gap.style.left = position(from);
+    gap.style.width = width(from, to);
+    gap.title = `Rút gọn ${elapsed(to - from)} không có mốc ghi nhận`;
+    plot.append(gap);
+  }
 
   for (const [role, lane] of lanes) {
     const row = element('div', 'handoff-diagram-lane');
@@ -106,12 +161,12 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
       const bar = element('button', 'handoff-diagram-bar', block.title);
       bar.type = 'button';
       bar.style.left = position(block.start);
-      bar.style.width = `${(Math.max(0, (block.end ?? block.start) - block.start) / span) * 100}%`;
+      bar.style.width = width(block.start, block.end ?? block.start);
       bar.style.top = `${block.y - lane.top}px`;
       bar.title = description;
       bar.setAttribute('aria-label', description);
       bar.addEventListener('click', () => {
-        detail.textContent = description;
+        inspect(bar, description);
       });
       row.append(bar);
     }
@@ -139,7 +194,7 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
     marker.title = text;
     marker.setAttribute('aria-label', text);
     marker.addEventListener('click', () => {
-      detail.textContent = event.excerpt ? `${text}\n${event.excerpt}` : text;
+      inspect(marker, event.excerpt ? `${text}\n${event.excerpt}` : text);
     });
     line.append(marker);
     plot.append(line);
@@ -151,6 +206,10 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
   const canvas = element('div', 'handoff-diagram-canvas');
   canvas.append(axis, plot);
   viewport.append(canvas);
-  diagram.append(zoomControls(viewport, canvas, element), viewport, detail);
+  const controls = zoomControls(viewport, canvas, element);
+  if (gaps.length) {
+    controls.prepend(element('span', 'handoff-gap-legend', 'Khoảng trống rút gọn'));
+  }
+  diagram.append(controls, detail, viewport);
   return diagram;
 }

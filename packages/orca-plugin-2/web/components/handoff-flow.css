@@ -62,6 +62,7 @@
   padding: 8px 12px 10px;
 }
 .handoff-diagram-axis {
+  position: relative;
   display: flex;
   justify-content: space-between;
   gap: 6px;
@@ -69,6 +70,11 @@
   color: var(--muted);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+.handoff-axis-tick {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 .handoff-plot {
   position: relative;
@@ -80,9 +86,10 @@
   border-top: 1px solid var(--line);
 }
 .handoff-diagram-role {
-  position: absolute;
-  z-index: 3;
-  top: 4px;
+  position: sticky;
+  z-index: 4;
+  left: 12px;
+  margin-top: 4px;
   display: inline-block;
   padding-right: 4px;
   background: var(--page);
@@ -114,11 +121,37 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--lane-color) 19%, var(--page));
 }
+.handoff-gap-legend::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  background: repeating-linear-gradient(135deg, transparent 0 2px, var(--muted) 2px 3px);
+}
+.handoff-gap-legend {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.handoff-gap {
+  position: absolute;
+  inset-block: 0;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--muted) 16%, transparent) 5px 6px);
+}
+.handoff-diagram-bar[aria-pressed='true'] {
+  outline: 2px solid var(--lane-color);
+  outline-offset: 1px;
+}
 .handoff-connection {
   position: absolute;
   z-index: 2;
-  border-left: 1px solid color-mix(in srgb, var(--lane-color) 72%, transparent);
+  border-left: 1px solid transparent;
   pointer-events: none;
+}
+.handoff-connection:has(:hover, :focus-visible, [aria-pressed='true']) {
+  z-index: 3;
+  border-left-color: var(--lane-color);
 }
 .handoff-connection-marker {
   position: absolute;
@@ -128,17 +161,23 @@
   width: 10px;
   height: 10px;
   padding: 0;
-  border: 1px solid var(--lane-color);
-  border-radius: 50%;
-  background: var(--page);
+  border: 0;
+  background: transparent;
   pointer-events: auto;
+}
+.handoff-connection-marker::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--lane-color);
+  box-shadow: 0 0 0 1px var(--page);
 }
 .handoff-connection.up .handoff-connection-marker {
   top: 0;
 }
-.handoff-connection-marker:hover,
-.handoff-connection-marker:focus-visible {
-  background: var(--lane-color);
+.handoff-connection-marker:is(:hover, :focus-visible, [aria-pressed='true'])::after {
+  inset: 0;
 }
 .handoff-same-lane {
   border-left: 0;
@@ -147,7 +186,10 @@
   display: none;
 }
 .handoff-diagram-detail {
-  padding: 8px 12px 10px;
+  min-height: 34px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
