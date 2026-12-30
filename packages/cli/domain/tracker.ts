@@ -2,6 +2,7 @@
 import type { TrackerConfig } from './config.ts';
 import type { NewEvent, TeamEvent } from './events.ts';
 import { changesRequested, type Integration, type RunState, type Submission } from './state.ts';
+import { quoted } from './worker-spec.ts';
 
 export type TrackerOp = {
   /** Deterministic: what `team tracker done` takes and `tracker.synced` records. */
@@ -40,10 +41,10 @@ const finalVerdicts = new Set(['pass', changesRequested]);
 
 /** The `done` command of an op, complete: with what it takes, `given` or the placeholder to fill. */
 export function doneCommand({ id, takes, tool }: TrackerOp, given: { readonly task?: string; readonly hours?: string } = {}, feature?: string): string {
-  const named = feature === undefined ? '' : ` --feature ${feature}`;
+  const named = feature === undefined ? '' : ` --feature ${quoted(feature)}`;
   const command = `team tracker done ${id}${named}`;
   if (takes === 'task') {
-    return `${command} --task ${given.task ?? `<the id ${tool} returned>`}`;
+    return `${command} --task ${given.task === undefined ? `<the id ${tool} returned>` : quoted(given.task)}`;
   }
   return takes === 'hours' ? `${command} --hours ${given.hours ?? '<the hours the PO chose>'}` : command;
 }

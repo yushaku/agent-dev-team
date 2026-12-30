@@ -10993,6 +10993,74 @@ var close = {
   }
 };
 
+// domain/worker-spec.ts
+var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+var verdicts = {
+  work: ["implemented", "partial", "blocked", "failed"],
+  review: ["pass", changesRequested, "inconclusive"]
+};
+var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
+var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
+var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
+function workerSpec(input) {
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
+  const report = reportFile(input);
+  const review = work.kind === "review";
+  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
+  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.`;
+  return `# Ticket ${ticket}: ${role}, round ${String(round)}
+
+${start}
+- Round: ${String(round)}.
+
+## Work
+
+${workText(work)}
+
+## Report
+
+Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
+\`\`\`
+
+- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
+- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`;
+}
+var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
+function workText(work) {
+  switch (work.kind) {
+    case "ticket": {
+      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
+    }
+    case "fix": {
+      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
+
+${work.poAnswer.replaceAll(/^/gm, "> ")}`;
+      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
+      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
+      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
+      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
+    }
+    case "review": {
+      const to = work.commit ?? "HEAD";
+      return `Review the ${work.of}'s work; change no code.
+
+- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
+- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
+- Range: ${rangeText(work.from, to)}.`;
+    }
+  }
+}
+
 // domain/tracker.ts
 function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
@@ -11004,10 +11072,10 @@ function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
 }
 var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
 function doneCommand({ id, takes, tool }, given = {}, feature) {
-  const named = feature === void 0 ? "" : ` --feature ${feature}`;
+  const named = feature === void 0 ? "" : ` --feature ${quoted(feature)}`;
   const command = `team tracker done ${id}${named}`;
   if (takes === "task") {
-    return `${command} --task ${given.task ?? `<the id ${tool} returned>`}`;
+    return `${command} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
   }
   return takes === "hours" ? `${command} --hours ${given.hours ?? "<the hours the PO chose>"}` : command;
 }
@@ -11262,74 +11330,6 @@ function pickAlias(config, role, flags = {}) {
   return { alias, ...config.catalog[alias], tier, fallback: tier !== own };
 }
 var names = (list) => list.join(", ") || "(none)";
-
-// domain/worker-spec.ts
-var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
-var verdicts = {
-  work: ["implemented", "partial", "blocked", "failed"],
-  review: ["pass", changesRequested, "inconclusive"]
-};
-var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
-var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
-var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
-function workerSpec(input) {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
-  const report = reportFile(input);
-  const review = work.kind === "review";
-  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
-  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
-- Ticket: \`${ticketFile}\`. Read it in full.`;
-  return `# Ticket ${ticket}: ${role}, round ${String(round)}
-
-${start}
-- Round: ${String(round)}.
-
-## Work
-
-${workText(work)}
-
-## Report
-
-Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
-
-## Finish
-
-Run this from this worktree, once:
-
-\`\`\`sh
-${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
-\`\`\`
-
-- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
-- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
-- It reports to the Orchestrator for you: do not send worker_done yourself.
-`;
-}
-var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
-function workText(work) {
-  switch (work.kind) {
-    case "ticket": {
-      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
-    }
-    case "fix": {
-      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
-
-${work.poAnswer.replaceAll(/^/gm, "> ")}`;
-      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
-      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
-      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
-    }
-    case "review": {
-      const to = work.commit ?? "HEAD";
-      return `Review the ${work.of}'s work; change no code.
-
-- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
-- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
-- Range: ${rangeText(work.from, to)}.`;
-    }
-  }
-}
 
 // usecases/dispatch.ts
 var implemented = "implemented";
@@ -11931,12 +11931,12 @@ var trackerDone = {
     const found2 = ops.find(({ id }) => id === op);
     if (!found2) {
       const pending = ops.map(({ id }) => id).join(", ");
-      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : "nothing is pending: team tracker pending");
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: team tracker pending --feature ${state.feature}`);
     }
     const wrong = flagError(found2, input);
     if (wrong) {
       const kept = { ...task?.trim() && { task }, ...hours !== void 0 && loggable(hours) && { hours: String(hours) } };
-      return refuse(wrong, doneCommand(found2, kept));
+      return refuse(wrong, doneCommand(found2, kept, state.feature));
     }
     return plan([syncedEvent(state, events, op, { ...task && { task_id: task }, ...hours !== void 0 && { hours } })]);
   }

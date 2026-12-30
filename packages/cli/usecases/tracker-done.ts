@@ -34,13 +34,13 @@ export const trackerDone: UseCase<TrackerDoneInput> = {
     const found = ops.find(({ id }) => id === op);
     if (!found) {
       const pending = ops.map(({ id }) => id).join(', ');
-      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : 'nothing is pending: team tracker pending');
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: team tracker pending --feature ${state.feature}`);
     }
     const wrong = flagError(found, input);
     if (wrong) {
-      // The fix keeps what was right in the command.
+      // The fix keeps what was right in the command, and names the Run: the default one may owe the same op id.
       const kept = { ...(task?.trim() && { task }), ...(hours !== undefined && loggable(hours) && { hours: String(hours) }) };
-      return refuse(wrong, doneCommand(found, kept));
+      return refuse(wrong, doneCommand(found, kept, state.feature));
     }
     return plan([syncedEvent(state, events, op, { ...(task && { task_id: task }), ...(hours !== undefined && { hours }) })]);
   },

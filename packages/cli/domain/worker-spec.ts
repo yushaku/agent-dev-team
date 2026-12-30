@@ -2,7 +2,7 @@
 import { changesRequested } from './state.ts';
 
 /** For a shell: as is when safe, else in single quotes. */
-const quoted = (word: string): string => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`);
+export const quoted = (word: string): string => (/^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`);
 
 export type SpecInput = {
   readonly feature: string;

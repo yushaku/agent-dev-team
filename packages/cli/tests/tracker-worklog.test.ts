@@ -86,7 +86,7 @@ void test('done of a work log takes the hours the PO chose, in (0, 24], and reco
     await run.team('tracker', 'link', '01', 'T1');
 
     const before = await run.record();
-    const fix = `  fix: team tracker done ${firstLog} --hours <the hours the PO chose>\n`;
+    const fix = `  fix: team tracker done ${firstLog} --feature f --hours <the hours the PO chose>\n`;
     assert.deepEqual(await run.team('tracker', 'done', firstLog), { code: 1, out: '', err: `team: ${firstLog} needs the hours to log\n${fix}` });
     // One at a time: the commands share `process.exitCode`.
     await ['0', '-1', '24.5', 'two', ''].reduce(async (done, hours) => {
@@ -122,8 +122,8 @@ void test('a flag too many is refused with a command that works, for a work log 
         assert.deepEqual(await run.record(), before);
         assert.equal((await run.team(...fix.split(' ').slice(1))).code, 0, fix);
       };
-      await recovers([firstLog, hoursFlag, '2', '--task', 'W'], `team tracker done ${firstLog} --hours 2`);
-      await recovers(['create:02', '--task', 'K', hoursFlag, '1'], 'team tracker done create:02 --task K');
+      await recovers([firstLog, hoursFlag, '2', '--task', 'W'], `team tracker done ${firstLog} --feature f --hours 2`);
+      await recovers(['create:02', '--task', 'K', hoursFlag, '1'], 'team tracker done create:02 --feature f --task K');
     },
     { config: { tracker: { createIn: 'p' } } },
   ));
