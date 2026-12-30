@@ -30,11 +30,10 @@ function renderTimeline(flow) {
   const { start, blocks, events } = flow;
   const end = blocks.reduce((last, block) => Math.max(last, block.start, block.end ?? 0), Math.max(start + 1, events.at(-1)?.at ?? 0));
   const percent = (duration) => `${(duration / (end - start)) * 100}%`;
-  const scroll = element('div', 'handoff-scroll');
-  scroll.tabIndex = 0;
-  scroll.setAttribute('aria-label', 'Timeline bàn giao');
+  const frame = element('div', 'handoff-frame');
   const chart = element('div', 'handoff-chart');
   const axis = timelineRow('Thời gian');
+  axis.row.classList.add('handoff-overview');
   axis.track.classList.add('handoff-axis');
   axis.track.append(element('span', '', timestamp(start)), element('span', '', timestamp(end)));
   chart.append(axis.row);
@@ -42,6 +41,7 @@ function renderTimeline(flow) {
   detail.setAttribute('role', 'status');
   if (events.length) {
     const markers = timelineRow('Bàn giao');
+    markers.row.classList.add('handoff-overview');
     for (const event of events) {
       const marker = element('span', 'handoff-marker');
       marker.style.left = percent(event.at - start);
@@ -61,8 +61,9 @@ function renderTimeline(flow) {
     if (block.kind === 'worker') {
       bar.style.backgroundColor = `var(${colors[roles.indexOf(block.role) % colors.length]})`;
     }
-    bar.style.left = percent(block.start - start);
-    bar.style.right = percent(end - Math.max(block.end ?? block.start, block.start));
+    bar.style.setProperty('--handoff-left', percent(block.start - start));
+    bar.style.setProperty('--handoff-right', percent(end - Math.max(block.end ?? block.start, block.start)));
+    bar.append(element('span', 'handoff-bar-time', `${timestamp(block.start)} · ${duration}`));
     bar.title = description;
     bar.setAttribute('aria-label', description);
     bar.addEventListener('click', () => {
@@ -71,8 +72,8 @@ function renderTimeline(flow) {
     track.append(bar);
     chart.append(row);
   }
-  scroll.append(chart);
-  return [scroll, detail];
+  frame.append(chart);
+  return [frame, detail];
 }
 
 function renderEvents(events) {
