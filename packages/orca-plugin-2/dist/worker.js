@@ -8100,28 +8100,30 @@ function ranOf(events, spans2, usageOf2) {
       return [event, { agent: said(own, "team.agent"), model: said(own, "team.model"), sessionId: said(own, "team.session_id") }];
     })
   );
-  const starts = Map.groupBy(ran.keys(), (event) => ran.get(event)?.sessionId ?? null);
-  return (dispatched2) => {
+  const sessionOf = (event) => JSON.stringify([ran.get(event)?.agent, ran.get(event)?.sessionId]);
+  const starts = Map.groupBy(ran.keys(), sessionOf);
+  return (dispatched2, endMs) => {
     const who = ran.get(dispatched2) ?? { agent: null, model: null, sessionId: null };
     const { agent, sessionId } = who;
     if (agent === null || sessionId === null) {
       return { ...who, usage: null };
     }
-    const shared = starts.get(sessionId) ?? [];
-    const at = shared.indexOf(dispatched2);
-    const next = shared.at(at + 1);
-    const usage = usageOf2({ agent, sessionId, ...at > 0 && { fromMs: atMs(dispatched2) }, ...next && { toMs: atMs(next) } });
+    const shared = starts.get(sessionOf(dispatched2)) ?? [];
+    const next = shared.at(shared.indexOf(dispatched2) + 1);
+    const toMs = Math.min(endMs ?? Infinity, next ? atMs(next) : Infinity);
+    const usage = usageOf2({ agent, sessionId, fromMs: atMs(dispatched2), ...toMs !== Infinity && { toMs } });
     return { ...who, usage: usage ?? null };
   };
 }
 function dispatches(events, closed, { config, ran, now }) {
   return events.filter((event) => event.type === "task.dispatched").map((event) => {
     const report = reportOf(events, event);
+    const end = report ?? closed;
     const role = field(event, "role");
     const round = Number(event.data["round"]);
-    const { agent, model, usage } = ran(event);
+    const { agent, model, usage } = ran(event, end && atMs(end));
     return {
-      ...barOf(event, report ?? closed, now),
+      ...barOf(event, end, now),
       ticket: ticketNo(field(event, "ticket")),
       kind: kindOf(config, role, round),
       role,
@@ -8212,7 +8214,7 @@ function runDetail(project2, key, spans2, usageOf2, now) {
 var ns = (ms) => BigInt(ms) * 1000000n;
 var usageOf = ({ agent, sessionId, fromMs, toMs }) => {
   try {
-    const window = { ...fromMs !== void 0 && { fromNs: ns(fromMs) }, ...toMs !== void 0 && { toNs: ns(toMs) } };
+    const window = { fromNs: ns(fromMs), ...toMs !== void 0 && { toNs: ns(toMs) } };
     const usage = sessionUsage(ledgerHomePath(process.env), { agent, sessionId, ...window });
     if (!usage) {
       return void 0;

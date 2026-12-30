@@ -1,7 +1,7 @@
 // One Run at a time, picked from the store's Runs and kept fresh while the panel is visible.
 import { atom, EmptyState, KeyValue, plugin, read, Select, set, Stack, Table, Text, type PanelContext } from 'orca';
 import { Rounds, TicketUsage, Timeline, WorkerTime } from './charts.tsx';
-import { cost, count, duration, tokens } from './format.ts';
+import { cost, count, duration, notCounted, tokens } from './format.ts';
 import type { ProjectFailure, ProjectTotals, RunDetail, RunKey, RunSummary } from './protocol.ts';
 
 const REFRESH_MS = 5000;
@@ -96,7 +96,13 @@ function Projects() {
       ]}
       rows={read(projects).map((p) => ({
         key: p.project,
-        cells: { project: nameOf(p.project), runs: p.runs, time: duration(p.workerMs), tokens: tokens(p.usage.tokens), cost: cost(p.usage.costUsd) },
+        cells: {
+          project: nameOf(p.project),
+          runs: p.runs,
+          time: duration(p.workerMs),
+          tokens: tokens(p.usage.tokens),
+          cost: [cost(p.usage.costUsd), notCounted(p.usage)].filter(Boolean).join(', '),
+        },
       }))}
     />
   );

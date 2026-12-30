@@ -21,6 +21,8 @@ export function tokens(count: number | null): string {
 
 export const cost = (usd: number | null): string => (usd === null ? 'unknown' : `$${usd.toFixed(2)}`);
 
+export const spent = (tokenCount: number | null, usd: number | null): string => `${tokens(tokenCount)} tokens, ${usd === null ? 'cost unknown' : cost(usd)}`;
+
 export const count = (n: number, one: string, many = `${one}s`): string => `${String(n)} ${n === 1 ? one : many}`;
 
 export const notCounted = ({ unknown }: UsageTotal): string => (unknown ? `${count(unknown, 'dispatch', 'dispatches')} not counted` : '');

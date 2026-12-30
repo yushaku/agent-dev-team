@@ -13,7 +13,7 @@ const ns = (ms: number): bigint => BigInt(ms) * 1_000_000n;
 /** A ledger that cannot be read leaves usage unknown: the Run's own facts stay on screen. */
 const usageOf: UsageOf = ({ agent, sessionId, fromMs, toMs }) => {
   try {
-    const window = { ...(fromMs !== undefined && { fromNs: ns(fromMs) }), ...(toMs !== undefined && { toNs: ns(toMs) }) };
+    const window = { fromNs: ns(fromMs), ...(toMs !== undefined && { toNs: ns(toMs) }) };
     const usage = sessionUsage(ledgerHomePath(process.env), { agent, sessionId, ...window });
     if (!usage) {
       return void 0;

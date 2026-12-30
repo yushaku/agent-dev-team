@@ -1,7 +1,7 @@
 // The charts, drawn with Orca's boxes: a bar is a Box with a percentage width. Kind is written on each bar or
 // beside it, so no chart depends on colour alone.
 import { Box, Heading, Row, Stack, Text, type Tone } from 'orca';
-import { cost, count, duration, notCounted, tokens } from './format.ts';
+import { count, duration, notCounted, spent } from './format.ts';
 import type { Bar, Dispatch, RunDetail, Ticket } from './protocol.ts';
 
 const KINDS: Record<Dispatch['kind'], { letter: string; name: string; tone: Tone }> = {
@@ -15,7 +15,7 @@ const LABELLED = 7;
 
 const percent = (n: number) => `${String(n)}%` as `${number}%`;
 
-const idOf = (ticket: string, d: Dispatch): string => `${ticket}:${d.kind}:${String(d.round)}:${String(d.attempt)}`;
+const idOf = (ticket: string, d: Dispatch): string => `${ticket}:${d.role}:${String(d.round)}:${String(d.attempt)}`;
 
 const share = (value: number, max: number): number => (max > 0 ? Math.max(value > 0 ? 1 : 0, Math.round((value / max) * 100)) : 0);
 
@@ -111,7 +111,12 @@ function Legend() {
 export function Timeline({ detail: { run, tickets, gates } }: { detail: RunDetail }) {
   const from = run.startMs;
   const span = Math.max(1, run.endMs - from);
-  const waits = gates.map((gate) => ({ ...gate, id: `gate:${gate.gate}`, label: gate.gate.replace('gate', 'G'), tone: 'neutral' as const }));
+  const waits = gates.map((gate) => ({
+    ...gate,
+    id: `gate:${gate.gate}:${String(gate.startMs)}`,
+    label: gate.gate.replace('gate', 'G'),
+    tone: 'neutral' as const,
+  }));
   return (
     <Stack gap="sm">
       <Heading level={3}>Timeline</Heading>
@@ -153,7 +158,7 @@ export function WorkerTime({ tickets }: { tickets: Ticket[] }) {
       <Heading level={3}>Worker time</Heading>
       {all.map(({ ticket, d, ms }) => {
         const id = idOf(ticket, d);
-        const who = `${ticket} ${KINDS[d.kind].name} r${String(d.round)}${d.attempt > 1 ? ` attempt ${String(d.attempt)}` : ''}`;
+        const who = `${ticket} ${KINDS[d.kind].name} r${String(d.round)}${d.attempt > 1 ? ` attempt ${String(d.attempt)}` : ''} (${d.role})`;
         return (
           <Box key={`time-row:${id}`} gap="xs">
             <Box direction="row" justify="between" gap="sm">
@@ -162,6 +167,9 @@ export function WorkerTime({ tickets }: { tickets: Ticket[] }) {
               </Text>
               <Text size="xs" muted>{`${duration(ms)}${d.running ? ', running' : ''}`}</Text>
             </Box>
+            <Text size="xs" muted>
+              {spent(d.usage?.tokens ?? null, d.usage?.costUsd ?? null)}
+            </Text>
             <Measure id={`time:${id}`} value={ms} max={max} tone={KINDS[d.kind].tone} />
           </Box>
         );
@@ -198,7 +206,7 @@ export function TicketUsage({ tickets }: { tickets: Ticket[] }) {
           <Box direction="row" justify="between" gap="sm">
             <Text size="xs">{ticket}</Text>
             <Text size="xs" muted>
-              {[`${tokens(usage.tokens)} tokens`, usage.costUsd === null ? 'cost unknown' : cost(usage.costUsd), notCounted(usage)].filter(Boolean).join(', ')}
+              {[spent(usage.tokens, usage.costUsd), notCounted(usage)].filter(Boolean).join(', ')}
             </Text>
           </Box>
           <Measure id={`tokens:${ticket}`} value={usage.tokens ?? 0} max={max} tone="accent" />

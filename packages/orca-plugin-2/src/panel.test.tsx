@@ -38,24 +38,42 @@ function done(view: View): void {
 test('the timeline has a lane per Ticket, segments by role and round, and the gates', async () => {
   const { view } = await open();
   // 48 minutes from start to now: the build runs from minute 4 to 22.
-  assert.equal(width(view, 'bar:01:build:1:1'), '38%');
-  assert.equal(text(view, 'bar:01:build:1:1'), 'B1');
-  assert.equal(text(view, 'bar:01:review:1:1'), 'R1');
-  assert.equal(text(view, 'bar:01:fix:2:1'), 'F2');
-  assert.equal(width(view, 'bar:gate:gate1'), '6%');
-  assert.ok(view.find({ testId: 'bar:gate:gate2' }));
+  assert.equal(width(view, 'bar:01:builder:1:1'), '38%');
+  assert.equal(text(view, 'bar:01:builder:1:1'), 'B1');
+  assert.equal(text(view, 'bar:01:reviewer:1:1'), 'R1');
+  assert.equal(text(view, 'bar:01:builder:2:1'), 'F2');
+  assert.equal(width(view, `bar:gate:gate1:${String(detail.gates[0]?.startMs)}`), '6%');
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(detail.gates[1]?.startMs)}` }));
   // Attempts that overlap get their own rows, so neither hides the other.
   assert.ok(view.find({ testId: 'row:02:1' }));
   assert.equal(view.find({ testId: 'row:01:1' }), null);
   done(view);
 });
 
+test('a reopened gate and two review roles in one round each keep their own bar and row', async () => {
+  const [first] = detail.tickets;
+  assert.ok(first);
+  const [, review] = first.dispatches;
+  const again = { gate: 'gate2', startMs: review.startMs, endMs: review.endMs, running: false };
+  const tickets = [{ ...first, dispatches: [review, { ...review, role: 'qc' }] }];
+  const { view } = await open({ detail: { ...detail, tickets, gates: [again, ...detail.gates] } });
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(again.startMs)}` }));
+  assert.ok(view.find({ testId: `bar:gate:gate2:${String(detail.gates[1]?.startMs)}` }));
+  for (const role of ['reviewer', 'qc']) {
+    assert.ok(view.find({ testId: `bar:01:${role}:1:1` }));
+    assert.ok(view.find({ testId: `time:01:${role}:1:1` }));
+    assert.ok(line(view, new RegExp(`^01 review r1 \\(${role}\\), sonnet`)));
+  }
+  done(view);
+});
+
 test('worker duration has a bar per dispatch, longest the full width', async () => {
   const { view } = await open();
-  assert.equal(width(view, 'time:02:build:1:1'), '100%');
-  assert.equal(width(view, 'time:01:build:1:1'), '43%');
-  assert.ok(line(view, /^01 build r1, sonnet ?18m$/));
-  assert.ok(line(view, /^02 build r1 attempt 2, sonnet ?14m, running$/));
+  assert.equal(width(view, 'time:02:builder:1:1'), '100%');
+  assert.equal(width(view, 'time:01:builder:1:1'), '43%');
+  assert.ok(line(view, /^01 build r1 \(builder\), sonnet ?18m ?1\.2M tokens, \$1\.50$/));
+  assert.ok(line(view, /^02 build r1 \(builder\), sonnet ?42m, running ?unknown tokens, cost unknown$/));
+  assert.ok(line(view, /^02 build r1 attempt 2 \(builder\), sonnet ?14m, running ?90k tokens, cost unknown$/));
   done(view);
 });
 
@@ -84,7 +102,11 @@ test('tokens and cost are shown per Ticket, Run and project, unknown never as ze
       ['Not fully counted', '2 dispatches'],
     ],
   );
-  assert.deepEqual(view.rowsOf({ label: 'Project totals' }), ['/work/shop']);
+  const rows = view.find({ label: 'Project totals' })?.props['rows'] as { cells: Record<string, unknown> }[];
+  assert.deepEqual(
+    rows.map(({ cells }) => [cells['project'], cells['tokens'], cells['cost']]),
+    [['shop', '4.1M', '$5.10, 4 dispatches not counted']],
+  );
   done(view);
 });
 
@@ -110,7 +132,7 @@ test('updates without a reload: every 5 s while visible and when the worker says
   store.detail = detail;
   mock.timers.tick(5000);
   await view.settled();
-  assert.ok(view.find({ testId: 'bar:01:build:1:1' }));
+  assert.ok(view.find({ testId: 'bar:01:builder:1:1' }));
 
   await view.setVisible(false);
   const before = store.asked.length;

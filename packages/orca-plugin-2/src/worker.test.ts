@@ -63,12 +63,14 @@ const calls = (list: Call[]) =>
     tokens: { fresh, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },
   }));
 
-/** The agent ledger's projected sessions, all claude's, in `home`. */
-function ledger(home: string, sessions: Record<string, Call[]>) {
+/** The agent ledger's projected sessions in `home`, claude's unless `codex` names them. */
+function ledger(home: string, claude: Record<string, Call[]>, codex: Record<string, Call[]> = {}) {
   const db = new DatabaseSync(join(home, 'ledger.sqlite'));
   db.exec('CREATE TABLE dashboard_sessions(version INTEGER, sid TEXT, data TEXT)');
-  for (const [id, list] of Object.entries(sessions)) {
-    db.prepare('INSERT INTO dashboard_sessions VALUES (16, ?, ?)').run(id, JSON.stringify({ id, agent: 'claude', spans: calls(list) }));
+  for (const [agent, sessions] of Object.entries({ claude, codex })) {
+    for (const [id, list] of Object.entries(sessions)) {
+      db.prepare('INSERT INTO dashboard_sessions VALUES (16, ?, ?)').run(id, JSON.stringify({ id, agent, spans: calls(list) }));
+    }
   }
   db.close();
 }
@@ -255,31 +257,67 @@ void test('dispatches sharing a session split its spend by time, across Runs; a 
   store.record([[40, 'run.started', {}]], 'run-2', 'g');
   store.record([dispatched(41, 't4', 'builder')], 'run-2', 'g');
   ledger(store.home, {
-    // Before the first dispatch, during it, after its report, in the fix round, and in the next Run.
+    // Before the first dispatch, during it, after its report, in the fix round, after the close, and in the next Run.
     s1: [
       [3, 100_000],
       [6, 200_000],
       [11, 300_000],
       [17, 400_000],
+      [35, 800_000],
       [45, 1_000_000],
     ],
   });
   const detail = await store.detail();
   assert.deepEqual(
     detail?.tickets[0]?.dispatches.map((d) => d.usage),
-    [{ tokens: 600_000, costUsd: 1.2 }, null, { tokens: 400_000, costUsd: 0.8 }],
+    [{ tokens: 200_000, costUsd: 0.4 }, null, { tokens: 400_000, costUsd: 0.8 }],
   );
-  assert.deepEqual(detail.run.usage, { tokens: 1_000_000, costUsd: 2, unknown: 1 });
+  assert.deepEqual(detail.run.usage, { tokens: 600_000, costUsd: 0.4 + 0.8, unknown: 1 });
   const { runs, projects } = await store.list();
   assert.deepEqual(
     runs.map((run) => [run.runId, run.running, run.usage.tokens]),
     [
       ['run-2', true, 1_000_000],
-      ['run-1', false, 1_000_000],
+      ['run-1', false, 600_000],
     ],
   );
-  const total = { tokens: 2_000_000, costUsd: 4, unknown: 1 };
+  const total = { tokens: 1_600_000, costUsd: 3.2, unknown: 1 };
   assert.deepEqual(projects, [{ project: store.project, runs: 2, workerMs: 36 * 60_000, fixRounds: 1, attempts: 4, usage: total }]);
+  await store.close();
+});
+
+void test('a dispatch that never reported spends until its Run closed', async () => {
+  const steps: Step[] = [started, planned, dispatched(4, 't1', 'builder'), [10, 'run.closed', {}]];
+  const store = await over(steps, (project) => [span(project, ran('s1'), { traceId: 'trace-t1' })]);
+  ledger(store.home, {
+    s1: [
+      [3, 100_000],
+      [9, 500_000],
+      [11, 300_000],
+    ],
+  });
+  assert.deepEqual((await store.detail())?.run.usage, { tokens: 500_000, costUsd: 1, unknown: 0 });
+  await store.close();
+});
+
+void test('two agents may use one session id: neither cuts the other off', async () => {
+  const steps = [
+    started,
+    planned,
+    dispatched(4, 't1', 'builder'),
+    dispatched(6, 't2', 'reviewer'),
+    reported(10, 't1', 'implemented'),
+    reported(12, 't2', 'pass'),
+  ];
+  const store = await over(steps, (project) => [
+    span(project, ran('s1'), { traceId: 'trace-t1' }),
+    span(project, { 'team.agent': 'codex', 'team.session_id': 's1' }, { traceId: 'trace-t2' }),
+  ]);
+  ledger(store.home, { s1: [[8, 500_000]] }, { s1: [[11, 250_000]] });
+  assert.deepEqual(
+    (await store.detail())?.tickets[0]?.dispatches.map((d) => d.usage?.tokens),
+    [500_000, 250_000],
+  );
   await store.close();
 });
 

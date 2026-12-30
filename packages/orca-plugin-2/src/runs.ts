@@ -7,11 +7,11 @@ import { gateWaits, ticketHistory, ticketNo, untilClosed } from 'team-cli/domain
 import type { Span } from 'telemetry';
 import type { Bar, Dispatch, Gate, ProjectTotals, RunDetail, RunKey, RunSummary, Ticket, Totals, Usage, UsageTotal } from './protocol.ts';
 
-/** What one dispatch asks the ledger: its session, and its part of it (from `fromMs`, before `toMs`) when others used it too. */
+/** What one dispatch asks the ledger: its session, from `fromMs` and before `toMs`; no `toMs` while nothing has ended it. */
 interface Spent {
   agent: string;
   sessionId: string;
-  fromMs?: number;
+  fromMs: number;
   toMs?: number;
 }
 
@@ -36,7 +36,7 @@ interface Ran {
   sessionId: string | null;
 }
 
-type RanOf = (dispatched: TeamEvent) => Ran & { usage: Usage | null };
+type RanOf = (dispatched: TeamEvent, endMs: number | undefined) => Ran & { usage: Usage | null };
 
 const projectOf = (span: StoredSpan) => span.attributes['team.project'] ?? span.resource?.['team.project'];
 
@@ -82,9 +82,9 @@ const reportOf = (events: TeamEvent[], dispatched: TeamEvent): TeamEvent | undef
   events.find((other) => other.type === 'report.submitted' && field(other, 'orca_task_id') === field(dispatched, 'orca_task_id'));
 
 /**
- * A session can serve several dispatches (a fix round sent to the same worker), in one Run or more: each gets what was
- * spent from its own start until the session's next one, so nothing is counted twice. A session with one dispatch is asked
- * for whole, which a ledger total without call times can still answer.
+ * A dispatch spent what its session did between its start and its report or its Run's close. A session can serve several
+ * dispatches (a fix round sent to the same worker), so the next one's start ends it too: nothing is counted twice.
+ * Session ids are each agent's own, so a session is the pair.
  */
 function ranOf(events: TeamEvent[], spans: Span[], usageOf: UsageOf): RanOf {
   const ran = new Map(
@@ -95,17 +95,18 @@ function ranOf(events: TeamEvent[], spans: Span[], usageOf: UsageOf): RanOf {
         return [event, { agent: said(own, 'team.agent'), model: said(own, 'team.model'), sessionId: said(own, 'team.session_id') }];
       }),
   );
-  const starts = Map.groupBy(ran.keys(), (event) => ran.get(event)?.sessionId ?? null);
-  return (dispatched) => {
+  const sessionOf = (event: TeamEvent): string => JSON.stringify([ran.get(event)?.agent, ran.get(event)?.sessionId]);
+  const starts = Map.groupBy(ran.keys(), sessionOf);
+  return (dispatched, endMs) => {
     const who = ran.get(dispatched) ?? { agent: null, model: null, sessionId: null };
     const { agent, sessionId } = who;
     if (agent === null || sessionId === null) {
       return { ...who, usage: null };
     }
-    const shared = starts.get(sessionId) ?? [];
-    const at = shared.indexOf(dispatched);
-    const next = shared.at(at + 1);
-    const usage = usageOf({ agent, sessionId, ...(at > 0 && { fromMs: atMs(dispatched) }), ...(next && { toMs: atMs(next) }) });
+    const shared = starts.get(sessionOf(dispatched)) ?? [];
+    const next = shared.at(shared.indexOf(dispatched) + 1);
+    const toMs = Math.min(endMs ?? Infinity, next ? atMs(next) : Infinity);
+    const usage = usageOf({ agent, sessionId, fromMs: atMs(dispatched), ...(toMs !== Infinity && { toMs }) });
     return { ...who, usage: usage ?? null };
   };
 }
@@ -122,11 +123,12 @@ function dispatches(events: TeamEvent[], closed: TeamEvent | undefined, { config
     .filter((event) => event.type === 'task.dispatched')
     .map((event) => {
       const report = reportOf(events, event);
+      const end = report ?? closed;
       const role = field(event, 'role');
       const round = Number(event.data['round']);
-      const { agent, model, usage } = ran(event);
+      const { agent, model, usage } = ran(event, end && atMs(end));
       return {
-        ...barOf(event, report ?? closed, now),
+        ...barOf(event, end, now),
         ticket: ticketNo(field(event, 'ticket')),
         kind: kindOf(config, role, round),
         role,
