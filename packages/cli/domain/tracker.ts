@@ -84,7 +84,7 @@ export function syncedEvent(
 
 /** Planned ticket paths are relative to `mainCheckout`. */
 export function trackerOps(state: RunState, tracker: TrackerConfig | undefined, mainCheckout: string): readonly TrackerOp[] {
-  if (!tracker || state.closed) {
+  if (!tracker) {
     return [];
   }
   // Not by the plan: a verdict given stays owed when a later plan drops its ticket.

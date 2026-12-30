@@ -6,6 +6,7 @@ import type { Delivery, Worktree } from '../domain/snapshot.ts';
 import { passed, type RunState, unmerged } from '../domain/state.ts';
 import { trackerOps } from '../domain/tracker.ts';
 import type { UseCase } from '../domain/use-case.ts';
+import { quoted } from '../domain/worker-spec.ts';
 
 export type CloseInput = { readonly removeWorktree: boolean };
 
@@ -85,7 +86,8 @@ const trackerPending: Policy<CloseInput> = {
   severity: 'warn',
   check: ({ state, config, mainCheckout }) => {
     const ops = trackerOps(state, config.tracker, mainCheckout);
-    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(', ')}`, fix: 'team tracker pending' } : undefined;
+    const fix = `team tracker pending --feature ${quoted(state.feature)}`;
+    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(', ')}`, fix } : undefined;
   },
 };
 

@@ -27,6 +27,7 @@ function flagError({ id, takes }: TrackerOp, { task, hours }: TrackerDoneInput):
 
 export const trackerDone: UseCase<TrackerDoneInput> = {
   name: 'tracker done',
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, events, config, mainCheckout }, input) => {
     const { op, task, hours } = input;

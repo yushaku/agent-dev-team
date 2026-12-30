@@ -297,12 +297,21 @@ const tracked = async (work: (run: Team) => Promise<void>, policies: ProjectConf
 
 const pendingWarning = 'tracker ops are pending: create:01';
 
-void test('close warns while tracker ops are pending, and not once they are recorded', async () => {
+const pendingFix = 'team tracker pending --feature f';
+
+void test('close warns while tracker ops are pending, and they stay doable on the closed Run', async () => {
   await tracked(async (run) => {
     const closed = await run.team('close');
     assert.equal(closed.code, 0);
-    assert.match(closed.err, new RegExp(`${pendingWarning}\n {2}fix: team tracker pending\n`));
+    assert.match(closed.err, new RegExp(`${pendingWarning}\n {2}fix: ${pendingFix}\n`));
     assert.equal((await closedEvents(run)).length, 1);
+    assert.match((await run.team('tracker', 'pending', '--feature', 'f')).out, /^create:01\n/);
+    const done = await run.team('tracker', 'done', 'create:01', '--feature', 'f', '--task', 'T1');
+    assert.equal(done.code, 0, done.err);
+    assert.deepEqual((await run.record()).at(-1)?.data, { op: 'create:01', task_id: 'T1' });
+    const linked = await run.team('tracker', 'link', '01', 'T2', '--feature', 'f');
+    assert.equal(linked.code, 0, linked.err);
+    assert.equal((await run.team('tracker', 'pending', '--feature', 'f')).out, 'no tracker op is pending\n');
   });
   await tracked(async (run) => {
     await run.team('tracker', 'done', 'create:01', '--task', 'T1');
@@ -316,7 +325,7 @@ void test('tracker-pending set to deny refuses close until overridden; off says 
       const before = await run.record();
       const denied = await run.team('close');
       assert.equal(denied.code, 1);
-      assert.match(denied.err, new RegExp(`${pendingWarning}\n {2}fix: team tracker pending, or --override tracker-pending --because`));
+      assert.match(denied.err, new RegExp(`${pendingWarning}\n {2}fix: ${pendingFix}, or --override tracker-pending --because`));
       assert.deepEqual(await run.record(), before);
       assert.equal((await run.team('close', overrideFlag, 'tracker-pending', '--because', 'Jizen is down')).code, 0);
       assert.deepEqual((await run.record()).at(-1)?.data, { policy: 'tracker-pending', because: 'Jizen is down', command: 'close' });

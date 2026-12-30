@@ -10992,7 +10992,7 @@ function syncedEvent({ feature, runId }, events, op, given = {}) {
   return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...given } };
 }
 function trackerOps(state, tracker, mainCheckout) {
-  if (!tracker || state.closed) {
+  if (!tracker) {
     return [];
   }
   const comments = state.submissions.filter(({ ticket, role, verdict }) => Object.hasOwn(state.links, ticket) && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((submission) => commentOp(state.links[submission.ticket], submission));
@@ -11067,7 +11067,8 @@ var trackerPending = {
   severity: "warn",
   check: ({ state, config, mainCheckout }) => {
     const ops = trackerOps(state, config.tracker, mainCheckout);
-    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(", ")}`, fix: "team tracker pending" } : void 0;
+    const fix = `team tracker pending --feature ${quoted(state.feature)}`;
+    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(", ")}`, fix } : void 0;
   }
 };
 function removalOf(worktrees) {
@@ -11931,6 +11932,7 @@ function flagError({ id, takes }, { task, hours }) {
 }
 var trackerDone = {
   name: "tracker done",
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, events, config, mainCheckout }, input) => {
     const { op, task, hours } = input;
@@ -11952,6 +11954,7 @@ var trackerDone = {
 // usecases/tracker-link.ts
 var trackerLink = {
   name: "tracker link",
+  takesClosedRun: true,
   policies: [],
   decide: ({ state, events }, { ticket, task }) => {
     const no = ticketNo(ticket);
@@ -13202,7 +13205,7 @@ var closeCommand = buildCommand({
   },
   docs: {
     brief: "Close the Run once every passed ticket is in the feature branch; never merges into the base branch",
-    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). Warns while tracker ops are pending (tracker-pending): a closed Run records none of them. --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
+    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add, tracker done and tracker link. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). Warns while tracker ops are pending (tracker-pending): they stay pending after close. --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
   }
 });
 var initCommand = buildCommand({
