@@ -7549,60 +7549,16 @@ import { realpathSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join3 } from "node:path";
 
-// ../telemetry/src/location.ts
-import { homedir } from "node:os";
-import { join as join2 } from "node:path";
-var telemetryDbPath = (env2) => join2(env2["AGENT_TELEMETRY_HOME"] || join2(env2["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
-
-// ../telemetry/src/prices.ts
-var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
-var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
-var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
-var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
-var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
-var fable52 = claude(price(8, 40, 0.2, 10));
-var fable5 = claude(price(10, 50, 1, 12.5));
-var fable51 = claude(price(10, 50, 0.25, 12.5));
-var opus55 = claude(price(4, 20, 0.2, 5));
-var opus45 = claude(price(5, 25, 0.5, 6.25));
-var opus4 = claude(price(15, 75, 1.5, 18.75));
-var sonnet55 = claude(price(2, 10, 0.1, 2.5));
-var sonnet4 = claude(price(3, 15, 0.3, 3.75));
-var PRICES = new Map(
-  Object.entries({
-    "claude-fable-5-2": fable52,
-    "claude-fable-5-1": fable51,
-    "claude-fable-5": fable5,
-    "claude-mythos-5-2": fable52,
-    "claude-mythos-5-1": fable51,
-    "claude-mythos-5": fable5,
-    "claude-opus-5-6": opus55,
-    "claude-opus-5-5": opus55,
-    "claude-opus-5": opus45,
-    "claude-opus-4-8": opus45,
-    "claude-opus-4-7": opus45,
-    "claude-opus-4-6": opus45,
-    "claude-opus-4-5": opus45,
-    "claude-opus-4-1": opus4,
-    "claude-opus-4": opus4,
-    "claude-sonnet-5-6": sonnet55,
-    "claude-sonnet-5-5": sonnet55,
-    "claude-sonnet-4-6": sonnet4,
-    "claude-sonnet-4-5": sonnet4,
-    "claude-sonnet-4": sonnet4,
-    "claude-haiku-5-5": { ...claude(price(0.1, 0.5, 0.01, 0.125)), long: { ...price(0.5, 2.5, 0.05, 0.625), overInputTokens: 1e5 } },
-    "claude-haiku-4-5": claude(price(1, 5, 0.1, 1.25)),
-    "gpt-6.3-astra": openai(price(8, 40, 0.4, 10), price(16, 60, 0.8, 20)),
-    "gpt-6.2-sol": openai(price(2, 10, 0.1, 2.5), price(4, 15, 0.2, 5)),
-    "gpt-6.1-terra": openai(price(1, 5, 0.05, 1.25), price(2, 7.5, 0.1, 2.5)),
-    "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
-  })
-);
+// ../telemetry/src/events.ts
+import { existsSync } from "node:fs";
 
 // ../telemetry/src/schema.ts
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+var FILTER_ATTRIBUTES = { project: "team.project", feature: "team.feature", runId: "team.run_id", ticket: "team.ticket" };
+var EVENT_SEQ = "team.event.seq";
+var attributeSql = (name) => `json_extract(attributes, '$."${name}"')`;
 var MIGRATIONS = [
   `
   CREATE TABLE resources (id INTEGER PRIMARY KEY, attributes TEXT NOT NULL UNIQUE);
@@ -7639,6 +7595,10 @@ var MIGRATIONS = [
   CREATE INDEX metric_points_feature ON metric_points (json_extract(attributes, '$."team.feature"'));
   CREATE INDEX metric_points_run ON metric_points (json_extract(attributes, '$."team.run_id"'));
   CREATE INDEX metric_points_ticket ON metric_points (json_extract(attributes, '$."team.ticket"'));
+  `,
+  `
+  CREATE UNIQUE INDEX logs_event ON logs (json_extract(attributes, '$."team.project"'), json_extract(attributes, '$."team.event.seq"'))
+    WHERE json_extract(attributes, '$."team.event.seq"') IS NOT NULL;
   `
 ];
 var BUSY_MS = 2e3;
@@ -7695,9 +7655,6 @@ function openDatabase(path) {
   }
 }
 
-// ../telemetry/src/usage.ts
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-
 // ../telemetry/src/write.ts
 var stable = (attributes) => JSON.stringify(Object.fromEntries(Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b))));
 function resourceId(db, resource) {
@@ -7731,24 +7688,27 @@ function insertSpans(db, resource, spans) {
     }
   }
 }
+function insertLogs(db, resource, logs, insertVerb = "INSERT") {
+  const log2 = db.prepare(`${insertVerb} INTO logs (time_ns, severity, body, attributes, trace_id, span_id, resource_id) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  for (const record of logs) {
+    log2.run(record.timeNs, record.severity, record.body, JSON.stringify(record.attributes), record.traceId ?? null, record.spanId ?? null, resource);
+  }
+}
 function insertAll(db, batch) {
   const resource = resourceId(db, batch.resource);
   insertSpans(db, resource, batch.spans ?? []);
-  const log2 = db.prepare("INSERT INTO logs (time_ns, severity, body, attributes, trace_id, span_id, resource_id) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  for (const record of batch.logs ?? []) {
-    log2.run(record.timeNs, record.severity, record.body, JSON.stringify(record.attributes), record.traceId ?? null, record.spanId ?? null, resource);
-  }
+  insertLogs(db, resource, batch.logs ?? []);
   const metric = db.prepare("INSERT INTO metric_points (name, kind, time_ns, value, attributes, resource_id) VALUES (?, ?, ?, ?, ?, ?)");
   for (const point of batch.metrics ?? []) {
     metric.run(point.name, point.kind, point.timeNs, point.value, JSON.stringify(point.attributes), resource);
   }
 }
-function appendTelemetry(path, batch) {
+function transact(path, insert) {
   try {
     const db = openDatabase(path);
     try {
       db.exec("BEGIN IMMEDIATE");
-      insertAll(db, batch);
+      insert(db);
       db.exec("COMMIT");
     } finally {
       db.close();
@@ -7758,6 +7718,99 @@ function appendTelemetry(path, batch) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
+var appendTelemetry = (path, batch) => transact(path, (db) => {
+  insertAll(db, batch);
+});
+var appendEventLogs = (path, resource, logs) => transact(path, (db) => {
+  insertLogs(db, resourceId(db, resource), logs, "INSERT OR IGNORE");
+});
+
+// ../telemetry/src/events.ts
+function exportedSeq(path, project) {
+  if (!existsSync(path)) {
+    return 0;
+  }
+  const db = openDatabase(path);
+  try {
+    const sql = `SELECT max(${attributeSql(EVENT_SEQ)}) AS seq FROM logs WHERE ${attributeSql(FILTER_ATTRIBUTES.project)} = ? AND ${attributeSql(EVENT_SEQ)} IS NOT NULL`;
+    return Number(db.prepare(sql).get(project)?.["seq"] ?? 0);
+  } finally {
+    db.close();
+  }
+}
+function exportEvents(path, resource, project, events) {
+  const records = events.map(({ seq, feature, runId, type, v, actor, data, at, traceId }) => ({
+    ...traceId !== void 0 && { traceId },
+    timeNs: BigInt(Date.parse(at)) * 1000000n,
+    severity: "info",
+    body: type,
+    attributes: {
+      "team.project": project,
+      "team.feature": feature,
+      "team.run_id": runId,
+      [EVENT_SEQ]: seq,
+      "team.event.type": type,
+      "team.event.v": v,
+      "team.event.actor": actor,
+      "team.event.at": at,
+      "team.event.data": JSON.stringify(data)
+    }
+  }));
+  return appendEventLogs(path, { ...resource, "team.project": project }, records);
+}
+
+// ../telemetry/src/location.ts
+import { homedir } from "node:os";
+import { join as join2 } from "node:path";
+var telemetryDbPath = (env2) => join2(env2["AGENT_TELEMETRY_HOME"] || join2(env2["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
+
+// ../telemetry/src/prices.ts
+var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
+var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
+var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
+var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
+var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
+var fable52 = claude(price(8, 40, 0.2, 10));
+var fable5 = claude(price(10, 50, 1, 12.5));
+var fable51 = claude(price(10, 50, 0.25, 12.5));
+var opus55 = claude(price(4, 20, 0.2, 5));
+var opus45 = claude(price(5, 25, 0.5, 6.25));
+var opus4 = claude(price(15, 75, 1.5, 18.75));
+var sonnet55 = claude(price(2, 10, 0.1, 2.5));
+var sonnet4 = claude(price(3, 15, 0.3, 3.75));
+var PRICES = new Map(
+  Object.entries({
+    "claude-fable-5-2": fable52,
+    "claude-fable-5-1": fable51,
+    "claude-fable-5": fable5,
+    "claude-mythos-5-2": fable52,
+    "claude-mythos-5-1": fable51,
+    "claude-mythos-5": fable5,
+    "claude-opus-5-6": opus55,
+    "claude-opus-5-5": opus55,
+    "claude-opus-5": opus45,
+    "claude-opus-4-8": opus45,
+    "claude-opus-4-7": opus45,
+    "claude-opus-4-6": opus45,
+    "claude-opus-4-5": opus45,
+    "claude-opus-4-1": opus4,
+    "claude-opus-4": opus4,
+    "claude-sonnet-5-6": sonnet55,
+    "claude-sonnet-5-5": sonnet55,
+    "claude-sonnet-4-6": sonnet4,
+    "claude-sonnet-4-5": sonnet4,
+    "claude-sonnet-4": sonnet4,
+    "claude-haiku-5-5": { ...claude(price(0.1, 0.5, 0.01, 0.125)), long: { ...price(0.5, 2.5, 0.05, 0.625), overInputTokens: 1e5 } },
+    "claude-haiku-4-5": claude(price(1, 5, 0.1, 1.25)),
+    "gpt-6.3-astra": openai(price(8, 40, 0.4, 10), price(16, 60, 0.8, 20)),
+    "gpt-6.2-sol": openai(price(2, 10, 0.1, 2.5), price(4, 15, 0.2, 5)),
+    "gpt-6.1-terra": openai(price(1, 5, 0.05, 1.25), price(2, 7.5, 0.1, 2.5)),
+    "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
+  })
+);
+
+// ../telemetry/src/usage.ts
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 
 // adapters/env.ts
 var env = process.env;
@@ -8027,7 +8080,7 @@ function orcaCli(bin) {
 }
 
 // adapters/sqlite-store.ts
-import { existsSync, mkdirSync as mkdirSync2 } from "node:fs";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 
@@ -8068,6 +8121,7 @@ function openSqliteStore(path) {
   const db = new DatabaseSync3(path);
   db.exec(schema);
   const select = db.prepare("SELECT * FROM event WHERE feature = ? ORDER BY seq");
+  const selectAfter = db.prepare("SELECT * FROM event WHERE seq > ? ORDER BY seq");
   const selectRuns = db.prepare("SELECT * FROM event WHERE type IN ('run.started', 'run.closed') ORDER BY seq");
   const insert = db.prepare(
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -8095,6 +8149,7 @@ function openSqliteStore(path) {
   };
   return {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
+    readAfter: (seq) => selectAfter.all(seq).map((row) => upcast(toEvent(row))),
     runs() {
       const events = selectRuns.all().map((row) => upcast(toEvent(row)));
       const closed = new Set(events.filter(({ type }) => type === "run.closed").map(({ feature }) => feature));
@@ -8149,7 +8204,9 @@ var noopTelemetry = {
   },
   link: () => {
   },
-  traceId: () => ""
+  traceId: () => "",
+  export: () => {
+  }
 };
 
 // adapters/telemetry-sqlite.ts
@@ -8266,7 +8323,16 @@ function sqliteTelemetry(path, resource) {
     link(traceId) {
       current?.links.push({ traceId, spanId: rootSpanId(traceId) });
     },
-    traceId: () => current?.traceId ?? ""
+    traceId: () => current?.traceId ?? "",
+    export(project, after) {
+      try {
+        const events = after(exportedSeq(path, project));
+        if (events.length > 0) {
+          exportEvents(path, resource, project, events);
+        }
+      } catch {
+      }
+    }
   };
 }
 
@@ -11701,11 +11767,50 @@ var status2 = ({ state, tasks, config, delivery }) => ({
 });
 
 // shell/instrument.ts
+import { dirname as dirname4 } from "node:path";
+
+// shell/context.ts
+import { dirname as dirname3, join as join4 } from "node:path";
+async function resolvePlace(deps2) {
+  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
+  const mainCheckout = dirname3(commonDir);
+  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
+}
+function resolveFeature(deps2, store, branch, flag2) {
+  const given = flag2 ?? deps2.featureFromEnv;
+  if (given !== void 0) {
+    return given;
+  }
+  const runs = store.runs();
+  const open = runs.filter(({ closed }) => !closed);
+  const here = runs.filter((run3) => run3.branch === branch);
+  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
+  if (found2) {
+    return found2.feature;
+  }
+  throw new Error(
+    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
+  fix: --feature <f>` : `no feature has an open Run
+  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
+  );
+}
+var only = (runs) => runs.length === 1 ? runs[0] : void 0;
+
+// shell/instrument.ts
 function spanned(telemetry, prefix, port) {
   const methods = Object.entries(port).map(
     ([name, method]) => [name, (...args) => telemetry.effect(`${prefix} ${name}`, () => method(...args))]
   );
   return Object.fromEntries(methods);
+}
+async function catchUp(deps2) {
+  try {
+    const { storePath } = await resolvePlace(deps2);
+    if (await deps2.isFile(storePath)) {
+      deps2.openStore(storePath).close();
+    }
+  } catch {
+  }
 }
 function instrumented(deps2) {
   const { telemetry } = deps2;
@@ -11716,7 +11821,14 @@ function instrumented(deps2) {
     hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
     openStore(path) {
       const store = deps2.openStore(path);
-      return { ...store, append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)) };
+      return {
+        ...store,
+        append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
+        close: () => {
+          telemetry.export(dirname4(dirname4(path)), (seq) => store.readAfter(seq));
+          store.close();
+        }
+      };
     }
   };
 }
@@ -11944,33 +12056,6 @@ function assertShape(events) {
     throw new Error(`event shape: ${malformed.join(", ")}`);
   }
 }
-
-// shell/context.ts
-import { dirname as dirname3, join as join4 } from "node:path";
-async function resolvePlace(deps2) {
-  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  const mainCheckout = dirname3(commonDir);
-  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
-}
-function resolveFeature(deps2, store, branch, flag2) {
-  const given = flag2 ?? deps2.featureFromEnv;
-  if (given !== void 0) {
-    return given;
-  }
-  const runs = store.runs();
-  const open = runs.filter(({ closed }) => !closed);
-  const here = runs.filter((run3) => run3.branch === branch);
-  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
-  if (found2) {
-    return found2.feature;
-  }
-  throw new Error(
-    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
-  fix: --feature <f>` : `no feature has an open Run
-  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
-  );
-}
-var only = (runs) => runs.length === 1 ? runs[0] : void 0;
 
 // shell/delivery.ts
 import { stat as stat2 } from "node:fs/promises";
@@ -12269,7 +12354,7 @@ async function runQueryAll(deps2, query) {
 function runQuery(deps2, query, options2) {
   return withSnapshot(deps2, { feature: options2.feature }, ({ snapshot }) => Promise.resolve(query(snapshot)));
 }
-async function readEvents(deps2, { feature, all }) {
+async function readEvents2(deps2, { feature, all }) {
   const place = await resolvePlace(deps2);
   deps2.telemetry.set({ "team.project": place.mainCheckout });
   const store = deps2.openStore(place.storePath);
@@ -12660,7 +12745,7 @@ var retroListCommand = buildCommand({
       if (flags.all && flags.feature !== void 0) {
         return refused(this.deps, "--all lists every feature", "leave out --feature, or --all");
       }
-      const events = await readEvents(this.deps, { feature: flags.feature, all: flags.all });
+      const events = await readEvents2(this.deps, { feature: flags.feature, all: flags.all });
       if (typeof events === "number") {
         return events;
       }
@@ -12874,6 +12959,7 @@ async function runApp(deps2, argv) {
   if (diagnostics) {
     await rejected(inner, { name, diagnostics, code: Number(process.exitCode), since });
   }
+  await catchUp(inner);
 }
 
 // main.ts

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Attributes, Batch, Span } from './model.ts';
+import type { Attributes, Batch, LogRecord, Span } from './model.ts';
 import { openDatabase } from './schema.ts';
 
 export type WriteResult = { ok: true } | { ok: false; error: string };
@@ -40,26 +40,30 @@ function insertSpans(db: DatabaseSync, resource: number, spans: Span[]): void {
   }
 }
 
+function insertLogs(db: DatabaseSync, resource: number, logs: LogRecord[], insertVerb = 'INSERT'): void {
+  const log = db.prepare(`${insertVerb} INTO logs (time_ns, severity, body, attributes, trace_id, span_id, resource_id) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  for (const record of logs) {
+    log.run(record.timeNs, record.severity, record.body, JSON.stringify(record.attributes), record.traceId ?? null, record.spanId ?? null, resource);
+  }
+}
+
 function insertAll(db: DatabaseSync, batch: Batch): void {
   const resource = resourceId(db, batch.resource);
   insertSpans(db, resource, batch.spans ?? []);
-  const log = db.prepare('INSERT INTO logs (time_ns, severity, body, attributes, trace_id, span_id, resource_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  for (const record of batch.logs ?? []) {
-    log.run(record.timeNs, record.severity, record.body, JSON.stringify(record.attributes), record.traceId ?? null, record.spanId ?? null, resource);
-  }
+  insertLogs(db, resource, batch.logs ?? []);
   const metric = db.prepare('INSERT INTO metric_points (name, kind, time_ns, value, attributes, resource_id) VALUES (?, ?, ?, ?, ?, ?)');
   for (const point of batch.metrics ?? []) {
     metric.run(point.name, point.kind, point.timeNs, point.value, JSON.stringify(point.attributes), resource);
   }
 }
 
-/** Appends the whole batch or none of it. Fail-open: any error is returned, never thrown. */
-export function appendTelemetry(path: string, batch: Batch): WriteResult {
+/** One transaction. Fail-open: any error is returned, never thrown. */
+function transact(path: string, insert: (db: DatabaseSync) => void): WriteResult {
   try {
     const db = openDatabase(path);
     try {
       db.exec('BEGIN IMMEDIATE');
-      insertAll(db, batch);
+      insert(db);
       db.exec('COMMIT');
     } finally {
       // Closing rolls an unfinished transaction back.
@@ -70,3 +74,15 @@ export function appendTelemetry(path: string, batch: Batch): WriteResult {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+/** Appends the whole batch or none of it. */
+export const appendTelemetry = (path: string, batch: Batch): WriteResult =>
+  transact(path, (db) => {
+    insertAll(db, batch);
+  });
+
+/** Logs under a unique index (exported events): one that is there already is skipped. */
+export const appendEventLogs = (path: string, resource: Attributes, logs: LogRecord[]): WriteResult =>
+  transact(path, (db) => {
+    insertLogs(db, resourceId(db, resource), logs, 'INSERT OR IGNORE');
+  });

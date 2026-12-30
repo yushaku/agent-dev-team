@@ -5,6 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 /** The team facts a read can filter on; each is the span, log or metric attribute of that name. */
 export const FILTER_ATTRIBUTES = { project: 'team.project', feature: 'team.feature', runId: 'team.run_id', ticket: 'team.ticket' } as const;
 
+/** Only the logs that are exported `team` events have it. */
+export const EVENT_SEQ = 'team.event.seq';
+
 /** A query must spell the expression exactly as the index does, so both take it from here. */
 export const attributeSql = (name: string): string => `json_extract(attributes, '$."${name}"')`;
 
@@ -48,6 +51,10 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX metric_points_feature ON metric_points (json_extract(attributes, '$."team.feature"'));
   CREATE INDEX metric_points_run ON metric_points (json_extract(attributes, '$."team.run_id"'));
   CREATE INDEX metric_points_ticket ON metric_points (json_extract(attributes, '$."team.ticket"'));
+  `,
+  `
+  CREATE UNIQUE INDEX logs_event ON logs (json_extract(attributes, '$."team.project"'), json_extract(attributes, '$."team.event.seq"'))
+    WHERE json_extract(attributes, '$."team.event.seq"') IS NOT NULL;
   `,
 ];
 

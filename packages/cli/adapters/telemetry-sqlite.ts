@@ -1,7 +1,7 @@
 // The telemetry `team` writes into the machine's store (packages/telemetry), one batch per command.
 // Fail-open: `appendTelemetry` returns its error, and it is dropped here.
 import { randomBytes } from 'node:crypto';
-import { appendTelemetry, type Attributes, type LogRecord, type MetricPoint, type Span } from 'telemetry';
+import { appendTelemetry, type Attributes, exportedSeq, exportEvents, type LogRecord, type MetricPoint, type Span } from 'telemetry';
 import type { Facts, Telemetry } from '../ports/telemetry.ts';
 
 type Current = {
@@ -138,5 +138,15 @@ export function sqliteTelemetry(path: string, resource: Attributes): Telemetry {
       current?.links.push({ traceId, spanId: rootSpanId(traceId) });
     },
     traceId: () => current?.traceId ?? '',
+    export(project, after) {
+      try {
+        const events = after(exportedSeq(path, project));
+        if (events.length > 0) {
+          exportEvents(path, resource, project, events);
+        }
+      } catch {
+        // Fail-open: a later command catches up.
+      }
+    },
   };
 }

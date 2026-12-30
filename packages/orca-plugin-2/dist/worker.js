@@ -7592,76 +7592,6 @@ function toEvent(row) {
   };
 }
 
-// ../telemetry/src/location.ts
-import { homedir } from "node:os";
-import { join as join2 } from "node:path";
-var telemetryDbPath = (env) => join2(env["AGENT_TELEMETRY_HOME"] || join2(env["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
-var ledgerHomePath = (env) => env["AGENT_LEDGER_HOME"] || join2(env["HOME"] || homedir(), ".agents", "ledger");
-
-// ../telemetry/src/prices.ts
-var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
-var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
-var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
-var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
-var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
-var fable52 = claude(price(8, 40, 0.2, 10));
-var fable5 = claude(price(10, 50, 1, 12.5));
-var fable51 = claude(price(10, 50, 0.25, 12.5));
-var opus55 = claude(price(4, 20, 0.2, 5));
-var opus45 = claude(price(5, 25, 0.5, 6.25));
-var opus4 = claude(price(15, 75, 1.5, 18.75));
-var sonnet55 = claude(price(2, 10, 0.1, 2.5));
-var sonnet4 = claude(price(3, 15, 0.3, 3.75));
-var PRICES = new Map(
-  Object.entries({
-    "claude-fable-5-2": fable52,
-    "claude-fable-5-1": fable51,
-    "claude-fable-5": fable5,
-    "claude-mythos-5-2": fable52,
-    "claude-mythos-5-1": fable51,
-    "claude-mythos-5": fable5,
-    "claude-opus-5-6": opus55,
-    "claude-opus-5-5": opus55,
-    "claude-opus-5": opus45,
-    "claude-opus-4-8": opus45,
-    "claude-opus-4-7": opus45,
-    "claude-opus-4-6": opus45,
-    "claude-opus-4-5": opus45,
-    "claude-opus-4-1": opus4,
-    "claude-opus-4": opus4,
-    "claude-sonnet-5-6": sonnet55,
-    "claude-sonnet-5-5": sonnet55,
-    "claude-sonnet-4-6": sonnet4,
-    "claude-sonnet-4-5": sonnet4,
-    "claude-sonnet-4": sonnet4,
-    "claude-haiku-5-5": { ...claude(price(0.1, 0.5, 0.01, 0.125)), long: { ...price(0.5, 2.5, 0.05, 0.625), overInputTokens: 1e5 } },
-    "claude-haiku-4-5": claude(price(1, 5, 0.1, 1.25)),
-    "gpt-6.3-astra": openai(price(8, 40, 0.4, 10), price(16, 60, 0.8, 20)),
-    "gpt-6.2-sol": openai(price(2, 10, 0.1, 2.5), price(4, 15, 0.2, 5)),
-    "gpt-6.1-terra": openai(price(1, 5, 0.05, 1.25), price(2, 7.5, 0.1, 2.5)),
-    "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
-  })
-);
-var SNAPSHOTS = /* @__PURE__ */ new Map([
-  ["claude-opus-4-5-20251101", "claude-opus-4-5"],
-  ["claude-opus-4-1-20250805", "claude-opus-4-1"],
-  ["claude-opus-4-20250514", "claude-opus-4"],
-  ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5"],
-  ["claude-sonnet-4-20250514", "claude-sonnet-4"],
-  ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]
-]);
-var PROVIDERS = /* @__PURE__ */ new Map([
-  ["anthropic", "claude-"],
-  ["openai", "gpt-"],
-  ["openai-codex", "gpt-"]
-]);
-function priceOf(model) {
-  const slash = model.indexOf("/");
-  const id = model.slice(slash + 1).replace(/\[1m\]$/, "");
-  const family = slash === -1 ? "" : PROVIDERS.get(model.slice(0, slash));
-  return family !== void 0 && id.startsWith(family) ? PRICES.get(SNAPSHOTS.get(id) ?? id) : void 0;
-}
-
 // ../telemetry/src/read.ts
 import { existsSync as existsSync2 } from "node:fs";
 
@@ -7707,6 +7637,10 @@ var MIGRATIONS = [
   CREATE INDEX metric_points_feature ON metric_points (json_extract(attributes, '$."team.feature"'));
   CREATE INDEX metric_points_run ON metric_points (json_extract(attributes, '$."team.run_id"'));
   CREATE INDEX metric_points_ticket ON metric_points (json_extract(attributes, '$."team.ticket"'));
+  `,
+  `
+  CREATE UNIQUE INDEX logs_event ON logs (json_extract(attributes, '$."team.project"'), json_extract(attributes, '$."team.event.seq"'))
+    WHERE json_extract(attributes, '$."team.event.seq"') IS NOT NULL;
   `
 ];
 var BUSY_MS = 2e3;
@@ -7829,6 +7763,76 @@ var readSpans = (path, filter = {}) => read(
     resource: json(row["resource"])
   }))
 );
+
+// ../telemetry/src/location.ts
+import { homedir } from "node:os";
+import { join as join2 } from "node:path";
+var telemetryDbPath = (env) => join2(env["AGENT_TELEMETRY_HOME"] || join2(env["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
+var ledgerHomePath = (env) => env["AGENT_LEDGER_HOME"] || join2(env["HOME"] || homedir(), ".agents", "ledger");
+
+// ../telemetry/src/prices.ts
+var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
+var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
+var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
+var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
+var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
+var fable52 = claude(price(8, 40, 0.2, 10));
+var fable5 = claude(price(10, 50, 1, 12.5));
+var fable51 = claude(price(10, 50, 0.25, 12.5));
+var opus55 = claude(price(4, 20, 0.2, 5));
+var opus45 = claude(price(5, 25, 0.5, 6.25));
+var opus4 = claude(price(15, 75, 1.5, 18.75));
+var sonnet55 = claude(price(2, 10, 0.1, 2.5));
+var sonnet4 = claude(price(3, 15, 0.3, 3.75));
+var PRICES = new Map(
+  Object.entries({
+    "claude-fable-5-2": fable52,
+    "claude-fable-5-1": fable51,
+    "claude-fable-5": fable5,
+    "claude-mythos-5-2": fable52,
+    "claude-mythos-5-1": fable51,
+    "claude-mythos-5": fable5,
+    "claude-opus-5-6": opus55,
+    "claude-opus-5-5": opus55,
+    "claude-opus-5": opus45,
+    "claude-opus-4-8": opus45,
+    "claude-opus-4-7": opus45,
+    "claude-opus-4-6": opus45,
+    "claude-opus-4-5": opus45,
+    "claude-opus-4-1": opus4,
+    "claude-opus-4": opus4,
+    "claude-sonnet-5-6": sonnet55,
+    "claude-sonnet-5-5": sonnet55,
+    "claude-sonnet-4-6": sonnet4,
+    "claude-sonnet-4-5": sonnet4,
+    "claude-sonnet-4": sonnet4,
+    "claude-haiku-5-5": { ...claude(price(0.1, 0.5, 0.01, 0.125)), long: { ...price(0.5, 2.5, 0.05, 0.625), overInputTokens: 1e5 } },
+    "claude-haiku-4-5": claude(price(1, 5, 0.1, 1.25)),
+    "gpt-6.3-astra": openai(price(8, 40, 0.4, 10), price(16, 60, 0.8, 20)),
+    "gpt-6.2-sol": openai(price(2, 10, 0.1, 2.5), price(4, 15, 0.2, 5)),
+    "gpt-6.1-terra": openai(price(1, 5, 0.05, 1.25), price(2, 7.5, 0.1, 2.5)),
+    "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
+  })
+);
+var SNAPSHOTS = /* @__PURE__ */ new Map([
+  ["claude-opus-4-5-20251101", "claude-opus-4-5"],
+  ["claude-opus-4-1-20250805", "claude-opus-4-1"],
+  ["claude-opus-4-20250514", "claude-opus-4"],
+  ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5"],
+  ["claude-sonnet-4-20250514", "claude-sonnet-4"],
+  ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]
+]);
+var PROVIDERS = /* @__PURE__ */ new Map([
+  ["anthropic", "claude-"],
+  ["openai", "gpt-"],
+  ["openai-codex", "gpt-"]
+]);
+function priceOf(model) {
+  const slash = model.indexOf("/");
+  const id = model.slice(slash + 1).replace(/\[1m\]$/, "");
+  const family = slash === -1 ? "" : PROVIDERS.get(model.slice(0, slash));
+  return family !== void 0 && id.startsWith(family) ? PRICES.get(SNAPSHOTS.get(id) ?? id) : void 0;
+}
 
 // ../telemetry/src/usage.ts
 import { existsSync as existsSync3 } from "node:fs";

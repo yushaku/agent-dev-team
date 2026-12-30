@@ -1,3 +1,5 @@
+import type { TeamEvent } from '../domain/events.ts';
+
 /** Team facts by attribute name (packages/telemetry/README.md). */
 export type Facts = Readonly<Record<string, string | number | string[]>>;
 
@@ -26,4 +28,9 @@ export interface Telemetry {
   link(traceId: string): void;
   /** The command's trace ('' when none), stored on each event so a row leads to its trace. */
   traceId(): string;
+  /**
+   * Writes each event of a project's store that is not in telemetry yet, at once; `after` gives those above a seq.
+   * Never throws: what is not written now is written by a later command.
+   */
+  export(project: string, after: (seq: number) => readonly TeamEvent[]): void;
 }

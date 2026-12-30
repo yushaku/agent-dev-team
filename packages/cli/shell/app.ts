@@ -15,7 +15,7 @@ import { findingLines, retroList } from '../usecases/retro-list.ts';
 import { next, nextNamed } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import type { Deps } from './deps.ts';
-import { instrumented } from './instrument.ts';
+import { catchUp, instrumented } from './instrument.ts';
 import { complain, refused, rejected } from './observe.ts';
 import { readEvents, readInbox, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
 import { runSubmit, type SubmitFlags } from './submit.ts';
@@ -413,4 +413,5 @@ export async function runApp(deps: Deps, argv: readonly string[]): Promise<void>
   if (diagnostics) {
     await rejected(inner, { name, diagnostics, code: Number(process.exitCode), since });
   }
+  await catchUp(inner);
 }
