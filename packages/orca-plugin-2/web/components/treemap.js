@@ -42,19 +42,22 @@ function element(tag, className, text) {
   return node;
 }
 
-function tile(task, bounds) {
-  const node = element('div', 'tile');
+function tile(task, bounds, onSelect) {
+  const node = element('button', 'tile');
+  node.type = 'button';
+  node.addEventListener('click', onSelect);
   node.title = `${task.title}\n${exact.format(task.tokens)} token · ${exact.format(task.sessions)} phiên`;
+  node.ariaLabel = node.title;
   position(node, bounds);
-  const copy = element('div', 'tile-copy');
-  const tokens = element('div', 'tile-tokens', compact.format(task.tokens));
+  const copy = element('span', 'tile-copy');
+  const tokens = element('span', 'tile-tokens', compact.format(task.tokens));
   tokens.append(element('span', 'tile-sessions', ` token · ${task.sessions} phiên`));
   copy.append(element('strong', 'tile-title', task.title), tokens);
   node.append(copy);
   return node;
 }
 
-export function renderTreemap(container, projects) {
+export function renderTreemap(container, projects, onSelect) {
   const { width, height } = container.getBoundingClientRect();
   if (width < 1 || height < 1) {
     return;
@@ -66,15 +69,20 @@ export function renderTreemap(container, projects) {
     const bodyHeight = Math.max(0, bounds.height - 4);
     position(node, { ...bounds, width: bodyWidth, height: bodyHeight });
     node.title = `${project.name} · ${exact.format(project.tokens)} token`;
-    node.setAttribute('aria-label', node.title);
+    node.ariaLabel = node.title;
     const header = bodyWidth >= 52 && bodyHeight >= 44 ? 26 : 0;
     if (header) {
       const heading = element('h2', 'project-heading');
-      heading.append(element('span', 'project-name', project.name), element('span', 'project-tokens', `· ${compact.format(project.tokens)}`));
+      const button = element('button', 'project-button');
+      button.type = 'button';
+      button.ariaLabel = node.title;
+      button.addEventListener('click', () => onSelect(project.name));
+      button.append(element('span', 'project-name', project.name), element('span', 'project-tokens', `· ${compact.format(project.tokens)}`));
+      heading.append(button);
       node.append(heading);
     }
     layout(project.tasks, { x: 1, y: header, width: Math.max(0, bodyWidth - 2), height: bodyHeight - header }, (task, rect) => {
-      node.append(tile(task, rect));
+      node.append(tile(task, rect, () => onSelect(project.name, task)));
     });
     fragment.append(node);
   });
