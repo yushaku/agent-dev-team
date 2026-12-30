@@ -10627,6 +10627,8 @@ var noFacts = (feature, checkRoles2) => ({
   links: {},
   synced: [],
   reports: [],
+  dispatches: {},
+  submissions: [],
   overrides: []
 });
 function taskOf(events, step) {
@@ -10674,10 +10676,12 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round };
+      const dispatches = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
+      return { ...facts, workspaces, lastTicketIn, dispatches, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
-      return withReport(facts, event);
+      return withReport(withSubmission(facts, event), event);
     }
     case "ticket.integrated": {
       const no = field(event, "ticket");
@@ -10733,6 +10737,14 @@ function dispatched(tickets, event) {
     taskOut: { id: field(event, "orca_task_id"), role: field(event, "role") }
   };
   return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
+}
+function withSubmission(facts, event) {
+  const id = field(event, "orca_task_id");
+  if (!Object.hasOwn(facts.dispatches, id)) {
+    return facts;
+  }
+  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  return { ...facts, submissions: [...facts.submissions, submission] };
 }
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
@@ -10976,6 +10988,11 @@ function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
   return { id: `create:${ticket}`, ticket, tool: "create_task", args, makesTask: true };
 }
+function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
+  const text4 = `${role} r${String(round)}: ${verdict}${commit && ` \xB7 commit ${commit.slice(0, 7)}`}`;
+  return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
+}
+var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
 function syncedEvent({ feature, runId }, events, op, task) {
   const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
   const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ""}`;
@@ -10985,16 +11002,18 @@ function trackerOps(state, tracker, mainCheckout) {
   if (!tracker || state.closed) {
     return [];
   }
-  return state.tickets.flatMap(({ no }) => {
+  const comments = state.submissions.filter(({ ticket, role, verdict }) => Object.hasOwn(state.links, ticket) && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((submission) => commentOp(state.links[submission.ticket], submission));
+  const planned2 = state.tickets.flatMap(({ no }) => {
     if (!Object.hasOwn(state.links, no)) {
       const path = state.paths[no];
       return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith("/") ? path : `${mainCheckout}/${path}`)] : [];
     }
+    const taskId = state.links[no];
     const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
     const status3 = Object.hasOwn(state.integrations, no) ? "awaiting_review" : started;
-    const id = `status:${no}:${status3 ?? ""}`;
-    return status3 && !state.synced.includes(id) ? [{ id, ticket: no, tool: "update_task", args: { taskId: state.links[no], status: status3 } }] : [];
+    return status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
   });
+  return [...planned2, ...comments].filter(({ id }) => !state.synced.includes(id));
 }
 
 // domain/next.ts
@@ -12979,7 +12998,7 @@ var trackerPendingCommand = buildCommand({
   parameters: { flags: queryFlags },
   docs: {
     brief: "The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it",
-    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated."
+    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment."
   }
 });
 var trackerDoneCommand = buildCommand({

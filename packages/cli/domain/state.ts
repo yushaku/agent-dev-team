@@ -37,6 +37,17 @@ export type Report = {
   readonly commit: string;
 };
 
+/** What one Task reported. */
+export type Submission = {
+  readonly seq: number;
+  readonly ticket: string;
+  readonly role: string;
+  /** The round its Task was dispatched in. */
+  readonly round: number;
+  readonly verdict: string;
+  readonly commit: string;
+};
+
 type Stage = 'planning' | 'gate1' | 'building' | 'reviewing' | 'fixing' | 'integrating' | 'judgement' | 'gate2' | 'closing' | 'closed';
 
 type Facts = {
@@ -65,6 +76,10 @@ type Facts = {
   readonly synced: readonly string[];
   /** Oldest first, also of tickets a later plan dropped. */
   readonly reports: readonly Report[];
+  /** By Orca Task id: what each Task was dispatched as. */
+  readonly dispatches: Readonly<Record<string, Pick<Submission, 'ticket' | 'role' | 'round'>>>;
+  /** Every report, unlike `reports` also of a replaced Task: it happened, though it changes nothing of the ticket. */
+  readonly submissions: readonly Submission[];
   readonly overrides: readonly string[];
 };
 
@@ -103,6 +118,8 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   links: {},
   synced: [],
   reports: [],
+  dispatches: {},
+  submissions: [],
   overrides: [],
 });
 
@@ -213,10 +230,12 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       const no = ticketNo(field(event, 'ticket'));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const task = { ticket: no, role: field(event, 'role'), round: event.data.round as number };
+      const dispatches = { ...facts.dispatches, [field(event, 'orca_task_id')]: task };
+      return { ...facts, workspaces, lastTicketIn, dispatches, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case 'report.submitted': {
-      return withReport(facts, event);
+      return withReport(withSubmission(facts, event), event);
     }
     case 'ticket.integrated': {
       const no = field(event, 'ticket');
@@ -285,7 +304,16 @@ function dispatched(tickets: readonly TicketState[], event: TeamEvent): TicketSt
   return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
 }
 
-/** A report on a Task that a later dispatch replaced changes nothing. */
+function withSubmission(facts: Facts, event: TeamEvent): Facts {
+  const id = field(event, 'orca_task_id');
+  if (!Object.hasOwn(facts.dispatches, id)) {
+    return facts;
+  }
+  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, 'verdict'), commit: field(event, 'commit') };
+  return { ...facts, submissions: [...facts.submissions, submission] };
+}
+
+/** A report on a Task that a later dispatch replaced changes nothing of its ticket. */
 function withReport(facts: Facts, event: TeamEvent): Facts {
   const ticket = facts.tickets.find(({ taskOut }) => taskOut?.id === field(event, 'orca_task_id'));
   if (!ticket?.taskOut) {

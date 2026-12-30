@@ -233,7 +233,8 @@ const trackerPendingCommand = buildCommand<QueryFlags, [], AppContext>({
     fullDescription:
       'List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. ' +
       'A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. ' +
-      'Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated.',
+      'Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. ' +
+      'Each pass or changes requested of a check role is a comment.',
   },
 });
 
