@@ -11761,7 +11761,7 @@ async function catchUp(deps2) {
   try {
     const { storePath } = await resolvePlace(deps2);
     if (await deps2.isFile(storePath)) {
-      await deps2.config.load(dirname4(dirname4(storePath))).catch(() => void 0);
+      await deps2.config.load(dirname4(dirname4(storePath))).catch(() => null);
       deps2.openStore(storePath).close();
     }
   } catch {

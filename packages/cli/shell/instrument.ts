@@ -20,7 +20,7 @@ export async function catchUp(deps: Deps): Promise<void> {
     const { storePath } = await resolvePlace(deps);
     if (await deps.isFile(storePath)) {
       // For the roles the export carries; a broken config still lets the events out.
-      await deps.config.load(dirname(dirname(storePath))).catch(() => undefined);
+      await deps.config.load(dirname(dirname(storePath))).catch(() => null);
       deps.openStore(storePath).close();
     }
   } catch {
