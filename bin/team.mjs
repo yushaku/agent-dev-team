@@ -7924,12 +7924,12 @@ var gitCli = {
 // adapters/integrations.ts
 import { spawn } from "node:child_process";
 var scriptHooks = (cwd) => ({
-  run: (script, event) => new Promise((resolve3, reject) => {
+  run: (script, event) => new Promise((resolve4, reject) => {
     const child = spawn(script, { cwd, stdio: ["pipe", "inherit", "inherit"] });
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) {
-        resolve3();
+        resolve4();
       } else {
         reject(new Error(`hook ${script} exited ${String(code)}`));
       }
@@ -11613,87 +11613,6 @@ var gateOpen = {
   ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
 };
 
-// usecases/gate-resolve.ts
-var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
-function readTickets(flags) {
-  const tickets = [];
-  for (const flag3 of flags) {
-    const { path, no, slug, blockers } = ticketFlag.exec(flag3)?.groups ?? {};
-    if (!path) {
-      return {
-        message: `--ticket "${flag3}" does not name a NN-slug.md file`,
-        fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
-      };
-    }
-    const same = tickets.find((ticket) => ticket.no === Number(no));
-    if (same) {
-      return { message: `ticket ${no} is given twice: ${same.path} and ${path}`, fix: "give each ticket its own number and one --ticket" };
-    }
-    const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
-    tickets.push({ no: Number(no), slug, path, blocked_by });
-  }
-  const numbers = new Set(tickets.map(({ no }) => no));
-  const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
-  return stray ? {
-    message: `ticket ${ticketNo(stray.no)} is blocked by a ticket that is not in the plan`,
-    fix: `after the colon of ${stray.path}, use numbers from: ${[...numbers].map(ticketNo).join(", ")}; or add the missing --ticket`
-  } : tickets;
-}
-var isProblem = (read) => "message" in read;
-var dropsTicketInFlight = {
-  id: "plan-drops-ticket-in-flight",
-  severity: "warn",
-  check: ({ state }, { gate, approve, tickets }) => {
-    const read = readTickets(tickets);
-    if (gate !== "gate1" || !approve || isProblem(read)) {
-      return;
-    }
-    const kept = new Set(read.map(({ no }) => ticketNo(no)));
-    const removed = new Set(state.tickets.map(({ no }) => no).filter((no) => !kept.has(no)));
-    const dropped = state.tasksOut.filter(({ ticket }) => removed.has(ticket));
-    return dropped.length > 0 ? {
-      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ ticket, role, id }) => `${ticket} (${role} ${id})`).join(", ")}`,
-      fix: "keep it in the plan with its --ticket, or stop its worker"
-    } : void 0;
-  }
-};
-function flagProblem({ gate, approve, reject, tickets }) {
-  if (approve === reject) {
-    return { message: approve ? "--approve and --reject exclude each other" : "the PO's decision is missing", fix: "pass one of --approve or --reject" };
-  }
-  const plans = gate === "gate1" && approve;
-  if (plans && tickets.length === 0) {
-    return { message: "approving gate1 needs the tickets of the plan", fix: "add --ticket <path>/NN-slug.md[:<blocked-by>,...] for each ticket" };
-  }
-  return !plans && tickets.length > 0 ? { message: `--ticket does not go with ${reject ? "a rejection" : gate}`, fix: "leave out --ticket; only gate1 --approve records tickets" } : void 0;
-}
-var gateResolve = {
-  name: "gate resolve",
-  policies: [dropsTicketInFlight],
-  decide: ({ state, events }, input) => {
-    const { gate, approve, answer: answer2 } = input;
-    const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
-    if (state.gates[gate] !== "open" || !opened) {
-      return refuse(`${gate} is not open`, "open it first: team gate open <gate1 or gate2> --material <path>");
-    }
-    const tickets = readTickets(input.tickets);
-    const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : void 0);
-    if (problem) {
-      return refuse(problem.message, problem.fix);
-    }
-    const base = { v: 1, feature: state.feature, runId: state.runId };
-    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer: answer2, approved: approve } };
-    const planned2 = {
-      ...base,
-      type: "tickets.planned",
-      actor: "orchestrator",
-      idemKey: `tickets:${state.feature}:${String(opened.seq)}`,
-      data: { tickets }
-    };
-    return plan(gate === "gate1" && approve ? [resolved, planned2] : [resolved]);
-  }
-};
-
 // domain/slug.ts
 var isSlug = (text4) => /^[a-z0-9][a-z0-9-]*$/.test(text4);
 
@@ -12004,188 +11923,94 @@ ${agentTime2 ? timeLine(agentTime2) : ""}  ${tool} ${JSON.stringify(args)}
   then: ${done}
 `).join("") : "no tracker op is pending\n";
 
-// shell/instrument.ts
-import { dirname as dirname4 } from "node:path";
+// shell/gate-resolve.ts
+import { resolve as resolve2 } from "node:path";
 
-// shell/context.ts
-import { dirname as dirname3, join as join4 } from "node:path";
-async function resolvePlace(deps2) {
-  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  const mainCheckout = dirname3(commonDir);
-  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
-}
-function resolveFeature(deps2, store, branch, flag3) {
-  const given = flag3 ?? deps2.featureFromEnv;
-  if (given !== void 0) {
-    return given;
-  }
-  const runs = store.runs();
-  const open = runs.filter(({ closed }) => !closed);
-  const here = runs.filter((run3) => run3.branch === branch);
-  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
-  if (found2) {
-    return found2.feature;
-  }
-  throw new Error(
-    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
-  fix: --feature <f>` : `no feature has an open Run
-  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
-  );
-}
-var only = (runs) => runs.length === 1 ? runs[0] : void 0;
-
-// shell/instrument.ts
-function spanned(telemetry, prefix, port) {
-  const methods = Object.entries(port).map(
-    ([name, method]) => [name, (...args) => telemetry.effect(`${prefix} ${name}`, () => method(...args))]
-  );
-  return Object.fromEntries(methods);
-}
-async function catchUp(deps2) {
-  try {
-    const { storePath } = await resolvePlace(deps2);
-    if (await deps2.isFile(storePath)) {
-      deps2.openStore(storePath).close();
-    }
-  } catch {
-  }
-}
-function reviewRolesOf(deps2, project) {
-  try {
-    return checkRoles(deps2.config.load(project));
-  } catch {
-    return void 0;
-  }
-}
-function instrumented(deps2) {
-  const { telemetry } = deps2;
-  return {
-    ...deps2,
-    git: spanned(telemetry, "git", deps2.git),
-    orca: spanned(telemetry, "orca", deps2.orca),
-    hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
-    openStore(path) {
-      const store = deps2.openStore(path);
+// usecases/gate-resolve.ts
+var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
+function readTickets(flags) {
+  const tickets = [];
+  for (const { flag: flag3, file } of flags) {
+    const { path, no, slug, blockers } = ticketFlag.exec(flag3)?.groups ?? {};
+    if (!path) {
       return {
-        ...store,
-        append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
-        close: () => {
-          const project = dirname4(dirname4(path));
-          telemetry.export(
-            project,
-            (seq) => store.readAfter(seq),
-            () => reviewRolesOf(deps2, project)
-          );
-          store.close();
-        }
+        message: `--ticket "${flag3}" does not name a NN-slug.md file`,
+        fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
       };
     }
-  };
-}
-
-// shell/observe.ts
-var oneLine = (text4) => text4.replaceAll(/\s+/g, " ").trim();
-function complain(deps2, { message, fix, policy, severity = "error" }) {
-  const prefix = severity === "warn" && policy ? `warning [${policy}] ` : "";
-  deps2.io.err(`team: ${prefix}${message}
-${fix === void 0 ? "" : `  fix: ${fix}
-`}`);
-  const [body, ownFix] = message.split("\n  fix: ");
-  const how = fix ?? ownFix;
-  deps2.telemetry.log(severity, oneLine(body), { ...policy && { "team.policy_ids": [policy] }, ...how && { "team.fix": oneLine(how) } });
-}
-function refused(deps2, message, fix, policy) {
-  deps2.telemetry.set({ "team.refusal": message, ...policy && { "team.policy_ids": [policy] } });
-  deps2.telemetry.count("team.refusals", policy ? { "team.policy_ids": [policy] } : {});
-  complain(deps2, { message, fix, policy });
-  return 1;
-}
-function inputFacts(input) {
-  const { ticket, role, round, attempt, verdict } = input;
-  return {
-    ...typeof ticket === "string" && { "team.ticket": ticketNo(ticket) },
-    ...typeof role === "string" && { "team.role": role },
-    ...typeof round === "number" && { "team.round": round },
-    ...typeof attempt === "number" && { "team.attempt": attempt },
-    ...typeof verdict === "string" && { "team.verdict": verdict }
-  };
-}
-function taskFacts(dispatched2) {
-  const { round, attempt } = dispatched2.data;
-  const agent = field(dispatched2, "agent");
-  const model = field(dispatched2, "model");
-  return {
-    "team.ticket": field(dispatched2, "ticket"),
-    "team.role": field(dispatched2, "role"),
-    ...typeof round === "number" && { "team.round": round },
-    ...typeof attempt === "number" && { "team.attempt": attempt },
-    "team.catalog": field(dispatched2, "catalog"),
-    ...agent && { "team.agent": agent },
-    ...model && { "team.model": model },
-    "team.task_id": field(dispatched2, "orca_task_id"),
-    "team.dispatch_id": field(dispatched2, "dispatch_id")
-  };
-}
-var reportType = "report.submitted";
-function sessionFacts(sessions2, agent) {
-  const mine = Object.entries(sessions2).filter(([name]) => !agent || name === agent);
-  return mine.length === 1 ? { "team.agent": mine[0][0], "team.session_id": mine[0][1] } : {};
-}
-function observeWorker(deps2, dispatched2) {
-  if (dispatched2) {
-    deps2.telemetry.set({ ...taskFacts(dispatched2), "team.run_id": dispatched2.runId });
-  }
-  deps2.telemetry.set(sessionFacts(deps2.sessions, dispatched2 ? field(dispatched2, "agent") : ""));
-  if (dispatched2?.traceId) {
-    deps2.telemetry.link(dispatched2.traceId);
-  }
-}
-async function rejected(deps2, { name, diagnostics, code, since }) {
-  const report = () => {
-    if (name === "submit") {
-      observeWorker(deps2, void 0);
+    const same = tickets.find((ticket) => ticket.no === Number(no));
+    if (same) {
+      return { message: `ticket ${no} is given twice: ${same.path} and ${file}`, fix: "give each ticket its own number and one --ticket" };
     }
-    deps2.telemetry.log("error", oneLine(diagnostics));
-    return Promise.resolve(code);
-  };
-  await deps2.telemetry.command(name, report, since);
+    const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
+    tickets.push({ no: Number(no), slug, path: file, blocked_by });
+  }
+  const numbers = new Set(tickets.map(({ no }) => no));
+  const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
+  return stray ? {
+    message: `ticket ${ticketNo(stray.no)} is blocked by a ticket that is not in the plan`,
+    fix: `after the colon of ${stray.path}, use numbers from: ${[...numbers].map(ticketNo).join(", ")}; or add the missing --ticket`
+  } : tickets;
 }
-function countDispatch(deps2, event) {
-  const { role, round, attempt } = event.data;
-  deps2.telemetry.count("team.dispatches");
-  if (Number(attempt) > 1) {
-    deps2.telemetry.count("team.attempts");
-  }
-  if (role === "builder" && Number(round) > 1 && Number(attempt) === 1) {
-    deps2.telemetry.count("team.fix_rounds");
-  }
-}
-function observe(deps2, { recorded, existing, warnings }) {
-  const runId = [...recorded, ...existing].map((event) => event.runId).find((id) => id !== "-");
-  if (runId !== void 0) {
-    deps2.telemetry.set({ "team.run_id": runId });
-  }
-  for (const event of [...recorded, ...existing]) {
-    if (event.type === dispatchedType) {
-      deps2.telemetry.set(taskFacts(event));
+var isProblem = (read) => "message" in read;
+var dropsTicketInFlight = {
+  id: "plan-drops-ticket-in-flight",
+  severity: "warn",
+  check: ({ state }, { gate, approve, tickets }) => {
+    const read = readTickets(tickets);
+    if (gate !== "gate1" || !approve || isProblem(read)) {
+      return;
     }
+    const kept = new Set(read.map(({ no }) => ticketNo(no)));
+    const removed = new Set(state.tickets.map(({ no }) => no).filter((no) => !kept.has(no)));
+    const dropped = state.tasksOut.filter(({ ticket }) => removed.has(ticket));
+    return dropped.length > 0 ? {
+      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ ticket, role, id }) => `${ticket} (${role} ${id})`).join(", ")}`,
+      fix: "keep it in the plan with its --ticket, or stop its worker"
+    } : void 0;
   }
-  for (const event of recorded) {
-    if (event.type === dispatchedType) {
-      countDispatch(deps2, event);
-    } else if (event.type === reportType) {
-      deps2.telemetry.count("team.reports");
-    } else if (event.type === "policy.overridden") {
-      const policy = field(event, "policy");
-      deps2.telemetry.count("team.overrides", { "team.policy_ids": [policy] });
-      const fix = warnings.find((warning) => warning.policy === policy)?.fix;
-      deps2.telemetry.log("warn", `override ${policy}: ${field(event, "because")}`, {
-        "team.policy_ids": [policy],
-        ...fix && { "team.fix": oneLine(fix) }
-      });
-    }
+};
+function flagProblem({ gate, approve, reject, tickets }) {
+  if (approve === reject) {
+    return { message: approve ? "--approve and --reject exclude each other" : "the PO's decision is missing", fix: "pass one of --approve or --reject" };
   }
+  const plans = gate === "gate1" && approve;
+  if (plans && tickets.length === 0) {
+    return { message: "approving gate1 needs the tickets of the plan", fix: "add --ticket <path>/NN-slug.md[:<blocked-by>,...] for each ticket" };
+  }
+  return !plans && tickets.length > 0 ? { message: `--ticket does not go with ${reject ? "a rejection" : gate}`, fix: "leave out --ticket; only gate1 --approve records tickets" } : void 0;
 }
+var stored = (mainCheckout, file) => file.startsWith(`${mainCheckout}/`) ? file.slice(mainCheckout.length + 1) : file;
+var gateResolve = {
+  name: "gate resolve",
+  policies: [dropsTicketInFlight],
+  decide: ({ state, events, mainCheckout }, input) => {
+    const { gate, approve, answer: answer2 } = input;
+    const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
+    if (state.gates[gate] !== "open" || !opened) {
+      return refuse(`${gate} is not open`, "open it first: team gate open <gate1 or gate2> --material <path>");
+    }
+    const tickets = readTickets(input.tickets);
+    const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : void 0);
+    if (problem) {
+      return refuse(problem.message, problem.fix);
+    }
+    const missing = input.tickets.find(({ exists }) => !exists);
+    if (missing) {
+      return refuse(`no ticket file at ${missing.file}`, "correct --ticket; a relative path starts at the current directory");
+    }
+    const base = { v: 1, feature: state.feature, runId: state.runId };
+    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer: answer2, approved: approve } };
+    const planned2 = {
+      ...base,
+      type: "tickets.planned",
+      actor: "orchestrator",
+      idemKey: `tickets:${state.feature}:${String(opened.seq)}`,
+      data: { tickets: isProblem(tickets) ? [] : tickets.map((ticket) => ({ ...ticket, path: stored(mainCheckout, ticket.path) })) }
+    };
+    return plan(gate === "gate1" && approve ? [resolved, planned2] : [resolved]);
+  }
+};
 
 // domain/policy.ts
 function evaluate(policies, snapshot, input, overrides) {
@@ -12331,6 +12156,33 @@ function assertShape(events) {
   }
 }
 
+// shell/context.ts
+import { dirname as dirname3, join as join4 } from "node:path";
+async function resolvePlace(deps2) {
+  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
+  const mainCheckout = dirname3(commonDir);
+  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
+}
+function resolveFeature(deps2, store, branch, flag3) {
+  const given = flag3 ?? deps2.featureFromEnv;
+  if (given !== void 0) {
+    return given;
+  }
+  const runs = store.runs();
+  const open = runs.filter(({ closed }) => !closed);
+  const here = runs.filter((run3) => run3.branch === branch);
+  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
+  if (found2) {
+    return found2.feature;
+  }
+  throw new Error(
+    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
+  fix: --feature <f>` : `no feature has an open Run
+  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
+  );
+}
+var only = (runs) => runs.length === 1 ? runs[0] : void 0;
+
 // shell/delivery.ts
 import { stat as stat2 } from "node:fs/promises";
 async function deliveryOf(git, context, events, state, changes) {
@@ -12350,10 +12202,10 @@ async function worktreeOf(git, { mainCheckout, worktree }, tip, path, withChange
   try {
     return await readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges);
   } catch (error) {
-    return { path, merged: false, isCurrent: false, changes: [], reports: false, error: oneLine2(error) };
+    return { path, merged: false, isCurrent: false, changes: [], reports: false, error: oneLine(error) };
   }
 }
-var oneLine2 = (error) => error.message.replaceAll(/\s+/g, " ").trim();
+var oneLine = (error) => error.message.replaceAll(/\s+/g, " ").trim();
 async function readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges) {
   if (!await isThere(path)) {
     return { path, merged: false, isCurrent: false, changes: [], reports: false };
@@ -12394,7 +12246,7 @@ async function workOf2(git, cwd, tip, state, ticket, worktrees) {
     const tree = merged2 ? void 0 : await git.mergeTree(cwd, tip, commit);
     return [[ticket.no, { commit, merged: merged2, ...base && { base }, ...tree && { tree } }]];
   } catch (error) {
-    return [[ticket.no, { commit, merged: false, error: oneLine2(error) }]];
+    return [[ticket.no, { commit, merged: false, error: oneLine(error) }]];
   }
 }
 
@@ -12423,6 +12275,110 @@ async function withInboxStore(deps2, work) {
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
     throw new Error(`${path}: ${why}; fix: set AGENT_TEAM_HOME to the team repo and make its .team/ writable`, { cause: error });
+  }
+}
+
+// shell/observe.ts
+var oneLine2 = (text4) => text4.replaceAll(/\s+/g, " ").trim();
+function complain(deps2, { message, fix, policy, severity = "error" }) {
+  const prefix = severity === "warn" && policy ? `warning [${policy}] ` : "";
+  deps2.io.err(`team: ${prefix}${message}
+${fix === void 0 ? "" : `  fix: ${fix}
+`}`);
+  const [body, ownFix] = message.split("\n  fix: ");
+  const how = fix ?? ownFix;
+  deps2.telemetry.log(severity, oneLine2(body), { ...policy && { "team.policy_ids": [policy] }, ...how && { "team.fix": oneLine2(how) } });
+}
+function refused(deps2, message, fix, policy) {
+  deps2.telemetry.set({ "team.refusal": message, ...policy && { "team.policy_ids": [policy] } });
+  deps2.telemetry.count("team.refusals", policy ? { "team.policy_ids": [policy] } : {});
+  complain(deps2, { message, fix, policy });
+  return 1;
+}
+function inputFacts(input) {
+  const { ticket, role, round, attempt, verdict } = input;
+  return {
+    ...typeof ticket === "string" && { "team.ticket": ticketNo(ticket) },
+    ...typeof role === "string" && { "team.role": role },
+    ...typeof round === "number" && { "team.round": round },
+    ...typeof attempt === "number" && { "team.attempt": attempt },
+    ...typeof verdict === "string" && { "team.verdict": verdict }
+  };
+}
+function taskFacts(dispatched2) {
+  const { round, attempt } = dispatched2.data;
+  const agent = field(dispatched2, "agent");
+  const model = field(dispatched2, "model");
+  return {
+    "team.ticket": field(dispatched2, "ticket"),
+    "team.role": field(dispatched2, "role"),
+    ...typeof round === "number" && { "team.round": round },
+    ...typeof attempt === "number" && { "team.attempt": attempt },
+    "team.catalog": field(dispatched2, "catalog"),
+    ...agent && { "team.agent": agent },
+    ...model && { "team.model": model },
+    "team.task_id": field(dispatched2, "orca_task_id"),
+    "team.dispatch_id": field(dispatched2, "dispatch_id")
+  };
+}
+var reportType = "report.submitted";
+function sessionFacts(sessions2, agent) {
+  const mine = Object.entries(sessions2).filter(([name]) => !agent || name === agent);
+  return mine.length === 1 ? { "team.agent": mine[0][0], "team.session_id": mine[0][1] } : {};
+}
+function observeWorker(deps2, dispatched2) {
+  if (dispatched2) {
+    deps2.telemetry.set({ ...taskFacts(dispatched2), "team.run_id": dispatched2.runId });
+  }
+  deps2.telemetry.set(sessionFacts(deps2.sessions, dispatched2 ? field(dispatched2, "agent") : ""));
+  if (dispatched2?.traceId) {
+    deps2.telemetry.link(dispatched2.traceId);
+  }
+}
+async function rejected(deps2, { name, diagnostics, code, since }) {
+  const report = () => {
+    if (name === "submit") {
+      observeWorker(deps2, void 0);
+    }
+    deps2.telemetry.log("error", oneLine2(diagnostics));
+    return Promise.resolve(code);
+  };
+  await deps2.telemetry.command(name, report, since);
+}
+function countDispatch(deps2, event) {
+  const { role, round, attempt } = event.data;
+  deps2.telemetry.count("team.dispatches");
+  if (Number(attempt) > 1) {
+    deps2.telemetry.count("team.attempts");
+  }
+  if (role === "builder" && Number(round) > 1 && Number(attempt) === 1) {
+    deps2.telemetry.count("team.fix_rounds");
+  }
+}
+function observe(deps2, { recorded, existing, warnings }) {
+  const runId = [...recorded, ...existing].map((event) => event.runId).find((id) => id !== "-");
+  if (runId !== void 0) {
+    deps2.telemetry.set({ "team.run_id": runId });
+  }
+  for (const event of [...recorded, ...existing]) {
+    if (event.type === dispatchedType) {
+      deps2.telemetry.set(taskFacts(event));
+    }
+  }
+  for (const event of recorded) {
+    if (event.type === dispatchedType) {
+      countDispatch(deps2, event);
+    } else if (event.type === reportType) {
+      deps2.telemetry.count("team.reports");
+    } else if (event.type === "policy.overridden") {
+      const policy = field(event, "policy");
+      deps2.telemetry.count("team.overrides", { "team.policy_ids": [policy] });
+      const fix = warnings.find((warning) => warning.policy === policy)?.fix;
+      deps2.telemetry.log("warn", `override ${policy}: ${field(event, "because")}`, {
+        "team.policy_ids": [policy],
+        ...fix && { "team.fix": oneLine2(fix) }
+      });
+    }
   }
 }
 
@@ -12832,8 +12788,69 @@ function printRecorded(deps2, { warnings, recorded, existing, made, decision }) 
   }
 }
 
+// shell/gate-resolve.ts
+async function runGateResolve(deps2, input, flags, options2) {
+  const tickets = await Promise.all(
+    flags.map(async (flag3) => {
+      const file = resolve2(deps2.cwd, flag3.replace(/(?<=\.md):.*$/, ""));
+      return { flag: flag3, file, exists: await deps2.isFile(file) };
+    })
+  );
+  return runCommand2(deps2, gateResolve, { ...input, tickets }, options2);
+}
+
+// shell/instrument.ts
+import { dirname as dirname4 } from "node:path";
+function spanned(telemetry, prefix, port) {
+  const methods = Object.entries(port).map(
+    ([name, method]) => [name, (...args) => telemetry.effect(`${prefix} ${name}`, () => method(...args))]
+  );
+  return Object.fromEntries(methods);
+}
+async function catchUp(deps2) {
+  try {
+    const { storePath } = await resolvePlace(deps2);
+    if (await deps2.isFile(storePath)) {
+      deps2.openStore(storePath).close();
+    }
+  } catch {
+  }
+}
+function reviewRolesOf(deps2, project) {
+  try {
+    return checkRoles(deps2.config.load(project));
+  } catch {
+    return void 0;
+  }
+}
+function instrumented(deps2) {
+  const { telemetry } = deps2;
+  return {
+    ...deps2,
+    git: spanned(telemetry, "git", deps2.git),
+    orca: spanned(telemetry, "orca", deps2.orca),
+    hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
+    openStore(path) {
+      const store = deps2.openStore(path);
+      return {
+        ...store,
+        append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
+        close: () => {
+          const project = dirname4(dirname4(path));
+          telemetry.export(
+            project,
+            (seq) => store.readAfter(seq),
+            () => reviewRolesOf(deps2, project)
+          );
+          store.close();
+        }
+      };
+    }
+  };
+}
+
 // shell/submit.ts
-import { resolve as resolve2 } from "node:path";
+import { resolve as resolve3 } from "node:path";
 
 // usecases/submit.ts
 var submit = {
@@ -12925,7 +12942,7 @@ async function runSubmit(deps2, flags) {
   const { feature, ticket, role, round, attempt, verdict, report, commit: ref } = flags;
   deps2.telemetry.set(inputFacts(flags));
   observeWorker(deps2, await findTask(deps2, flags));
-  const reportPath = resolve2(deps2.cwd, report);
+  const reportPath = resolve3(deps2.cwd, report);
   if (!await deps2.isFile(reportPath)) {
     return refused(deps2, `no report file at ${reportPath}`, "write the report first, or correct --report; a relative path starts at the current directory");
   }
@@ -13169,7 +13186,7 @@ var gateOpenCommand = buildCommand({
 var gateResolveCommand = buildCommand({
   func(flags, gate) {
     const { approve = false, reject = false, answer: answer2, ticket: tickets = [] } = flags;
-    return reported(this, "gate resolve", () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer: answer2, tickets }, options(flags)));
+    return reported(this, "gate resolve", () => runGateResolve(this.deps, { gate, approve, reject, answer: answer2 }, tickets, options(flags)));
   },
   parameters: {
     flags: {
@@ -13180,7 +13197,7 @@ var gateResolveCommand = buildCommand({
       ticket: {
         kind: "parsed",
         parse: String,
-        brief: "gate1 --approve: a ticket of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01",
+        brief: "gate1 --approve: a ticket file of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01; refused when the file is missing",
         placeholder: "path[:blocked-by,...]",
         optional: true,
         variadic: true

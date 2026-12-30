@@ -78,7 +78,7 @@ Mỗi bước trong chu trình là một type:
 | type | Ghi bởi | data | idem_key |
 |---|---|---|---|
 | `run.started` | `team init` | `objective, branch, worktree, base` | `run:<feature>` |
-| `tickets.planned` | `team gate resolve gate1 --approve` | `tickets[]: {no, slug, path, blocked_by}`, lấy từ các flag `--ticket` | `tickets:<feature>:<seq của gate.opened được trả lời>` |
+| `tickets.planned` | `team gate resolve gate1 --approve` | `tickets[]: {no, slug, path, blocked_by}`, lấy từ các flag `--ticket`; `path` tính từ main checkout, tuyệt đối nếu file nằm ngoài | `tickets:<feature>:<seq của gate.opened được trả lời>` |
 | `gate.opened` | `team gate open` | `gate, material` | — |
 | `gate.resolved` | `team gate resolve` | `gate, answer, approved` | — |
 | `task.dispatched` | `team dispatch`, `team retry` | `ticket, role, round, attempt, orca_task_id, dispatch_id, catalog, workspace`, và khi có: `agent`, `model` (thứ worker được khởi chạy, cho telemetry; event cũ không có), `tier` (không có khi dùng `--catalog`), `fallback: true` (tier của role rỗng), `retry_reason`, `start_commit` (commit của branch feature, đọc trước khi tạo worktree mới của ticket), `follow_up_of` (Dispatch có session nhận bước này; không có khi là worker mới) | `task:<feature>:<ticket>:<role>:<round>:<attempt>` |

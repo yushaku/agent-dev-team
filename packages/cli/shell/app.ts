@@ -4,7 +4,6 @@ import { close } from '../usecases/close.ts';
 import { itemLines } from '../domain/next.ts';
 import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
-import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
 import { inboxLines, inboxList } from '../usecases/inbox-list.ts';
 import { inboxTriage, type TriageInput } from '../usecases/inbox-triage.ts';
@@ -18,6 +17,7 @@ import { trackerDone } from '../usecases/tracker-done.ts';
 import { trackerLink } from '../usecases/tracker-link.ts';
 import { pendingLines, trackerPending } from '../usecases/tracker-pending.ts';
 import type { Deps } from './deps.ts';
+import { runGateResolve } from './gate-resolve.ts';
 import { catchUp, instrumented } from './instrument.ts';
 import { complain, refused, rejected } from './observe.ts';
 import { readEvents, readInbox, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
@@ -301,7 +301,7 @@ type GateResolveFlags = CommandFlags & {
 const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>({
   func(flags, gate) {
     const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
-    return reported(this, 'gate resolve', () => runCommand(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+    return reported(this, 'gate resolve', () => runGateResolve(this.deps, { gate, approve, reject, answer }, tickets, options(flags)));
   },
   parameters: {
     flags: {
@@ -312,7 +312,7 @@ const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>(
       ticket: {
         kind: 'parsed',
         parse: String,
-        brief: 'gate1 --approve: a ticket of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01',
+        brief: 'gate1 --approve: a ticket file of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01; refused when the file is missing',
         placeholder: 'path[:blocked-by,...]',
         optional: true,
         variadic: true,

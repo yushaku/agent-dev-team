@@ -37,6 +37,7 @@ type Options = {
   /** The team repo; the project itself by default, never the real one. */
   readonly teamHome?: string;
   /** TEAM_FEATURE is not set; else it is `f`. */ readonly noEnv?: boolean;
+  /** Every NN-slug.md is a file by default, so that a plan needs none written. */ readonly isFile?: Deps['isFile'];
   /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
 };
 
@@ -52,6 +53,7 @@ export async function onFeature(
     sessions = {},
     teamHome,
     noEnv = false,
+    isFile: fileExists = async (path) => /\/\d{2}-[a-z0-9-]+\.md$/.test(path) || (await isFile(path)),
     prepare,
   }: Options = {},
 ): Promise<void> {
@@ -101,7 +103,7 @@ export async function onFeature(
       sessions,
       hooks: scriptHooks,
       openStore: openSqliteStore,
-      isFile,
+      isFile: fileExists,
       isDirectory,
       io: { out: (text) => out.push(text), err: (text) => err.push(text) },
     };

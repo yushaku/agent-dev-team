@@ -11,19 +11,21 @@ export type GateResolveInput = {
   readonly approve: boolean;
   readonly reject: boolean;
   readonly answer: string;
-  /** `<path>[:<blocked-by>,...]` each. */
-  readonly tickets: readonly string[];
+  readonly tickets: readonly TicketFlag[];
 };
+
+/** `flag` is `<path>[:<blocked-by>,...]` as given; `file` is its path made absolute. */
+type TicketFlag = { readonly flag: string; readonly file: string; readonly exists: boolean };
 
 type PlannedTicket = { readonly no: number; readonly slug: string; readonly path: string; readonly blocked_by: readonly number[] };
 type Problem = { readonly message: string; readonly fix: string };
 
 const ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
 
-/** The plan the `--ticket` flags describe, from the file names alone. */
-function readTickets(flags: readonly string[]): readonly PlannedTicket[] | Problem {
+/** The plan the `--ticket` flags describe, from the file names alone; each path is absolute. */
+function readTickets(flags: readonly TicketFlag[]): readonly PlannedTicket[] | Problem {
   const tickets: PlannedTicket[] = [];
-  for (const flag of flags) {
+  for (const { flag, file } of flags) {
     const { path, no, slug, blockers } = ticketFlag.exec(flag)?.groups ?? {};
     if (!path) {
       return {
@@ -33,11 +35,11 @@ function readTickets(flags: readonly string[]): readonly PlannedTicket[] | Probl
     }
     const same = tickets.find((ticket) => ticket.no === Number(no));
     if (same) {
-      return { message: `ticket ${no} is given twice: ${same.path} and ${path}`, fix: 'give each ticket its own number and one --ticket' };
+      return { message: `ticket ${no} is given twice: ${same.path} and ${file}`, fix: 'give each ticket its own number and one --ticket' };
     }
     // `blockers` is absent without a colon; '' after a bare colon is a blocker that matches no ticket.
     const blocked_by = (blockers as string | undefined)?.split(',').map((blocker) => (/^\d+$/.test(blocker) ? Number(blocker) : Number.NaN)) ?? [];
-    tickets.push({ no: Number(no), slug, path, blocked_by });
+    tickets.push({ no: Number(no), slug, path: file, blocked_by });
   }
   const numbers = new Set(tickets.map(({ no }) => no));
   const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
@@ -86,10 +88,13 @@ function flagProblem({ gate, approve, reject, tickets }: GateResolveInput): Prob
     : undefined;
 }
 
+/** As the event keeps it: from the main checkout, or absolute for a file outside it. */
+const stored = (mainCheckout: string, file: string): string => (file.startsWith(`${mainCheckout}/`) ? file.slice(mainCheckout.length + 1) : file);
+
 export const gateResolve: UseCase<GateResolveInput> = {
   name: 'gate resolve',
   policies: [dropsTicketInFlight],
-  decide: ({ state, events }, input) => {
+  decide: ({ state, events, mainCheckout }, input) => {
     const { gate, approve, answer } = input;
     const opened = events.findLast((event) => event.type === 'gate.opened' && field(event, 'gate') === gate);
     if (state.gates[gate] !== 'open' || !opened) {
@@ -100,6 +105,10 @@ export const gateResolve: UseCase<GateResolveInput> = {
     if (problem) {
       return refuse(problem.message, problem.fix);
     }
+    const missing = input.tickets.find(({ exists }) => !exists);
+    if (missing) {
+      return refuse(`no ticket file at ${missing.file}`, 'correct --ticket; a relative path starts at the current directory');
+    }
     const base = { v: 1, feature: state.feature, runId: state.runId } as const;
     const resolved: NewEvent = { ...base, type: 'gate.resolved', actor: 'po', data: { gate, answer, approved: approve } };
     const planned: NewEvent = {
@@ -107,7 +116,7 @@ export const gateResolve: UseCase<GateResolveInput> = {
       type: 'tickets.planned',
       actor: 'orchestrator',
       idemKey: `tickets:${state.feature}:${String(opened.seq)}`,
-      data: { tickets },
+      data: { tickets: isProblem(tickets) ? [] : tickets.map((ticket) => ({ ...ticket, path: stored(mainCheckout, ticket.path) })) },
     };
     return plan(gate === 'gate1' && approve ? [resolved, planned] : [resolved]);
   },

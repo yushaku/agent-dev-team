@@ -1,6 +1,9 @@
 // `team gate resolve` from argv to the recorded events, on a real store with a fake Orca and Git.
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { isFile } from '../adapters/files.ts';
 import type { OrcaWorker } from '../domain/snapshot.ts';
 import { onFeature, type Result, type Team } from './on-feature.ts';
 
@@ -42,6 +45,36 @@ void test('approving gate1 records the answer and the tickets of the flags', () 
     assert.equal(await stage(run), 'building');
   }));
 
+void test('a ticket path starts at the current directory, and is recorded from the main checkout', () =>
+  onFeature(
+    async (run) => {
+      const issues = join(run.dir, 'issues');
+      await mkdir(issues);
+      await writeFile(join(issues, '01-api.md'), '');
+      await open(run, 'gate1');
+      const missing = await resolve(run, 'gate1', '--approve', ...flags(['01-api.md']));
+      assert.equal(missing.code, 1);
+      assert.equal(
+        missing.err,
+        `team: no ticket file at ${join(run.dir, '01-api.md')}\n  fix: correct --ticket; a relative path starts at the current directory\n`,
+      );
+      assert.equal((await run.record()).length, 2);
+      const done = await run.teamIn(issues, 'gate', 'resolve', 'gate1', '--answer', 'ok', '--approve', '--ticket', '01-api.md');
+      assert.equal(done.code, 0, done.err);
+      assert.deepEqual((await run.record()).at(-1)?.data.tickets, [{ no: 1, slug: 'api', path: 'issues/01-api.md', blocked_by: [] }]);
+    },
+    { isFile },
+  ));
+
+void test('a ticket file outside the main checkout is recorded by its absolute path', () =>
+  onFeature(async (run) => {
+    await approvePlan(run, '/elsewhere/01-api.md', '/elsewhere/02-ui.md:01');
+    assert.deepEqual((await run.record()).at(-1)?.data.tickets, [
+      { no: 1, slug: 'api', path: '/elsewhere/01-api.md', blocked_by: [] },
+      { no: 2, slug: 'ui', path: '/elsewhere/02-ui.md', blocked_by: [1] },
+    ]);
+  }));
+
 void test('rejecting gate1 records no tickets and goes back to planning', () =>
   onFeature(async (run) => {
     await open(run, 'gate1');
@@ -77,7 +110,7 @@ const refusals: readonly (readonly [string, string, string[], RegExp])[] = [
     /"tickets\/ui\.md" does not name a NN-slug\.md file\n {2}fix: --ticket/,
   ],
   ['a number in the directory only', 'gate1', ['--approve', ...flags(['02-x/ui.md'])], /does not name a NN-slug\.md file/],
-  ['a duplicate number', 'gate1', ['--approve', ...flags([api, '01-ui.md'])], /ticket 01 is given twice: .*01-api\.md and 01-ui\.md\n {2}fix: give each/],
+  ['a duplicate number', 'gate1', ['--approve', ...flags([api, '01-ui.md'])], /ticket 01 is given twice: .*01-api\.md and .*01-ui\.md\n {2}fix: give each/],
   ['a blocker outside the plan', 'gate1', ['--approve', ...flags([api, `${ui}:01,03`])], /ticket 02 is blocked by.*\n {2}fix: .*use numbers from: 01, 02/],
   ['a blocker that is no number', 'gate1', ['--approve', ...flags([api, `${ui}:api`])], /ticket 02 is blocked by.*not in the plan/],
   ['a colon without a blocker', 'gate1', ['--approve', ...flags([`${api}:`])], /ticket 01 is blocked by.*not in the plan/],
