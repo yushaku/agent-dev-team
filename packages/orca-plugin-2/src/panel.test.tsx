@@ -171,18 +171,16 @@ test('exported events reach the screen through the worker: a closed Run, its fix
     [25, 'gate.resolved', { gate: 'gate2', approved: true }],
     [30, 'run.closed', {}],
   ];
-  const events = steps.map(
-    ([minute, type, data], index): StoredEvent => ({
-      seq: index + 1,
-      type,
-      v: 1,
-      feature: 'f',
-      runId: 'run-1',
-      actor: 'orchestrator',
-      data,
-      at: new Date(at(minute)).toISOString(),
-    }),
-  );
+  const events = steps.map(([minute, type, data], index): StoredEvent => ({
+    seq: index + 1,
+    type,
+    v: 1,
+    feature: 'f',
+    runId: 'run-1',
+    actor: 'orchestrator',
+    data,
+    at: new Date(at(minute)).toISOString(),
+  }));
   assert.deepEqual(exportEvents(telemetryDbPath(process.env), {}, '/work/shop', events), { ok: true });
   const worker = await mountWorker(main);
   const host = mockHost({
