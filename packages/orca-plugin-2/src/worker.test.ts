@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { mock } from 'node:test';
 import { assert, mountWorker, test } from 'orca/testing';
 import { openSqliteStore } from 'team-cli/adapters/sqlite-store';
@@ -50,11 +51,37 @@ function span(project: string, attributes: Span['attributes'], extra: Partial<Sp
   };
 }
 
+/** One ledger call: the minute it was made and its input tokens, at claude-sonnet-5-6's $2 per million. */
+type Call = [at: number, fresh: number, model?: string];
+
+const calls = (list: Call[]) =>
+  list.map(([at, fresh, model = 'claude-sonnet-5-6']) => ({
+    ts: minute(at) / 1000,
+    model,
+    key: null,
+    kind: 'call',
+    tokens: { fresh, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },
+  }));
+
+/** The agent ledger's projected sessions, all claude's, in `home`. */
+function ledger(home: string, sessions: Record<string, Call[]>) {
+  const db = new DatabaseSync(join(home, 'ledger.sqlite'));
+  db.exec('CREATE TABLE dashboard_sessions(version INTEGER, sid TEXT, data TEXT)');
+  for (const [id, list] of Object.entries(sessions)) {
+    db.prepare('INSERT INTO dashboard_sessions VALUES (16, ?, ?)').run(id, JSON.stringify({ id, agent: 'claude', spans: calls(list) }));
+  }
+  db.close();
+}
+
+/** A span that says which session its command ran in. */
+const ran = (session: string) => ({ 'team.agent': 'claude', 'team.session_id': session });
+
 /** A worker over a project whose store holds `steps`, and a telemetry store holding `spans`; it is minute 60. */
 async function over(steps: Step[], spans: (project: string) => Span[] = (project) => [span(project, {})], config = '') {
   const home = mkdtempSync(join(tmpdir(), 'plugin2-'));
   const project = join(home, 'repo');
   process.env['AGENT_TELEMETRY_HOME'] = home;
+  process.env['AGENT_LEDGER_HOME'] = home;
   const store = openSqliteStore(join(project, '.team', 'team.db'));
   if (config) {
     writeFileSync(join(project, '.team', 'config.yaml'), config);
@@ -77,6 +104,7 @@ async function over(steps: Step[], spans: (project: string) => Span[] = (project
   const detail = async () => worker.request<string>('telemetry.run', { project, feature: 'f', runId: 'run-1' }) as Promise<RunDetail | null>;
   return {
     worker,
+    home,
     project,
     record,
     detail,
@@ -107,7 +135,6 @@ const closedRun: Step[] = [
 ];
 
 void test('a Run becomes Ticket timelines with durations, fix rounds, attempts and gate waits', async () => {
-  main.setUsageSource(() => void 0);
   const store = await over(closedRun, (project) => [span(project, { 'team.agent': 'claude', 'team.model': 'sonnet' }, { traceId: 'trace-t1' })]);
   const detail = await store.detail();
   assert.ok(detail);
@@ -144,15 +171,15 @@ void test('a recorded report counts although its command failed; a refused submi
 });
 
 void test('a repeated dispatch command is one attempt; a linked retry without attributes still names the session', async () => {
-  main.setUsageSource((session) => (session === 's1' ? { tokens: 7, costUsd: 1 } : undefined));
   const steps = [started, planned, dispatched(4, 't1', 'builder'), reported(13, 't1', 'implemented')];
   const store = await over(steps, (project) => [
     span(project, { 'team.dispatch_id': 'd-t1' }, { traceId: 'trace-t1' }),
     span(project, { 'team.dispatch_id': 'd-t1' }),
-    span(project, { 'team.session_id': 's1' }, { links: [{ traceId: 'trace-t1', spanId: '1' }] }),
+    span(project, ran('s1'), { links: [{ traceId: 'trace-t1', spanId: '1' }] }),
   ]);
+  ledger(store.home, { s1: [[5, 500_000]] });
   const detail = await store.detail();
-  assert.deepEqual([detail?.run.attempts, detail?.run.workerMs, detail?.run.usage], [1, 9 * 60_000, { tokens: 7, costUsd: 1, unknown: 0 }]);
+  assert.deepEqual([detail?.run.attempts, detail?.run.workerMs, detail?.run.usage], [1, 9 * 60_000, { tokens: 500_000, costUsd: 1, unknown: 0 }]);
   await store.close();
 });
 
@@ -216,30 +243,57 @@ void test('overlapping gates each end at their own answer', async () => {
   await store.close();
 });
 
-void test('usage adds a shared session once and counts every dispatch without it; projects add up Runs', async () => {
-  const sessions: Record<string, { tokens: number; costUsd: number | null }> = {
-    s1: { tokens: 100, costUsd: 0.5 },
-    s2: { tokens: 10, costUsd: null },
-  };
-  main.setUsageSource((sessionId) => sessions[sessionId]);
+void test('dispatches sharing a session split its spend by time, across Runs; a dispatch without usage is unknown', async () => {
   const store = await over(closedRun, (project) => [
-    span(project, { 'team.session_id': 's1' }, { traceId: 'trace-t1' }),
+    span(project, ran('s1'), { traceId: 'trace-t1' }),
     // Learnt later, on a span event.
-    span(project, {}, { traceId: 'trace-t2', events: [{ timeNs: 1n, name: 'session', attributes: { 'team.session_id': 's2' } }] }),
-    span(project, { 'team.session_id': 's2' }, { traceId: 'trace-t3' }),
+    span(project, {}, { traceId: 'trace-t2', events: [{ timeNs: 1n, name: 'session', attributes: ran('s2') }] }),
+    // The fix round went to the first builder's session.
+    span(project, ran('s1'), { traceId: 'trace-t3' }),
+    span(project, ran('s1'), { traceId: 'trace-t4' }),
   ]);
   store.record([[40, 'run.started', {}]], 'run-2', 'g');
-  const total = { tokens: 110, costUsd: 0.5, unknown: 2 };
-  assert.deepEqual((await store.detail())?.run.usage, total);
+  store.record([dispatched(41, 't4', 'builder')], 'run-2', 'g');
+  ledger(store.home, {
+    // Before the first dispatch, during it, after its report, in the fix round, and in the next Run.
+    s1: [
+      [3, 100_000],
+      [6, 200_000],
+      [11, 300_000],
+      [17, 400_000],
+      [45, 1_000_000],
+    ],
+  });
+  const detail = await store.detail();
+  assert.deepEqual(
+    detail?.tickets[0]?.dispatches.map((d) => d.usage),
+    [{ tokens: 600_000, costUsd: 1.2 }, null, { tokens: 400_000, costUsd: 0.8 }],
+  );
+  assert.deepEqual(detail.run.usage, { tokens: 1_000_000, costUsd: 2, unknown: 1 });
   const { runs, projects } = await store.list();
   assert.deepEqual(
-    runs.map((run) => [run.runId, run.running]),
+    runs.map((run) => [run.runId, run.running, run.usage.tokens]),
     [
-      ['run-2', true],
-      ['run-1', false],
+      ['run-2', true, 1_000_000],
+      ['run-1', false, 1_000_000],
     ],
   );
-  assert.deepEqual(projects, [{ project: store.project, runs: 2, workerMs: 17 * 60_000, fixRounds: 1, attempts: 3, usage: total }]);
+  const total = { tokens: 2_000_000, costUsd: 4, unknown: 1 };
+  assert.deepEqual(projects, [{ project: store.project, runs: 2, workerMs: 36 * 60_000, fixRounds: 1, attempts: 4, usage: total }]);
+  await store.close();
+});
+
+void test('an unpriced model leaves the cost unknown; no ledger, or one that cannot be read, leaves everything unknown', async () => {
+  const steps = [started, planned, dispatched(4, 't1', 'builder'), reported(9, 't1', 'implemented')];
+  const store = await over(steps, (project) => [span(project, ran('s1'), { traceId: 'trace-t1' })]);
+  const usage = async () => (await store.detail())?.run.usage;
+  const nothing = { tokens: null, costUsd: null, unknown: 1 };
+  assert.deepEqual(await usage(), nothing);
+  writeFileSync(join(store.home, 'ledger.sqlite'), 'not a database');
+  assert.deepEqual(await usage(), nothing);
+  rmSync(join(store.home, 'ledger.sqlite'));
+  ledger(store.home, { s1: [[5, 10, 'mystery-1']] });
+  assert.deepEqual(await usage(), { tokens: 10, costUsd: null, unknown: 1 });
   await store.close();
 });
 
@@ -254,7 +308,6 @@ void test('no telemetry and no such Run answer empty; an agent status change tel
 });
 
 void test('a span that names its project on the resource, and a linked retry without Run facts, enrich list and detail alike', async () => {
-  main.setUsageSource((session) => (session === 's1' ? { tokens: 7, costUsd: 1 } : undefined));
   const steps = [started, planned, dispatched(4, 't1', 'builder'), reported(9, 't1', 'implemented')];
   const store = await over(steps, () => []);
   const bare = (attributes: Span['attributes'], extra: Partial<Span>) => span('', {}, { ...extra, attributes });
@@ -263,7 +316,8 @@ void test('a span that names its project on the resource, and a linked retry wit
     spans: [bare({ 'team.agent': 'claude' }, { traceId: 'trace-t1' }), bare({ 'team.session_id': 's1' }, { links: [{ traceId: 'trace-t1', spanId: '1' }] })],
   };
   assert.deepEqual(appendTelemetry(telemetryDbPath(process.env), batch), { ok: true });
-  const usage = { tokens: 7, costUsd: 1, unknown: 0 };
+  ledger(store.home, { s1: [[5, 500_000]] });
+  const usage = { tokens: 500_000, costUsd: 1, unknown: 0 };
   assert.deepEqual((await store.list()).runs[0]?.usage, usage);
   const detail = await store.detail();
   assert.deepEqual([detail?.run.usage, detail?.tickets[0]?.dispatches[0]?.agent], [usage, 'claude']);

@@ -4,18 +4,26 @@ import { join } from 'node:path';
 import type { OrcaWorkerApi } from 'orca/worker';
 import { configFile } from 'team-cli/adapters/config-file';
 import { readSqliteEvents } from 'team-cli/adapters/sqlite-store';
-import { readSpans, telemetryDbPath } from 'telemetry';
+import { ledgerHomePath, readSpans, sessionUsage, telemetryDbPath } from 'telemetry';
 import { projectsOf, runDetail, runList, type Project, type UsageOf } from './runs.ts';
 import './protocol.ts';
 
-// Empty until packages/telemetry can read a session's usage from the agent ledger.
-const unknownUsage: UsageOf = () => void 0;
-let usageOf = unknownUsage;
+const ns = (ms: number): bigint => BigInt(ms) * 1_000_000n;
 
-/** Tests stand in for the ledger. */
-export function setUsageSource(source: UsageOf): void {
-  usageOf = source;
-}
+/** A ledger that cannot be read leaves usage unknown: the Run's own facts stay on screen. */
+const usageOf: UsageOf = ({ agent, sessionId, fromMs, toMs }) => {
+  try {
+    const window = { ...(fromMs !== undefined && { fromNs: ns(fromMs) }), ...(toMs !== undefined && { toNs: ns(toMs) }) };
+    const usage = sessionUsage(ledgerHomePath(process.env), { agent, sessionId, ...window });
+    if (!usage) {
+      return void 0;
+    }
+    const { fresh, cacheRead, cacheWrite, output } = usage.tokens;
+    return { tokens: fresh + cacheRead + cacheWrite + output, costUsd: usage.costUsd ?? null };
+  } catch {
+    return void 0;
+  }
+};
 
 // Never filtered by team facts: a span may name its project on the resource, and a linked retry may name no Run.
 const spans = () => readSpans(telemetryDbPath(process.env));

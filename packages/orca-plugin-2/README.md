@@ -7,7 +7,7 @@ Shows the `team` CLI's Runs from the telemetry store (`packages/telemetry`, `$AG
 - `orca plugin shot packages/orca-plugin-2 --scenario recorded` pictures the charts over `src/fixtures.ts` (Orca's window hidden or minimized).
 - The panel asks again every 5 s while visible and when the worker posts `telemetry.changed` (on `agent.status.changed`).
 - The manifest runs `dist/worker.js`, committed, because an installed plugin has no `node_modules`. After changing `src/`, `packages/telemetry` or what is imported from `packages/cli`: `pnpm --dir packages/orca-plugin-2 bundle`.
-- Tokens and cost stay empty until a usage source replaces the one in `src/worker.ts`.
+- Tokens and cost are each dispatch's part of its session in the agent ledger (`$AGENT_LEDGER_HOME`, default `~/.agents/ledger`), which `packages/orca-plugin` keeps current. A dispatch has a session only once its worker ran `team submit`; without one, or without the ledger, they are unknown.
 
 ## Verify
 

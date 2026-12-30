@@ -1,13 +1,22 @@
 // Turns each project's Run events into Runs, Tickets and dispatch bars. Run facts are the events, read with the
 // CLI's own domain; spans (packages/telemetry's contract, its README) only add who ran a dispatch and in which session.
+// The session joins the dispatch to the ledger's usage.
 import { checkRoles, reviewedRole, type ProjectConfig } from 'team-cli/domain/config';
 import { field, type TeamEvent } from 'team-cli/domain/events';
 import { gateWaits, ticketHistory, ticketNo, untilClosed } from 'team-cli/domain/state';
 import type { Span } from 'telemetry';
 import type { Bar, Dispatch, Gate, ProjectTotals, RunDetail, RunKey, RunSummary, Ticket, Totals, Usage, UsageTotal } from './protocol.ts';
 
-/** A session's usage; undefined when unknown. */
-export type UsageOf = (sessionId: string, agent: string | null) => Usage | undefined;
+/** What one dispatch asks the ledger: its session, and its part of it (from `fromMs`, before `toMs`) when others used it too. */
+interface Spent {
+  agent: string;
+  sessionId: string;
+  fromMs?: number;
+  toMs?: number;
+}
+
+/** undefined when unknown. */
+export type UsageOf = (spent: Spent) => Usage | undefined;
 
 /** A checkout the telemetry store names, with what its `.team/` holds. */
 export interface Project {
@@ -18,8 +27,16 @@ export interface Project {
 
 type StoredSpan = Span & { resource?: Span['attributes'] };
 
-/** A dispatch and the session it ran in, which keeps one session from being counted twice. */
-type Work = Dispatch & { ticket: string; sessionId: string | null };
+type Work = Dispatch & { ticket: string };
+
+/** Who ran a dispatch and in which session, as far as the spans say. */
+interface Ran {
+  agent: string | null;
+  model: string | null;
+  sessionId: string | null;
+}
+
+type RanOf = (dispatched: TeamEvent) => Ran & { usage: Usage | null };
 
 const projectOf = (span: StoredSpan) => span.attributes['team.project'] ?? span.resource?.['team.project'];
 
@@ -61,37 +78,65 @@ function kindOf(config: ProjectConfig, role: string, round: number): Dispatch['k
   return round > 1 ? 'fix' : 'build';
 }
 
+const reportOf = (events: TeamEvent[], dispatched: TeamEvent): TeamEvent | undefined =>
+  events.find((other) => other.type === 'report.submitted' && field(other, 'orca_task_id') === field(dispatched, 'orca_task_id'));
+
+/**
+ * A session can serve several dispatches (a fix round sent to the same worker), in one Run or more: each gets what was
+ * spent from its own start until the session's next one, so nothing is counted twice. A session with one dispatch is asked
+ * for whole, which a ledger total without call times can still answer.
+ */
+function ranOf(events: TeamEvent[], spans: Span[], usageOf: UsageOf): RanOf {
+  const ran = new Map(
+    events
+      .filter((event) => event.type === 'task.dispatched')
+      .map((event): [TeamEvent, Ran] => {
+        const own = spansOf(spans, event, reportOf(events, event));
+        return [event, { agent: said(own, 'team.agent'), model: said(own, 'team.model'), sessionId: said(own, 'team.session_id') }];
+      }),
+  );
+  const starts = Map.groupBy(ran.keys(), (event) => ran.get(event)?.sessionId ?? null);
+  return (dispatched) => {
+    const who = ran.get(dispatched) ?? { agent: null, model: null, sessionId: null };
+    const { agent, sessionId } = who;
+    if (agent === null || sessionId === null) {
+      return { ...who, usage: null };
+    }
+    const shared = starts.get(sessionId) ?? [];
+    const at = shared.indexOf(dispatched);
+    const next = shared.at(at + 1);
+    const usage = usageOf({ agent, sessionId, ...(at > 0 && { fromMs: atMs(dispatched) }), ...(next && { toMs: atMs(next) }) });
+    return { ...who, usage: usage ?? null };
+  };
+}
+
 interface Source {
   config: ProjectConfig;
-  spans: Span[];
-  usageOf: UsageOf;
+  ran: RanOf;
   now: number;
 }
 
 /** Each runs until its own report or the Run's close: a later attempt does not stop an earlier worker. */
-function dispatches(events: TeamEvent[], closed: TeamEvent | undefined, { config, spans, usageOf, now }: Source): Work[] {
+function dispatches(events: TeamEvent[], closed: TeamEvent | undefined, { config, ran, now }: Source): Work[] {
   return events
     .filter((event) => event.type === 'task.dispatched')
     .map((event) => {
-      const report = events.find((other) => other.type === 'report.submitted' && field(other, 'orca_task_id') === field(event, 'orca_task_id'));
-      const own = spansOf(spans, event, report);
+      const report = reportOf(events, event);
       const role = field(event, 'role');
       const round = Number(event.data['round']);
-      const agent = said(own, 'team.agent');
-      const sessionId = said(own, 'team.session_id');
+      const { agent, model, usage } = ran(event);
       return {
         ...barOf(event, report ?? closed, now),
         ticket: ticketNo(field(event, 'ticket')),
-        sessionId,
         kind: kindOf(config, role, round),
         role,
         round,
         attempt: Number(event.data['attempt']),
         catalog: field(event, 'catalog') || null,
         agent,
-        model: said(own, 'team.model'),
+        model,
         verdict: report ? field(report, 'verdict') : null,
-        usage: (sessionId === null ? undefined : usageOf(sessionId, agent)) ?? null,
+        usage,
       };
     });
 }
@@ -102,12 +147,11 @@ const known = (values: (number | null | undefined)[]): number | null => {
   return found.length ? sum(found) : null;
 };
 
-/** A session two dispatches ran in is added once; every dispatch without its usage counts as unknown. */
+/** Every dispatch without its usage, or without its cost, counts as unknown. */
 function usageTotal(work: Work[]): UsageTotal {
-  const sessions = [...new Map(work.map((w, index) => [w.sessionId ?? index, w.usage])).values()];
   return {
-    tokens: known(sessions.map((usage) => usage?.tokens)),
-    costUsd: known(sessions.map((usage) => usage?.costUsd)),
+    tokens: known(work.map((w) => w.usage?.tokens)),
+    costUsd: known(work.map((w) => w.usage?.costUsd)),
     unknown: work.filter((w) => (w.usage?.costUsd ?? null) === null).length,
   };
 }
@@ -137,7 +181,7 @@ function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: So
     return {
       ticket: no,
       ...totals(own, round - 1),
-      dispatches: own.map(({ ticket: _ticket, sessionId: _session, ...dispatch }) => dispatch),
+      dispatches: own.map(({ ticket: _ticket, ...dispatch }) => dispatch),
     };
   });
   const gates = gateWaits(events).map(({ gate, opened, ended }) => ({ gate, ...barOf(opened, ended, now) }));
@@ -153,7 +197,8 @@ function toRun(path: string, started: TeamEvent, events: TeamEvent[], source: So
 }
 
 function runsOf({ path, config, events }: Project, spans: StoredSpan[], usageOf: UsageOf, now: number): Run[] {
-  const source = { config, spans: spans.filter((span) => projectOf(span) === path), usageOf, now };
+  const own = spans.filter((span) => projectOf(span) === path);
+  const source = { config, ran: ranOf(events, own, usageOf), now };
   return events
     .filter((event) => event.type === 'run.started')
     .map((started) => {

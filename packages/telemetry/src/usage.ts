@@ -48,15 +48,16 @@ function projected(path: string, { agent, sessionId }: SessionQuery): LedgerSpan
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'dashboard_sessions'").get()) {
       return [];
     }
-    const prefix = `${sessionId}:`;
+    // `sid` is the session's id. Choosing by it reads only this session's `data`; a subagent's `<id>:…` sorts below `<id>;`.
     const rows = db
       .prepare(
-        `WITH found AS (
-           SELECT version, data, json_extract(data, '$.id') AS id FROM dashboard_sessions WHERE json_extract(data, '$.agent') = ?
-         ), ours AS (SELECT * FROM found WHERE id = ? OR substr(id, 1, ?) = ?)
-         SELECT data FROM ours WHERE version = (SELECT max(version) FROM ours AS o WHERE o.id = ours.id)`,
+        `WITH ours AS (
+           SELECT version, sid, data FROM dashboard_sessions
+            WHERE (sid = ? OR (sid >= ? AND sid < ?)) AND json_extract(data, '$.agent') = ?
+         )
+         SELECT data FROM ours WHERE version = (SELECT max(version) FROM ours AS o WHERE o.sid = ours.sid)`,
       )
-      .all(agent, sessionId, prefix.length, prefix);
+      .all(sessionId, `${sessionId}:`, `${sessionId};`, agent);
     const sessions = rows.map((row) => (JSON.parse(String(row['data'])) as { spans?: LedgerSpan[] }).spans);
     return sessions.every((spans) => Array.isArray(spans)) ? sessions.flat() : undefined;
   } finally {
