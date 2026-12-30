@@ -147,19 +147,21 @@ function select(db, sql, values) {
   statement.setReadBigInts(true);
   return statement.all(...values);
 }
-function rows(db, table, time, filter) {
+function rows(db, table, time, filter, present) {
+  const sqlOf = (name) => attributeSql(name).replace("attributes", "t.attributes");
   const conditions = [
     [`t.${time} >= ?`, filter.fromNs],
     [`t.${time} < ?`, filter.toNs],
     // A caller's shared ReadFilter may carry a trace id; metric_points has no such column.
     ["t.trace_id = ?", table === "metric_points" ? void 0 : filter.traceId],
     ...Object.entries(FILTER_ATTRIBUTES).map(([key, name]) => [
-      `${attributeSql(name).replace("attributes", "t.attributes")} = ?`,
+      `${sqlOf(name)} = ?`,
       filter[key]
     ])
   ];
   const used = conditions.filter((condition) => condition[1] !== void 0);
-  const where = used.length ? `WHERE ${used.map(([sql]) => sql).join(" AND ")}` : "";
+  const all = [...used.map(([sql]) => sql), ...present === void 0 ? [] : [`${sqlOf(present)} IS NOT NULL`]];
+  const where = all.length ? `WHERE ${all.join(" AND ")}` : "";
   return select(
     db,
     `SELECT t.*, r.attributes AS resource FROM ${table} t JOIN resources r ON r.id = t.resource_id ${where} ORDER BY t.${time}, t.rowid`,
@@ -208,9 +210,9 @@ var readSpans = (path, filter = {}) => read(
     resource: json(row["resource"])
   }))
 );
-var readLogs = (path, filter = {}) => read(
+var readLogs = (path, filter = {}, present) => read(
   path,
-  (db) => rows(db, "logs", "time_ns", filter).map((row) => ({
+  (db) => rows(db, "logs", "time_ns", filter, present).map((row) => ({
     timeNs: row["time_ns"],
     severity: text(row["severity"]),
     body: text(row["body"]),
@@ -235,7 +237,7 @@ function eventProjects(path) {
   }
 }
 function readEvents(path, filter = {}) {
-  return readLogs(path, filter).filter(({ attributes: attributes2 }) => EVENT_SEQ in attributes2).map(({ attributes: attributes2, traceId }) => ({
+  return readLogs(path, filter, EVENT_SEQ).map(({ attributes: attributes2, traceId }) => ({
     ...traceId !== void 0 && { traceId },
     project: String(attributes2["team.project"]),
     seq: Number(attributes2[EVENT_SEQ]),
