@@ -5,10 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Monitor</title>
     <link rel="stylesheet" href="./monitor.css" />
+    <link rel="stylesheet" href="./components/live-runs.css" />
     <script type="module" src="./monitor.js"></script>
   </head>
   <body>
     <main>
+      <section id="live-runs" class="live-runs" aria-labelledby="live-title">
+        <div class="live-toolbar">
+          <h2 id="live-title">Đang chạy</h2>
+          <select aria-label="Chọn Run đang chạy" hidden></select>
+        </div>
+        <p class="live-status" role="status">Đang tải Run…</p>
+        <div class="live-tree"></div>
+      </section>
       <header id="filters"></header>
       <section class="usage" aria-labelledby="usage-title">
         <h1 id="usage-title">Token theo công việc</h1>

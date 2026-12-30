@@ -1,4 +1,5 @@
 import { mountDateRange, recentRange } from './components/date-range.js';
+import { mountLiveRuns } from './components/live-runs.js';
 import { renderTreemap } from './components/treemap.js';
 
 const treemap = document.querySelector('#treemap');
@@ -114,14 +115,23 @@ mountDateRange(document.querySelector('#filters'), range, (selected) => {
   void refresh({ changed: true });
 });
 new ResizeObserver(draw).observe(treemap);
+const refreshLive = mountLiveRuns(document.querySelector('#live-runs'), async (name, input) => {
+  if (!host) {
+    throw new Error('Orca chưa kết nối.');
+  }
+  const reply = await host.plugin.request(name, input);
+  return reply?.output ?? reply;
+});
 host?.plugin.on('telemetry.changed', () => {
   if (!document.hidden) {
     void refresh();
+    void refreshLive();
   }
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     void refresh();
+    void refreshLive();
   }
 });
 window.setInterval(() => {
@@ -129,4 +139,10 @@ window.setInterval(() => {
     void refresh();
   }
 }, 30_000);
+window.setInterval(() => {
+  if (!document.hidden) {
+    void refreshLive();
+  }
+}, 10_000);
+void refreshLive();
 void refresh();

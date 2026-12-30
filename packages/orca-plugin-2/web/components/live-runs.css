@@ -1,0 +1,169 @@
+.live-runs {
+  container-type: inline-size;
+  padding: clamp(12px, 2.5vw, 24px);
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  --branch-line: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+
+.live-toolbar,
+.live-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.live-toolbar h2 {
+  font-size: clamp(17px, 2.5vw, 23px);
+}
+
+.live-toolbar select {
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.live-toolbar select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.live-status {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.live-tree:not(:empty) {
+  margin-top: 14px;
+}
+
+.live-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+}
+
+.live-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.live-root {
+  width: min(100%, 340px);
+  border-color: var(--branch-line);
+}
+
+.live-root .live-card-title {
+  font-size: 14px;
+}
+
+.live-meta {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.live-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 11px;
+  background: var(--surface);
+  white-space: nowrap;
+}
+.live-badge.working {
+  background: var(--tile-blue);
+}
+.live-badge.reported {
+  background: var(--tile-green);
+}
+.live-badge.waiting {
+  background: var(--tile-clay);
+}
+
+.live-branches,
+.live-workers {
+  list-style: none;
+  padding: 12px 0 0 13px;
+  margin: 0 0 0 9px;
+  border-left: 1px solid var(--branch-line);
+  display: grid;
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.live-branch,
+.live-worker {
+  position: relative;
+  min-width: 0;
+}
+
+.live-branch::before,
+.live-worker::before {
+  content: '';
+  position: absolute;
+  width: 13px;
+  top: 17px;
+  left: -13px;
+  border-top: 1px solid var(--branch-line);
+}
+
+@container (min-width: 650px) {
+  .live-root {
+    margin-inline: auto;
+    position: relative;
+  }
+  .live-root:has(+ .live-branches)::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    height: 12px;
+    border-left: 1px solid var(--branch-line);
+  }
+  .live-branches {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(205px, 1fr);
+    overflow-x: auto;
+    padding: 0 0 6px;
+    margin: 12px 0 0;
+    border: 0;
+    gap: 0;
+  }
+  .live-branch {
+    padding: 12px 5px 0;
+  }
+  .live-branch::before {
+    left: 0;
+    right: 0;
+    width: auto;
+    top: 0;
+  }
+  .live-branch:first-child::before {
+    left: 50%;
+  }
+  .live-branch:last-child::before {
+    right: 50%;
+  }
+  .live-branch::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 0;
+    height: 12px;
+    border-left: 1px solid var(--branch-line);
+  }
+}
