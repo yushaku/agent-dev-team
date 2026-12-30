@@ -1,50 +1,35 @@
-// Reads the telemetry store and each project's event store on every request and answers the panel with chart-ready
-// data. Nothing is cached: the panel asks again every few seconds while visible, and when this worker says so.
-import { join } from 'node:path';
+// Reads the telemetry store on every request and answers the panel with chart-ready data. Nothing is cached: the
+// panel asks again every few seconds while visible, and when this worker says so.
 import type { OrcaWorkerApi } from 'orca/worker';
 import { configFile } from 'team-cli/adapters/config-file';
-import { readSqliteEvents } from 'team-cli/adapters/sqlite-store';
-import { ledgerHomePath, readSpans, sessionUsage, telemetryDbPath } from 'telemetry';
-import { projectsOf, runDetail, runList, type Project, type UsageOf } from './runs.ts';
+import type { Actor, EventType } from 'team-cli/domain/events';
+import { upcast } from 'team-cli/domain/upcast';
+import { readEvents, readSpans, telemetryDbPath } from 'telemetry';
+import { runDetail, runList, type Project } from './runs.ts';
 import './protocol.ts';
 
-const ns = (ms: number): bigint => BigInt(ms) * 1_000_000n;
-
-/** A ledger that cannot be read leaves usage unknown: the Run's own facts stay on screen. */
-const usageOf: UsageOf = ({ agent, sessionId, fromMs, toMs }) => {
-  try {
-    const window = { fromNs: ns(fromMs), ...(toMs !== undefined && { toNs: ns(toMs) }) };
-    const usage = sessionUsage(ledgerHomePath(process.env), { agent, sessionId, ...window });
-    if (!usage) {
-      return void 0;
-    }
-    const { fresh, cacheRead, cacheWrite, output } = usage.tokens;
-    return { tokens: fresh + cacheRead + cacheWrite + output, costUsd: usage.costUsd ?? null };
-  } catch {
-    return void 0;
-  }
-};
+type Exported = ReturnType<typeof readEvents>;
 
 // Never filtered by team facts: a span may name its project on the resource, and a linked retry may name no Run.
 const spans = () => readSpans(telemetryDbPath(process.env));
-const project = async (path: string): Promise<Project> => ({
+const project = async (path: string, events: Exported): Promise<Project> => ({
   path,
   config: await configFile.load(path),
-  events: readSqliteEvents(join(path, '.team', 'team.db')),
+  events: events.map(({ project: _project, type, actor, ...event }) => upcast({ ...event, type: type as EventType, actor: actor as Actor })),
 });
 
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('telemetry.runs', async () => {
-    const all = spans();
-    const paths = projectsOf(all);
+    const byProject = [...Map.groupBy(readEvents(telemetryDbPath(process.env)), (event) => event.project)];
     // One checkout that cannot be read leaves the others' Runs on screen.
-    const read = await Promise.allSettled(paths.map((path) => project(path)));
+    const read = await Promise.allSettled(byProject.map(([path, events]) => project(path, events)));
     const projects = read.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
-    const failed = read.flatMap((result, index) => (result.status === 'rejected' ? [{ project: paths[index], error: String(result.reason) }] : []));
-    return { ...runList(projects, all, usageOf, Date.now()), failed };
+    const failed = read.flatMap((result, index) => (result.status === 'rejected' ? [{ project: byProject[index][0], error: String(result.reason) }] : []));
+    return { ...runList(projects, spans(), Date.now()), failed };
   });
   orca.panels.handle('telemetry.run', async (key) => {
-    return runDetail(await project(key.project), key, spans(), usageOf, Date.now());
+    const events = readEvents(telemetryDbPath(process.env), { project: key.project });
+    return runDetail(await project(key.project, events), key, spans(), Date.now());
   });
   orca.events.on('agent.status.changed', () => {
     orca.panels.post('telemetry.changed', {});

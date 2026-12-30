@@ -92,23 +92,6 @@ export function openSqliteStore(path: string): EventStore {
   };
 }
 
-/** Every event of a store someone else owns, oldest first; opens it read-only, and no store yet holds none. */
-export function readSqliteEvents(path: string): TeamEvent[] {
-  if (!existsSync(path)) {
-    return [];
-  }
-  const db = new DatabaseSync(path, { readOnly: true });
-  try {
-    db.exec('PRAGMA busy_timeout = 10000');
-    return db
-      .prepare('SELECT * FROM event ORDER BY seq')
-      .all()
-      .map((row) => upcast(toEvent(row)));
-  } finally {
-    db.close();
-  }
-}
-
 function toEvent(row: Record<string, unknown>): TeamEvent {
   const traceId = row.trace_id;
   return {

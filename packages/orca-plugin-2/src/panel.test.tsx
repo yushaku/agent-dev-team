@@ -71,9 +71,9 @@ test('worker duration has a bar per dispatch, longest the full width', async () 
   const { view } = await open();
   assert.equal(width(view, 'time:02:builder:1:1'), '100%');
   assert.equal(width(view, 'time:01:builder:1:1'), '43%');
-  assert.ok(line(view, /^01 build r1 \(builder\), sonnet ?18m ?1\.2M tokens, \$1\.50$/));
-  assert.ok(line(view, /^02 build r1 \(builder\), sonnet ?42m, running ?unknown tokens, cost unknown$/));
-  assert.ok(line(view, /^02 build r1 attempt 2 \(builder\), sonnet ?14m, running ?90k tokens, cost unknown$/));
+  assert.ok(line(view, /^01 build r1 \(builder\), sonnet ?18m$/));
+  assert.ok(line(view, /^02 build r1 \(builder\), sonnet ?42m, running$/));
+  assert.ok(line(view, /^02 build r1 attempt 2 \(builder\), sonnet ?14m, running$/));
   done(view);
 });
 
@@ -86,10 +86,9 @@ test('fix rounds and attempts are shown per Ticket', async () => {
   done(view);
 });
 
-test('tokens and cost are shown per Ticket, Run and project, unknown never as zero', async () => {
+test('usage is one line saying it is not collected; no token or cost figure is shown', async () => {
   const { view } = await open();
-  assert.ok(line(view, /^01 ?1\.9M tokens, \$2\.40$/));
-  assert.ok(line(view, /^02 ?90k tokens, cost unknown, 2 dispatches not counted$/));
+  assert.ok(view.find({ text: /^Tokens and cost: usage is not collected yet\.$/ }));
   const facts = view.find({ label: 'Run totals' })?.props['items'] as { label: string; value: string }[];
   assert.deepEqual(
     facts.map(({ label, value }) => [label, value]),
@@ -97,15 +96,12 @@ test('tokens and cost are shown per Ticket, Run and project, unknown never as ze
       ['State', 'running'],
       ['Elapsed', '48m'],
       ['Worker time', '1h 29m'],
-      ['Tokens', '1.9M'],
-      ['Cost', '$2.40'],
-      ['Not fully counted', '2 dispatches'],
     ],
   );
   const rows = view.find({ label: 'Project totals' })?.props['rows'] as { cells: Record<string, unknown> }[];
   assert.deepEqual(
-    rows.map(({ cells }) => [cells['project'], cells['tokens'], cells['cost']]),
-    [['shop', '4.1M', '$5.10, 4 dispatches not counted']],
+    rows.map(({ cells }) => cells),
+    [{ project: 'shop', runs: 2, time: '3h 9m' }],
   );
   done(view);
 });

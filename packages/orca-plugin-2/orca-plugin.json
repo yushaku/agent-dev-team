@@ -3,7 +3,7 @@
   "id": "team-telemetry",
   "name": "Team telemetry",
   "version": "0.1.0",
-  "description": "Runs of the team CLI, read from the telemetry store: Ticket timelines, worker time, fix rounds, attempts, tokens and cost.",
+  "description": "Runs of the team CLI, read from the telemetry store: Ticket timelines, worker time, fix rounds and attempts.",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
   "pluginApi": 1,

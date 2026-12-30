@@ -7365,9 +7365,6 @@ var require_dist = __commonJS({
   }
 });
 
-// src/worker.ts
-import { join as join4 } from "node:path";
-
 // ../cli/adapters/config-file.ts
 var import_yaml = __toESM(require_dist(), 1);
 import { readFile } from "node:fs/promises";
@@ -7547,10 +7544,6 @@ function oneOf(value, key, allowed) {
   return found;
 }
 
-// ../cli/adapters/sqlite-store.ts
-import { existsSync, mkdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-
 // ../cli/domain/upcast.ts
 var upcasters = {};
 function upcast(event) {
@@ -7563,43 +7556,15 @@ function upcast(event) {
   return current;
 }
 
-// ../cli/adapters/sqlite-store.ts
-function readSqliteEvents(path) {
-  if (!existsSync(path)) {
-    return [];
-  }
-  const db = new DatabaseSync(path, { readOnly: true });
-  try {
-    db.exec("PRAGMA busy_timeout = 10000");
-    return db.prepare("SELECT * FROM event ORDER BY seq").all().map((row) => upcast(toEvent(row)));
-  } finally {
-    db.close();
-  }
-}
-function toEvent(row) {
-  const traceId = row.trace_id;
-  return {
-    seq: Number(row.seq),
-    feature: String(row.feature),
-    runId: String(row.run_id),
-    type: String(row.type),
-    v: Number(row.v),
-    actor: String(row.actor),
-    data: JSON.parse(String(row.data)),
-    at: String(row.at),
-    ...typeof row.idem_key === "string" ? { idemKey: row.idem_key } : {},
-    ...typeof traceId === "string" ? { traceId } : {}
-  };
-}
-
 // ../telemetry/src/read.ts
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync } from "node:fs";
 
 // ../telemetry/src/schema.ts
-import { mkdirSync as mkdirSync2 } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 var FILTER_ATTRIBUTES = { project: "team.project", feature: "team.feature", runId: "team.run_id", ticket: "team.ticket" };
+var EVENT_SEQ = "team.event.seq";
 var attributeSql = (name) => `json_extract(attributes, '$."${name}"')`;
 var MIGRATIONS = [
   `
@@ -7647,18 +7612,18 @@ var BUSY_MS = 2e3;
 var contended = (error) => [5, 6].includes(error.errcode % 256);
 var userVersion = (db) => Number(db.prepare("PRAGMA user_version").get()?.["user_version"]);
 function migrate(db, migrations = MIGRATIONS) {
-  const known2 = (version) => {
+  const known = (version) => {
     if (version > migrations.length) {
       throw new Error(`telemetry database is version ${String(version)}, newer than this release's ${String(migrations.length)}; update it`);
     }
     return version;
   };
-  if (known2(userVersion(db)) === migrations.length) {
+  if (known(userVersion(db)) === migrations.length) {
     return;
   }
   db.exec("BEGIN IMMEDIATE");
   try {
-    for (const migration of migrations.slice(known2(userVersion(db)))) {
+    for (const migration of migrations.slice(known(userVersion(db)))) {
       db.exec(migration);
     }
     db.exec(`PRAGMA user_version = ${String(migrations.length)}; COMMIT`);
@@ -7682,8 +7647,8 @@ function useWal(db) {
   }
 }
 function openDatabase(path) {
-  mkdirSync2(dirname(path), { recursive: true });
-  const db = new DatabaseSync2(path);
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
   try {
     db.exec(`PRAGMA busy_timeout = ${String(BUSY_MS)}`);
     if (userVersion(db) <= MIGRATIONS.length) {
@@ -7726,7 +7691,7 @@ function rows(db, table, time, filter) {
   );
 }
 function read(path, query) {
-  if (!existsSync2(path)) {
+  if (!existsSync(path)) {
     return [];
   }
   const db = openDatabase(path);
@@ -7736,6 +7701,10 @@ function read(path, query) {
     db.close();
   }
 }
+var traceOf = (row) => ({
+  ...row["trace_id"] === null ? {} : { traceId: text2(row["trace_id"]) },
+  ...row["span_id"] === null ? {} : { spanId: text2(row["span_id"]) }
+});
 var spanEvents = (db, row) => select(db, "SELECT * FROM span_events WHERE trace_id = ? AND span_id = ? ORDER BY time_ns, rowid", [text2(row["trace_id"]), text2(row["span_id"])]).map(
   (event) => ({
     timeNs: event["time_ns"],
@@ -7763,156 +7732,38 @@ var readSpans = (path, filter = {}) => read(
     resource: json(row["resource"])
   }))
 );
+var readLogs = (path, filter = {}) => read(
+  path,
+  (db) => rows(db, "logs", "time_ns", filter).map((row) => ({
+    timeNs: row["time_ns"],
+    severity: text2(row["severity"]),
+    body: text2(row["body"]),
+    attributes: attributes(row),
+    ...traceOf(row),
+    resource: json(row["resource"])
+  }))
+);
+
+// ../telemetry/src/events.ts
+function readEvents(path, filter = {}) {
+  return readLogs(path, filter).filter(({ attributes: attributes2 }) => EVENT_SEQ in attributes2).map(({ attributes: attributes2, traceId }) => ({
+    ...traceId !== void 0 && { traceId },
+    project: String(attributes2["team.project"]),
+    seq: Number(attributes2[EVENT_SEQ]),
+    feature: String(attributes2["team.feature"]),
+    runId: String(attributes2["team.run_id"]),
+    type: String(attributes2["team.event.type"]),
+    v: Number(attributes2["team.event.v"]),
+    actor: String(attributes2["team.event.actor"]),
+    data: JSON.parse(String(attributes2["team.event.data"])),
+    at: String(attributes2["team.event.at"])
+  })).sort((a, b) => a.project.localeCompare(b.project) || a.seq - b.seq);
+}
 
 // ../telemetry/src/location.ts
 import { homedir } from "node:os";
 import { join as join2 } from "node:path";
 var telemetryDbPath = (env) => join2(env["AGENT_TELEMETRY_HOME"] || join2(env["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
-var ledgerHomePath = (env) => env["AGENT_LEDGER_HOME"] || join2(env["HOME"] || homedir(), ".agents", "ledger");
-
-// ../telemetry/src/prices.ts
-var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
-var OPENAI = { source: "https://developers.openai.com/api/docs/pricing", readOn: "2026-12-30" };
-var price = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
-var claude = (tokens) => ({ ...tokens, ...ANTHROPIC, cacheWriteVaries: true });
-var openai = (tokens, long) => ({ ...tokens, ...OPENAI, long: { ...long, overInputTokens: 272e3 } });
-var fable52 = claude(price(8, 40, 0.2, 10));
-var fable5 = claude(price(10, 50, 1, 12.5));
-var fable51 = claude(price(10, 50, 0.25, 12.5));
-var opus55 = claude(price(4, 20, 0.2, 5));
-var opus45 = claude(price(5, 25, 0.5, 6.25));
-var opus4 = claude(price(15, 75, 1.5, 18.75));
-var sonnet55 = claude(price(2, 10, 0.1, 2.5));
-var sonnet4 = claude(price(3, 15, 0.3, 3.75));
-var PRICES = new Map(
-  Object.entries({
-    "claude-fable-5-2": fable52,
-    "claude-fable-5-1": fable51,
-    "claude-fable-5": fable5,
-    "claude-mythos-5-2": fable52,
-    "claude-mythos-5-1": fable51,
-    "claude-mythos-5": fable5,
-    "claude-opus-5-6": opus55,
-    "claude-opus-5-5": opus55,
-    "claude-opus-5": opus45,
-    "claude-opus-4-8": opus45,
-    "claude-opus-4-7": opus45,
-    "claude-opus-4-6": opus45,
-    "claude-opus-4-5": opus45,
-    "claude-opus-4-1": opus4,
-    "claude-opus-4": opus4,
-    "claude-sonnet-5-6": sonnet55,
-    "claude-sonnet-5-5": sonnet55,
-    "claude-sonnet-4-6": sonnet4,
-    "claude-sonnet-4-5": sonnet4,
-    "claude-sonnet-4": sonnet4,
-    "claude-haiku-5-5": { ...claude(price(0.1, 0.5, 0.01, 0.125)), long: { ...price(0.5, 2.5, 0.05, 0.625), overInputTokens: 1e5 } },
-    "claude-haiku-4-5": claude(price(1, 5, 0.1, 1.25)),
-    "gpt-6.3-astra": openai(price(8, 40, 0.4, 10), price(16, 60, 0.8, 20)),
-    "gpt-6.2-sol": openai(price(2, 10, 0.1, 2.5), price(4, 15, 0.2, 5)),
-    "gpt-6.1-terra": openai(price(1, 5, 0.05, 1.25), price(2, 7.5, 0.1, 2.5)),
-    "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
-  })
-);
-var SNAPSHOTS = /* @__PURE__ */ new Map([
-  ["claude-opus-4-5-20251101", "claude-opus-4-5"],
-  ["claude-opus-4-1-20250805", "claude-opus-4-1"],
-  ["claude-opus-4-20250514", "claude-opus-4"],
-  ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5"],
-  ["claude-sonnet-4-20250514", "claude-sonnet-4"],
-  ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]
-]);
-var PROVIDERS = /* @__PURE__ */ new Map([
-  ["anthropic", "claude-"],
-  ["openai", "gpt-"],
-  ["openai-codex", "gpt-"]
-]);
-function priceOf(model) {
-  const slash = model.indexOf("/");
-  const id = model.slice(slash + 1).replace(/\[1m\]$/, "");
-  const family = slash === -1 ? "" : PROVIDERS.get(model.slice(0, slash));
-  return family !== void 0 && id.startsWith(family) ? PRICES.get(SNAPSHOTS.get(id) ?? id) : void 0;
-}
-
-// ../telemetry/src/usage.ts
-import { existsSync as existsSync3 } from "node:fs";
-import { join as join3 } from "node:path";
-import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
-function projected(path, { agent, sessionId }) {
-  const db = new DatabaseSync3(path, { readOnly: true, timeout: 2e3 });
-  try {
-    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'dashboard_sessions'").get()) {
-      return [];
-    }
-    const rows2 = db.prepare(
-      `WITH ours AS (
-           SELECT version, sid, data FROM dashboard_sessions
-            WHERE (sid = ? OR (sid >= ? AND sid < ?)) AND json_extract(data, '$.agent') = ?
-         )
-         SELECT data FROM ours WHERE version = (SELECT max(version) FROM ours AS o WHERE o.sid = ours.sid)`
-    ).all(sessionId, `${sessionId}:`, `${sessionId};`, agent);
-    const sessions = rows2.map((row) => JSON.parse(String(row["data"])).spans);
-    return sessions.every((spans2) => Array.isArray(spans2)) ? sessions.flat() : void 0;
-  } finally {
-    db.close();
-  }
-}
-function unique(spans2) {
-  const seen = /* @__PURE__ */ new Set();
-  return spans2.filter(({ key }) => {
-    const repeated = key !== null && seen.has(key);
-    if (key !== null) {
-      seen.add(key);
-    }
-    return !repeated;
-  });
-}
-function windowed(spans2, { fromNs, toNs }) {
-  if (fromNs === void 0 && toNs === void 0) {
-    return spans2;
-  }
-  if (spans2.some((span) => span.kind !== "call" || span.ts === null)) {
-    return void 0;
-  }
-  return spans2.filter((span) => {
-    const at = BigInt(Math.round(Number(span.ts) * 1e6)) * 1000n;
-    return (fromNs === void 0 || at >= fromNs) && (toNs === void 0 || at < toNs);
-  });
-}
-function priced({ model, tokens, kind }) {
-  const price2 = priceOf(model);
-  if (!price2 || price2.cacheWriteVaries && tokens.cacheWrite) {
-    return void 0;
-  }
-  const input = tokens.fresh + tokens.cacheRead + tokens.cacheWrite;
-  if (price2.long && kind !== "call" && input > price2.long.overInputTokens) {
-    return void 0;
-  }
-  const rate = price2.long && input > price2.long.overInputTokens ? price2.long : price2;
-  return tokens.fresh * rate.input + tokens.cacheRead * rate.cacheRead + tokens.cacheWrite * rate.cacheWrite + tokens.output * rate.output;
-}
-function total(spans2) {
-  const tokens = { fresh: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 };
-  const unpriced = /* @__PURE__ */ new Set();
-  let cost = 0;
-  for (const span of spans2) {
-    for (const name of Object.keys(tokens)) {
-      tokens[name] += span.tokens[name];
-    }
-    const spent = priced(span);
-    if (spent === void 0) {
-      unpriced.add(span.model);
-    }
-    cost = spent === void 0 || cost === void 0 ? void 0 : cost + spent;
-  }
-  return { tokens, costUsd: cost === void 0 ? void 0 : cost / 1e6, unpricedModels: [...unpriced] };
-}
-function sessionUsage(ledgerHome, query) {
-  const path = join3(ledgerHome, "ledger.sqlite");
-  const found = existsSync3(path) ? projected(path, query) : void 0;
-  const spans2 = found && windowed(unique(found), query);
-  return spans2?.length ? total(spans2) : void 0;
-}
 
 // ../cli/domain/state.ts
 var dispatchedType = "task.dispatched";
@@ -8029,11 +7880,11 @@ function dispatched(tickets, event) {
   const no = ticketNo(field(event, "ticket"));
   const ticket = {
     // `team dispatch` refuses a ticket outside the plan; a recorded one still shows.
-    ...tickets.find((known2) => known2.no === no) ?? { no, blockedBy: [], checks: {} },
+    ...tickets.find((known) => known.no === no) ?? { no, blockedBy: [], checks: {} },
     round: event.data.round,
     taskOut: { id: field(event, "orca_task_id"), role: field(event, "role") }
   };
-  return inOrder([...tickets.filter((known2) => known2.no !== no), ticket]);
+  return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
 }
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
@@ -8057,7 +7908,7 @@ function withReport(facts, event) {
   };
   return {
     ...facts,
-    tickets: facts.tickets.map((known2) => known2 === ticket ? after : known2),
+    tickets: facts.tickets.map((known) => known === ticket ? after : known),
     reports: [...facts.reports, { ...report, seq: event.seq, ticket: ticket.no, path: field(event, "report_path"), commit: field(event, "commit") }]
   };
 }
@@ -8067,7 +7918,6 @@ var asksChanges = ({ checks }) => Object.values(checks).includes(changesRequeste
 
 // src/runs.ts
 var projectOf = (span) => span.attributes["team.project"] ?? span.resource?.["team.project"];
-var projectsOf = (spans2) => [...new Set(spans2.map((span) => projectOf(span)).filter((path) => typeof path === "string"))];
 var atMs = (event) => Date.parse(event.at);
 var barOf = (start, end, now) => ({
   startMs: atMs(start),
@@ -8097,35 +7947,13 @@ function kindOf(config, role, round) {
   return round > 1 ? "fix" : "build";
 }
 var reportOf = (events, dispatched2) => events.find((other) => other.type === "report.submitted" && field(other, "orca_task_id") === field(dispatched2, "orca_task_id"));
-function ranOf(events, spans2, usageOf2) {
-  const ran = new Map(
-    events.filter((event) => event.type === "task.dispatched").map((event) => {
-      const own = spansOf(spans2, event, reportOf(events, event));
-      return [event, { agent: said(own, "team.agent"), model: said(own, "team.model"), sessionId: said(own, "team.session_id") }];
-    })
-  );
-  const sessionOf = (event) => JSON.stringify([ran.get(event)?.agent, ran.get(event)?.sessionId]);
-  const starts = Map.groupBy(ran.keys(), sessionOf);
-  return (dispatched2, endMs) => {
-    const who = ran.get(dispatched2) ?? { agent: null, model: null, sessionId: null };
-    const { agent, sessionId } = who;
-    if (agent === null || sessionId === null) {
-      return { ...who, usage: null };
-    }
-    const shared = starts.get(sessionOf(dispatched2)) ?? [];
-    const next = shared.at(shared.indexOf(dispatched2) + 1);
-    const toMs = Math.min(endMs ?? Infinity, next ? atMs(next) : Infinity);
-    const usage = usageOf2({ agent, sessionId, fromMs: atMs(dispatched2), ...toMs !== Infinity && { toMs } });
-    return { ...who, usage: usage ?? null };
-  };
-}
-function dispatches(events, closed, { config, ran, now }) {
+function dispatches(events, closed, { config, spans: spans2, now }) {
   return events.filter((event) => event.type === "task.dispatched").map((event) => {
     const report = reportOf(events, event);
     const end = report ?? closed;
     const role = field(event, "role");
     const round = Number(event.data["round"]);
-    const { agent, model, usage } = ran(event, end && atMs(end));
+    const own = spansOf(spans2, event, report);
     return {
       ...barOf(event, end, now),
       ticket: ticketNo(field(event, "ticket")),
@@ -8134,30 +7962,17 @@ function dispatches(events, closed, { config, ran, now }) {
       round,
       attempt: Number(event.data["attempt"]),
       catalog: field(event, "catalog") || null,
-      agent,
-      model,
-      verdict: report ? field(report, "verdict") : null,
-      usage
+      agent: said(own, "team.agent"),
+      model: said(own, "team.model"),
+      verdict: report ? field(report, "verdict") : null
     };
   });
 }
-var sum = (values) => values.reduce((total2, value) => total2 + value, 0);
-var known = (values) => {
-  const found = values.filter((value) => typeof value === "number");
-  return found.length ? sum(found) : null;
-};
-function usageTotal(work) {
-  return {
-    tokens: known(work.map((w) => w.usage?.tokens)),
-    costUsd: known(work.map((w) => w.usage?.costUsd)),
-    unknown: work.filter((w) => (w.usage?.costUsd ?? null) === null).length
-  };
-}
+var sum = (values) => values.reduce((total, value) => total + value, 0);
 var totals = (work, fixRounds) => ({
   workerMs: sum(work.map((w) => w.endMs - w.startMs)),
   fixRounds,
-  attempts: work.length,
-  usage: usageTotal(work)
+  attempts: work.length
 });
 function toRun(path, started, events, source) {
   const { config, now } = source;
@@ -8181,18 +7996,17 @@ function toRun(path, started, events, source) {
     ...totals(work, sum(tickets.map((ticket) => ticket.fixRounds))),
     tickets: tickets.length
   };
-  return { summary, work, tickets, gates };
+  return { summary, tickets, gates };
 }
-function runsOf({ path, config, events }, spans2, usageOf2, now) {
-  const own = spans2.filter((span) => projectOf(span) === path);
-  const source = { config, ran: ranOf(events, own, usageOf2), now };
+function runsOf({ path, config, events }, spans2, now) {
+  const source = { config, spans: spans2.filter((span) => projectOf(span) === path), now };
   return events.filter((event) => event.type === "run.started").map((started) => {
-    const own2 = [...untilClosed(events.filter((event) => event.feature === started.feature && event.runId === started.runId))];
-    return toRun(path, started, own2, source);
+    const own = [...untilClosed(events.filter((event) => event.feature === started.feature && event.runId === started.runId))];
+    return toRun(path, started, own, source);
   });
 }
-function runList(projects, spans2, usageOf2, now) {
-  const found = projects.map((project2) => ({ path: project2.path, runs: runsOf(project2, spans2, usageOf2, now) })).filter(({ runs }) => runs.length > 0);
+function runList(projects, spans2, now) {
+  const found = projects.map((project2) => ({ path: project2.path, runs: runsOf(project2, spans2, now) })).filter(({ runs }) => runs.length > 0);
   return {
     runs: found.flatMap(({ runs }) => runs.map((run) => run.summary)).sort((a, b) => b.startMs - a.startMs).slice(0, 100),
     projects: found.map(({ path, runs }) => {
@@ -8203,49 +8017,34 @@ function runList(projects, spans2, usageOf2, now) {
         workerMs: sum(each.map((run) => run.workerMs)),
         // Ticket numbers repeat from Run to Run, so fix rounds add up per Run.
         fixRounds: sum(each.map((run) => run.fixRounds)),
-        attempts: sum(each.map((run) => run.attempts)),
-        usage: usageTotal(runs.flatMap((run) => run.work))
+        attempts: sum(each.map((run) => run.attempts))
       };
     })
   };
 }
-function runDetail(project2, key, spans2, usageOf2, now) {
-  const run = runsOf(project2, spans2, usageOf2, now).find(({ summary }) => summary.feature === key.feature && summary.runId === key.runId);
+function runDetail(project2, key, spans2, now) {
+  const run = runsOf(project2, spans2, now).find(({ summary }) => summary.feature === key.feature && summary.runId === key.runId);
   return run ? { run: run.summary, tickets: run.tickets, gates: run.gates } : null;
 }
 
 // src/worker.ts
-var ns = (ms) => BigInt(ms) * 1000000n;
-var usageOf = ({ agent, sessionId, fromMs, toMs }) => {
-  try {
-    const window = { fromNs: ns(fromMs), ...toMs !== void 0 && { toNs: ns(toMs) } };
-    const usage = sessionUsage(ledgerHomePath(process.env), { agent, sessionId, ...window });
-    if (!usage) {
-      return void 0;
-    }
-    const { fresh, cacheRead, cacheWrite, output } = usage.tokens;
-    return { tokens: fresh + cacheRead + cacheWrite + output, costUsd: usage.costUsd ?? null };
-  } catch {
-    return void 0;
-  }
-};
 var spans = () => readSpans(telemetryDbPath(process.env));
-var project = async (path) => ({
+var project = async (path, events) => ({
   path,
   config: await configFile.load(path),
-  events: readSqliteEvents(join4(path, ".team", "team.db"))
+  events: events.map(({ project: _project, type, actor, ...event }) => upcast({ ...event, type, actor }))
 });
 function activate(orca) {
   orca.panels.handle("telemetry.runs", async () => {
-    const all = spans();
-    const paths = projectsOf(all);
-    const read2 = await Promise.allSettled(paths.map((path) => project(path)));
+    const byProject = [...Map.groupBy(readEvents(telemetryDbPath(process.env)), (event) => event.project)];
+    const read2 = await Promise.allSettled(byProject.map(([path, events]) => project(path, events)));
     const projects = read2.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-    const failed = read2.flatMap((result, index) => result.status === "rejected" ? [{ project: paths[index], error: String(result.reason) }] : []);
-    return { ...runList(projects, all, usageOf, Date.now()), failed };
+    const failed = read2.flatMap((result, index) => result.status === "rejected" ? [{ project: byProject[index][0], error: String(result.reason) }] : []);
+    return { ...runList(projects, spans(), Date.now()), failed };
   });
   orca.panels.handle("telemetry.run", async (key) => {
-    return runDetail(await project(key.project), key, spans(), usageOf, Date.now());
+    const events = readEvents(telemetryDbPath(process.env), { project: key.project });
+    return runDetail(await project(key.project, events), key, spans(), Date.now());
   });
   orca.events.on("agent.status.changed", () => {
     orca.panels.post("telemetry.changed", {});

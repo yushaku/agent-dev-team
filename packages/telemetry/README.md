@@ -5,8 +5,6 @@ The SQLite store the `team` CLI writes and the Orca plugin reads, one file per m
 - `appendTelemetry(path, batch)` writes a whole batch or nothing and returns the error: telemetry never fails a command.
 - `readSpans`, `readLogs`, `readMetricPoints` take a time range and the team facts; they throw on a database they cannot read.
 - `exportEvents`, `exportedSeq(path, project)`, `readEvents(path, { project?, feature?, runId? })` carry the `team` CLI's events (below).
-- `sessionUsage(ledgerHome, { agent, sessionId, fromNs?, toNs? })` is a session's tokens and cost (subagents included) from the agent history ledger (`ledgerHomePath(env)`); undefined is unknown. Pass the dispatch's window when one session served several. It reads what the dashboard's query worker has projected, so it is unknown or stale while none runs. The ledger does not say how long a Claude cache write lives, so the cost of usage with one is unknown.
-- `priceOf(model)` is the price table (`src/prices.ts`); undefined is unknown, never zero. It takes a bare id, a listed dated snapshot, or `anthropic/`, `openai/`, `openai-codex/` in front of that vendor's id.
 
 Times are `bigint` nanoseconds since the Unix epoch (`BigInt(Date.now()) * 1_000_000n`); they are not JSON-serializable.
 
@@ -48,7 +46,7 @@ On every span, log and metric point, each one that is known. Reads can filter on
 | `team.warning` | string[] | the warning messages |
 | `team.task_id` | string | Orca Task |
 | `team.dispatch_id` | string | Orca Dispatch |
-| `team.session_id` | string | the worker's provider session id, which joins usage from the plugin's ledger; on `team submit` |
+| `team.session_id` | string | the worker's provider session id, on `team submit`; nothing reads it yet (usage is not collected) |
 | `team.fix` | string | on a log: how to get past the refusal, warning or error |
 | `team.command` | string | on `team.command.duration_ms`: the command, e.g. `gate open` |
 
@@ -56,7 +54,7 @@ Span name: `team <command>`, the root of the command's trace; its children are `
 
 ## Events
 
-Each event of a project's `.team/team.db` is one log record: body the event type, severity `info`, `time_ns` its `at`, `trace_id` that of the command that recorded it (when it had one), resource `service.name` and `team.project`. A command exports what it recorded and whatever of the store is above `exportedSeq`, so a failed write is caught up by the next one. (`team.project`, `team.event.seq`) is unique. The inbox's events are under the team repo's `team.project`; an event of no Run has `team.run_id` `-`.
+Each event in a project's event store is one log record: body the event type, severity `info`, `time_ns` its `at`, `trace_id` that of the command that recorded it (when it had one), resource `service.name` and `team.project`. A command exports what it recorded and whatever of the store is above `exportedSeq`, so a failed write is caught up by the next one. (`team.project`, `team.event.seq`) is unique. The inbox's events are under the team repo's `team.project`; an event of no Run has `team.run_id` `-`.
 
 | Attribute | Type | Value |
 |---|---|---|
