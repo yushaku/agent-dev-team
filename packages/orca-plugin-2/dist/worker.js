@@ -7366,7 +7366,7 @@ var require_dist = __commonJS({
 });
 
 // src/worker.ts
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // ../cli/adapters/config-file.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -7596,6 +7596,7 @@ function toEvent(row) {
 import { homedir } from "node:os";
 import { join as join2 } from "node:path";
 var telemetryDbPath = (env) => join2(env["AGENT_TELEMETRY_HOME"] || join2(env["HOME"] || homedir(), ".agents", "telemetry"), "telemetry.db");
+var ledgerHomePath = (env) => env["AGENT_LEDGER_HOME"] || join2(env["HOME"] || homedir(), ".agents", "ledger");
 
 // ../telemetry/src/prices.ts
 var ANTHROPIC = { source: "https://platform.claude.com/docs/en/about-claude/pricing", readOn: "2026-12-30" };
@@ -7641,6 +7642,25 @@ var PRICES = new Map(
     "gpt-6-luna": openai(price(0.1, 0.5, 0.01, 0.125), price(0.2, 0.75, 0.02, 0.25))
   })
 );
+var SNAPSHOTS = /* @__PURE__ */ new Map([
+  ["claude-opus-4-5-20251101", "claude-opus-4-5"],
+  ["claude-opus-4-1-20250805", "claude-opus-4-1"],
+  ["claude-opus-4-20250514", "claude-opus-4"],
+  ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5"],
+  ["claude-sonnet-4-20250514", "claude-sonnet-4"],
+  ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]
+]);
+var PROVIDERS = /* @__PURE__ */ new Map([
+  ["anthropic", "claude-"],
+  ["openai", "gpt-"],
+  ["openai-codex", "gpt-"]
+]);
+function priceOf(model) {
+  const slash = model.indexOf("/");
+  const id = model.slice(slash + 1).replace(/\[1m\]$/, "");
+  const family = slash === -1 ? "" : PROVIDERS.get(model.slice(0, slash));
+  return family !== void 0 && id.startsWith(family) ? PRICES.get(SNAPSHOTS.get(id) ?? id) : void 0;
+}
 
 // ../telemetry/src/read.ts
 import { existsSync as existsSync2 } from "node:fs";
@@ -7811,7 +7831,84 @@ var readSpans = (path, filter = {}) => read(
 );
 
 // ../telemetry/src/usage.ts
+import { existsSync as existsSync3 } from "node:fs";
+import { join as join3 } from "node:path";
 import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
+function projected(path, { agent, sessionId }) {
+  const db = new DatabaseSync3(path, { readOnly: true, timeout: 2e3 });
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'dashboard_sessions'").get()) {
+      return [];
+    }
+    const rows2 = db.prepare(
+      `WITH ours AS (
+           SELECT version, sid, data FROM dashboard_sessions
+            WHERE (sid = ? OR (sid >= ? AND sid < ?)) AND json_extract(data, '$.agent') = ?
+         )
+         SELECT data FROM ours WHERE version = (SELECT max(version) FROM ours AS o WHERE o.sid = ours.sid)`
+    ).all(sessionId, `${sessionId}:`, `${sessionId};`, agent);
+    const sessions = rows2.map((row) => JSON.parse(String(row["data"])).spans);
+    return sessions.every((spans2) => Array.isArray(spans2)) ? sessions.flat() : void 0;
+  } finally {
+    db.close();
+  }
+}
+function unique(spans2) {
+  const seen = /* @__PURE__ */ new Set();
+  return spans2.filter(({ key }) => {
+    const repeated = key !== null && seen.has(key);
+    if (key !== null) {
+      seen.add(key);
+    }
+    return !repeated;
+  });
+}
+function windowed(spans2, { fromNs, toNs }) {
+  if (fromNs === void 0 && toNs === void 0) {
+    return spans2;
+  }
+  if (spans2.some((span) => span.kind !== "call" || span.ts === null)) {
+    return void 0;
+  }
+  return spans2.filter((span) => {
+    const at = BigInt(Math.round(Number(span.ts) * 1e6)) * 1000n;
+    return (fromNs === void 0 || at >= fromNs) && (toNs === void 0 || at < toNs);
+  });
+}
+function priced({ model, tokens, kind }) {
+  const price2 = priceOf(model);
+  if (!price2 || price2.cacheWriteVaries && tokens.cacheWrite) {
+    return void 0;
+  }
+  const input = tokens.fresh + tokens.cacheRead + tokens.cacheWrite;
+  if (price2.long && kind !== "call" && input > price2.long.overInputTokens) {
+    return void 0;
+  }
+  const rate = price2.long && input > price2.long.overInputTokens ? price2.long : price2;
+  return tokens.fresh * rate.input + tokens.cacheRead * rate.cacheRead + tokens.cacheWrite * rate.cacheWrite + tokens.output * rate.output;
+}
+function total(spans2) {
+  const tokens = { fresh: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 };
+  const unpriced = /* @__PURE__ */ new Set();
+  let cost = 0;
+  for (const span of spans2) {
+    for (const name of Object.keys(tokens)) {
+      tokens[name] += span.tokens[name];
+    }
+    const spent = priced(span);
+    if (spent === void 0) {
+      unpriced.add(span.model);
+    }
+    cost = spent === void 0 || cost === void 0 ? void 0 : cost + spent;
+  }
+  return { tokens, costUsd: cost === void 0 ? void 0 : cost / 1e6, unpricedModels: [...unpriced] };
+}
+function sessionUsage(ledgerHome, query) {
+  const path = join3(ledgerHome, "ledger.sqlite");
+  const found = existsSync3(path) ? projected(path, query) : void 0;
+  const spans2 = found && windowed(unique(found), query);
+  return spans2?.length ? total(spans2) : void 0;
+}
 
 // ../cli/domain/state.ts
 var dispatchedType = "task.dispatched";
@@ -7995,40 +8092,60 @@ function kindOf(config, role, round) {
   }
   return round > 1 ? "fix" : "build";
 }
-function dispatches(events, closed, { config, spans: spans2, usageOf: usageOf2, now }) {
+var reportOf = (events, dispatched2) => events.find((other) => other.type === "report.submitted" && field(other, "orca_task_id") === field(dispatched2, "orca_task_id"));
+function ranOf(events, spans2, usageOf2) {
+  const ran = new Map(
+    events.filter((event) => event.type === "task.dispatched").map((event) => {
+      const own = spansOf(spans2, event, reportOf(events, event));
+      return [event, { agent: said(own, "team.agent"), model: said(own, "team.model"), sessionId: said(own, "team.session_id") }];
+    })
+  );
+  const sessionOf = (event) => JSON.stringify([ran.get(event)?.agent, ran.get(event)?.sessionId]);
+  const starts = Map.groupBy(ran.keys(), sessionOf);
+  return (dispatched2, endMs) => {
+    const who = ran.get(dispatched2) ?? { agent: null, model: null, sessionId: null };
+    const { agent, sessionId } = who;
+    if (agent === null || sessionId === null) {
+      return { ...who, usage: null };
+    }
+    const shared = starts.get(sessionOf(dispatched2)) ?? [];
+    const next = shared.at(shared.indexOf(dispatched2) + 1);
+    const toMs = Math.min(endMs ?? Infinity, next ? atMs(next) : Infinity);
+    const usage = usageOf2({ agent, sessionId, fromMs: atMs(dispatched2), ...toMs !== Infinity && { toMs } });
+    return { ...who, usage: usage ?? null };
+  };
+}
+function dispatches(events, closed, { config, ran, now }) {
   return events.filter((event) => event.type === "task.dispatched").map((event) => {
-    const report = events.find((other) => other.type === "report.submitted" && field(other, "orca_task_id") === field(event, "orca_task_id"));
-    const own = spansOf(spans2, event, report);
+    const report = reportOf(events, event);
+    const end = report ?? closed;
     const role = field(event, "role");
     const round = Number(event.data["round"]);
-    const agent = said(own, "team.agent");
-    const sessionId = said(own, "team.session_id");
+    const { agent, model, usage } = ran(event, end && atMs(end));
     return {
-      ...barOf(event, report ?? closed, now),
+      ...barOf(event, end, now),
       ticket: ticketNo(field(event, "ticket")),
-      sessionId,
       kind: kindOf(config, role, round),
       role,
       round,
       attempt: Number(event.data["attempt"]),
       catalog: field(event, "catalog") || null,
       agent,
-      model: said(own, "team.model"),
+      model,
       verdict: report ? field(report, "verdict") : null,
-      usage: (sessionId === null ? void 0 : usageOf2(sessionId, agent)) ?? null
+      usage
     };
   });
 }
-var sum = (values) => values.reduce((total, value) => total + value, 0);
+var sum = (values) => values.reduce((total2, value) => total2 + value, 0);
 var known = (values) => {
   const found = values.filter((value) => typeof value === "number");
   return found.length ? sum(found) : null;
 };
 function usageTotal(work) {
-  const sessions = [...new Map(work.map((w, index) => [w.sessionId ?? index, w.usage])).values()];
   return {
-    tokens: known(sessions.map((usage) => usage?.tokens)),
-    costUsd: known(sessions.map((usage) => usage?.costUsd)),
+    tokens: known(work.map((w) => w.usage?.tokens)),
+    costUsd: known(work.map((w) => w.usage?.costUsd)),
     unknown: work.filter((w) => (w.usage?.costUsd ?? null) === null).length
   };
 }
@@ -8048,7 +8165,7 @@ function toRun(path, started, events, source) {
     return {
       ticket: no,
       ...totals(own, round - 1),
-      dispatches: own.map(({ ticket: _ticket, sessionId: _session, ...dispatch }) => dispatch)
+      dispatches: own.map(({ ticket: _ticket, ...dispatch }) => dispatch)
     };
   });
   const gates = gateWaits(events).map(({ gate, opened, ended }) => ({ gate, ...barOf(opened, ended, now) }));
@@ -8063,10 +8180,11 @@ function toRun(path, started, events, source) {
   return { summary, work, tickets, gates };
 }
 function runsOf({ path, config, events }, spans2, usageOf2, now) {
-  const source = { config, spans: spans2.filter((span) => projectOf(span) === path), usageOf: usageOf2, now };
+  const own = spans2.filter((span) => projectOf(span) === path);
+  const source = { config, ran: ranOf(events, own, usageOf2), now };
   return events.filter((event) => event.type === "run.started").map((started) => {
-    const own = [...untilClosed(events.filter((event) => event.feature === started.feature && event.runId === started.runId))];
-    return toRun(path, started, own, source);
+    const own2 = [...untilClosed(events.filter((event) => event.feature === started.feature && event.runId === started.runId))];
+    return toRun(path, started, own2, source);
   });
 }
 function runList(projects, spans2, usageOf2, now) {
@@ -8093,16 +8211,25 @@ function runDetail(project2, key, spans2, usageOf2, now) {
 }
 
 // src/worker.ts
-var unknownUsage = () => void 0;
-var usageOf = unknownUsage;
-function setUsageSource(source) {
-  usageOf = source;
-}
+var ns = (ms) => BigInt(ms) * 1000000n;
+var usageOf = ({ agent, sessionId, fromMs, toMs }) => {
+  try {
+    const window = { fromNs: ns(fromMs), ...toMs !== void 0 && { toNs: ns(toMs) } };
+    const usage = sessionUsage(ledgerHomePath(process.env), { agent, sessionId, ...window });
+    if (!usage) {
+      return void 0;
+    }
+    const { fresh, cacheRead, cacheWrite, output } = usage.tokens;
+    return { tokens: fresh + cacheRead + cacheWrite + output, costUsd: usage.costUsd ?? null };
+  } catch {
+    return void 0;
+  }
+};
 var spans = () => readSpans(telemetryDbPath(process.env));
 var project = async (path) => ({
   path,
   config: await configFile.load(path),
-  events: readSqliteEvents(join3(path, ".team", "team.db"))
+  events: readSqliteEvents(join4(path, ".team", "team.db"))
 });
 function activate(orca) {
   orca.panels.handle("telemetry.runs", async () => {
@@ -8121,6 +8248,5 @@ function activate(orca) {
   });
 }
 export {
-  activate as default,
-  setUsageSource
+  activate as default
 };
