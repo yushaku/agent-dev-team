@@ -1,3 +1,5 @@
+import { renderHandoffDiagram } from './handoff-diagram.js';
+
 const clock = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const timestamp = (seconds) => clock.format(seconds * 1000);
 const TEAM_ROLES = ['Orchestrator', 'Builder', 'Reviewer', 'QA', 'SA'];
@@ -131,6 +133,10 @@ export function mountHandoffFlow(section, request) {
         return;
       }
       status.textContent = flow.title || task.title;
+      const diagram = renderHandoffDiagram(flow, { element, roleName, preferredRoles: TEAM_ROLES, timestamp, elapsed, duration });
+      if (diagram) {
+        content.append(diagram);
+      }
       content.append(renderHistory(flow));
     } catch (error) {
       if (id === sequence) {

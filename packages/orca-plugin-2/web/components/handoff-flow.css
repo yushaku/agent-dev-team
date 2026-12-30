@@ -15,6 +15,104 @@
 .handoff-status {
   margin-top: 4px;
 }
+.handoff-diagram {
+  margin-top: 12px;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--page);
+}
+.handoff-diagram-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.handoff-plot {
+  position: relative;
+  isolation: isolate;
+  background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), var(--line) calc(25% - 1px) 25%);
+}
+.handoff-diagram-lane {
+  position: relative;
+  border-top: 1px solid var(--line);
+}
+.handoff-diagram-role {
+  position: absolute;
+  z-index: 3;
+  top: 4px;
+  display: inline-block;
+  padding-right: 4px;
+  background: var(--page);
+  font-size: 12px;
+  font-weight: 650;
+}
+.handoff-diagram-role::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--lane-color);
+}
+.handoff-diagram-bar {
+  position: absolute;
+  z-index: 1;
+  transform: translateY(-50%);
+  height: 18px;
+  min-width: 8px;
+  padding: 0 3px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  border: 1px solid color-mix(in srgb, var(--lane-color) 65%, var(--page));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--lane-color) 19%, var(--page));
+}
+.handoff-connection {
+  position: absolute;
+  z-index: 2;
+  border-left: 1px solid color-mix(in srgb, var(--lane-color) 72%, transparent);
+  pointer-events: none;
+}
+.handoff-connection-marker {
+  position: absolute;
+  top: 100%;
+  left: -1px;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid var(--lane-color);
+  border-radius: 50%;
+  background: var(--page);
+  pointer-events: auto;
+}
+.handoff-connection.up .handoff-connection-marker {
+  top: 0;
+}
+.handoff-connection-marker:hover,
+.handoff-connection-marker:focus-visible {
+  background: var(--lane-color);
+}
+.handoff-same-lane {
+  border-left: 0;
+}
+.handoff-diagram-detail:empty {
+  display: none;
+}
+.handoff-diagram-detail {
+  margin-top: 8px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .handoff-filters {
   display: flex;
   flex-wrap: wrap;
