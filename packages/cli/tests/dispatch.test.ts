@@ -602,6 +602,25 @@ void test('a report of a role that does not check leaves the build to review', (
     assert.doesNotMatch((await run.dispatch('reviewer', '01')).err, /review-without-build/);
   }));
 
+void test('a long ticket slug is cut to 40 characters in the Task title', () => {
+  const titles: string[] = [];
+  const orca = {
+    createTask: (_run: string, title: string) => {
+      titles.push(title);
+      return Promise.resolve('task_1');
+    },
+    startWorker: () => Promise.resolve({ dispatchId: 'ctx_1', workspace: '/w/f' }),
+  };
+  return onFeature(
+    async ({ team }) => {
+      await approvePlan(team, '01-export-orders-as-csv-with-filters-and-pagination-support.md');
+      assert.equal((await team('dispatch', 'builder', '--ticket', '01')).code, 0);
+      assert.deepEqual(titles, ['01 builder r1: export-orders-as-csv-with-filters-and…']);
+    },
+    { config, orca },
+  );
+});
+
 void test('a worker that does not start leaves no event', () =>
   onFeature(
     async ({ team, record }) => {
