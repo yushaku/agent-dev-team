@@ -3,7 +3,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { type CatalogEntry, defaultConfig, type ProjectConfig, type RoleSpec, severities, tierNames, unlistedSkill } from '../domain/config.ts';
+import {
+  type CatalogEntry,
+  defaultConfig,
+  type ProjectConfig,
+  type RoleSpec,
+  severities,
+  tierNames,
+  type TrackerConfig,
+  unlistedSkill,
+} from '../domain/config.ts';
 import { eventTypes } from '../domain/events.ts';
 import type { ConfigSource } from '../ports/config-source.ts';
 
@@ -55,6 +64,7 @@ function toConfig(source: unknown, listed: readonly string[]): ProjectConfig {
     return { ...spec, ...(spec.prefer && { prefer: spec.prefer.filter(isEnabled) }) };
   };
   const roles = entries(models.roles, 'models.roles', role);
+  const tracker = trackerConfig(root.tracker);
   return {
     base: text(mapping(root.branches, 'branches').base, 'branches.base') ?? defaultConfig.base,
     maxAgents: count(mapping(root.flow, 'flow').max_concurrent_agents, 'flow.max_concurrent_agents') ?? defaultConfig.maxAgents,
@@ -69,7 +79,36 @@ function toConfig(source: unknown, listed: readonly string[]): ProjectConfig {
     ...(listed.length > 0 && { roleOrder: [...new Set([...listed, ...Object.keys(defaultConfig.roles)])] }),
     policies: entries(root.policies, 'policies', (value, key) => oneOf(value, key, severities)),
     hooks: entries(root.hooks, 'hooks', texts, eventTypes),
+    ...(tracker && { tracker }),
   };
+}
+
+/** Only `type: jizen` with `write: true` is written to; another type's other keys are its own. */
+function trackerConfig(value: unknown): TrackerConfig | undefined {
+  const { type, write, project, create } = mapping(value, 'tracker');
+  const kind = text(type, 'tracker.type');
+  const writes = flag(write, 'tracker.write');
+  if (writes && kind === undefined) {
+    throw new Error('tracker.type: missing');
+  }
+  if (!writes || kind !== 'jizen') {
+    return;
+  }
+  const id = text(project, 'tracker.project');
+  if (!flag(create, 'tracker.create')) {
+    return {};
+  }
+  if (id === undefined) {
+    throw new Error('tracker.project: missing');
+  }
+  return { createIn: id };
+}
+
+function flag(value: unknown, key: string): boolean {
+  if (value !== undefined && value !== null && typeof value !== 'boolean') {
+    throw new TypeError(`${key}: expected true or false`);
+  }
+  return value === true;
 }
 
 function catalogEntry(value: unknown, key: string): { entry: CatalogEntry; enabled: boolean } {

@@ -57,6 +57,12 @@ type Facts = {
   readonly tickets: readonly TicketState[];
   /** By ticket number: how often it was recorded as merged, whatever happened to it since. */
   readonly integrations: Readonly<Record<string, number>>;
+  /** By ticket number: its file in the latest plan that had it. */
+  readonly paths: Readonly<Record<string, string>>;
+  /** By ticket number: its tracker task, the latest one recorded. */
+  readonly links: Readonly<Record<string, string>>;
+  /** The tracker ops recorded as made; a ticket's statuses only since its latest link. */
+  readonly synced: readonly string[];
   /** Oldest first, also of tickets a later plan dropped. */
   readonly reports: readonly Report[];
   readonly overrides: readonly string[];
@@ -93,6 +99,9 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   lastTicketIn: {},
   tickets: [],
   integrations: {},
+  paths: {},
+  links: {},
+  synced: [],
   reports: [],
   overrides: [],
 });
@@ -189,7 +198,9 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       return { ...facts, runId: event.runId, branch: field(event, 'branch'), base: field(event, 'base') };
     }
     case 'tickets.planned': {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
+      const plan = event.data.tickets as readonly { no: number | string; path?: string }[];
+      const paths = Object.fromEntries(plan.flatMap(({ no, path }) => (path ? [[ticketNo(no), path]] : [])));
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event), paths: { ...facts.paths, ...paths } };
     }
     case 'gate.opened': {
       return { ...facts, gates: { ...facts.gates, [field(event, 'gate')]: 'open' } };
@@ -212,6 +223,18 @@ function apply(facts: Facts, event: TeamEvent): Facts {
       const commit = field(event, 'commit');
       const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => (ticket.no === no ? { ...ticket, integrated: commit } : ticket)) };
+    }
+    case 'tracker.synced': {
+      const op = field(event, 'op');
+      const task = field(event, 'task_id');
+      // `create:<ticket>` and `link:<ticket>` name the ticket the task is of.
+      const no = op.slice(op.indexOf(':') + 1);
+      if (!task || facts.links[no] === task) {
+        return { ...facts, synced: [...facts.synced, op] };
+      }
+      // A status recorded so far went to another task, if to any.
+      const synced = facts.synced.filter((made) => !made.startsWith(`status:${no}:`));
+      return { ...facts, links: { ...facts.links, [no]: task }, synced: [...synced, op] };
     }
     case 'policy.overridden': {
       return { ...facts, overrides: [...facts.overrides, field(event, 'policy')] };

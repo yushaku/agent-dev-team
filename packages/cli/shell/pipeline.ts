@@ -235,7 +235,7 @@ async function deliver(deps: Deps, run: Parameters<typeof integrateDue>[1]): Pro
     const events = store.read(context.feature);
     const after = reconcile(fold(context.feature, events, checkRoles), events, orcaView);
     const delivery = await deliveryOf(deps.git, context, events, after, false);
-    return { merged, items: itemLines(nextSteps(after, config.maxAgents, delivery)) };
+    return { merged, items: itemLines(nextSteps(after, config, delivery)) };
   } catch (error) {
     const why = (error as Error).message.replaceAll(/\s+/g, ' ');
     complain(deps, { message: `recorded, but Git could not be read after it: ${why}`, fix: 'team next' });

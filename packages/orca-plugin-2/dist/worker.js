@@ -278,6 +278,9 @@ var noFacts = (feature, checkRoles2) => ({
   lastTicketIn: {},
   tickets: [],
   integrations: {},
+  paths: {},
+  links: {},
+  synced: [],
   reports: [],
   overrides: []
 });
@@ -325,7 +328,9 @@ function apply(facts, event) {
       return { ...facts, runId: event.runId, branch: field(event, "branch"), base: field(event, "base") };
     }
     case "tickets.planned": {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
+      const plan = event.data.tickets;
+      const paths = Object.fromEntries(plan.flatMap(({ no, path }) => path ? [[ticketNo(no), path]] : []));
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event), paths: { ...facts.paths, ...paths } };
     }
     case "gate.opened": {
       return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "open" } };
@@ -348,6 +353,16 @@ function apply(facts, event) {
       const commit = field(event, "commit");
       const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
+    }
+    case "tracker.synced": {
+      const op = field(event, "op");
+      const task = field(event, "task_id");
+      const no = op.slice(op.indexOf(":") + 1);
+      if (!task || facts.links[no] === task) {
+        return { ...facts, synced: [...facts.synced, op] };
+      }
+      const synced = facts.synced.filter((made) => !made.startsWith(`status:${no}:`));
+      return { ...facts, links: { ...facts.links, [no]: task }, synced: [...synced, op] };
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };

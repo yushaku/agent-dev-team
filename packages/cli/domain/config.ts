@@ -21,7 +21,12 @@ export type RoleSpec = {
 /** What a worker launches with; an absent `model` or `effort` leaves the agent's own setting. */
 export type CatalogEntry = { readonly agent: string; readonly model?: string; readonly effort?: string };
 
+/** A tracker to write to: Jizen through the Orchestrator's MCP. `createIn`: the project an unlinked ticket gets a task in. */
+export type TrackerConfig = { readonly createIn?: string };
+
 export type ProjectConfig = {
+  /** Absent: the Run owes no tracker writes. */
+  readonly tracker?: TrackerConfig;
   /** The branch a feature branch starts from. */
   readonly base: string;
   /** By alias, enabled entries only. */

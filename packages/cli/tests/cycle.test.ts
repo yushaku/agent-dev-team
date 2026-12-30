@@ -56,7 +56,7 @@ const oneTicket = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 
 
 function expectStep(steps: Step[], stage: string, next: string, maxAgents = 3) {
   const state = run(...steps);
-  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state, maxAgents)) }, { stage, next: `${next}\n` });
+  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state, { maxAgents })) }, { stage, next: `${next}\n` });
 }
 
 void test('planning until gate1 opens, then the PO answers', () => {
@@ -236,7 +236,7 @@ void test('every actionable ticket is listed: judgement, then fix, review, build
     sent('builder', '04'),
     report('blocked', 'builder', '04'),
   ];
-  assert.deepEqual(nextSteps(run(...steps), 4), [
+  assert.deepEqual(nextSteps(run(...steps), { maxAgents: 4 }), [
     { kind: 'judgement', line: decideFor('04', 'builder', 'blocked'), ticket: '04', role: 'builder', verdict: 'blocked' },
     { kind: 'fix', line: build('03'), ticket: '03', role: 'builder' },
     { kind: 'review', line: review('02'), ticket: '02', role: 'reviewer' },

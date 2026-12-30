@@ -27,6 +27,8 @@ stateDiagram-v2
 
 `fold` (`domain/state.ts`) tính stage từ event, `nextSteps` (`domain/next.ts`) trả mọi việc làm được ngay, mỗi việc một dòng (`team next`):
 
+Khi Run còn nợ lệnh ghi tracker (`team tracker pending`), danh sách có thêm một dòng trỏ tới lệnh đó; dòng này không chặn việc khác và không đổi stage.
+
 | Stage | Khi nào | `team next` |
 |---|---|---|
 | `planning` | chưa mở gate1 | `team gate open gate1 --material <spec>` |
