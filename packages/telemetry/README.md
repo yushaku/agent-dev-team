@@ -4,6 +4,7 @@ The SQLite store the `team` CLI writes and the Orca plugin reads, one file per m
 
 - `appendTelemetry(path, batch)` writes a whole batch or nothing and returns the error: telemetry never fails a command.
 - `readSpans`, `readLogs`, `readMetricPoints` take a time range and the team facts; they throw on a database they cannot read.
+- `exportEvents`, `exportedSeq(path, project)`, `readEvents(path, { project?, feature?, runId? })` carry the `team` CLI's events (below).
 - `sessionUsage(ledgerHome, { agent, sessionId, fromNs?, toNs? })` is a session's tokens and cost (subagents included) from the agent history ledger (`ledgerHomePath(env)`); undefined is unknown. Pass the dispatch's window when one session served several. It reads what the dashboard's query worker has projected, so it is unknown or stale while none runs. The ledger does not say how long a Claude cache write lives, so the cost of usage with one is unknown.
 - `priceOf(model)` is the price table (`src/prices.ts`); undefined is unknown, never zero. It takes a bare id, a listed dated snapshot, or `anthropic/`, `openai/`, `openai-codex/` in front of that vendor's id.
 
@@ -52,6 +53,20 @@ On every span, log and metric point, each one that is known. Reads can filter on
 | `team.command` | string | on `team.command.duration_ms`: the command, e.g. `gate open` |
 
 Span name: `team <command>`, the root of the command's trace; its children are `orca <method>`, `git <method>`, `store append` and `hook <method>`, with the same facts. The root's span id is the last 16 hex digits of the trace id, so a `team submit` span links to its dispatch's from the trace id alone.
+
+## Events
+
+Each event of a project's `.team/team.db` is one log record: body the event type, severity `info`, `time_ns` its `at`, resource `service.name` and `team.project`. A command exports what it recorded and whatever of the store is above `exportedSeq`, so a failed write is caught up by the next one. (`team.project`, `team.event.seq`) is unique. The inbox's events are under the team repo's `team.project`; an event of no Run has `team.run_id` `-`.
+
+| Attribute | Type | Value |
+|---|---|---|
+| `team.project`, `team.feature`, `team.run_id` | string | as above |
+| `team.event.seq` | int | the row's `seq`, per project |
+| `team.event.type` | string | |
+| `team.event.v` | int | the shape `data` is in |
+| `team.event.actor` | string | orchestrator, worker or po |
+| `team.event.at` | string | ISO 8601 |
+| `team.event.data` | string | the event's `data` as JSON |
 
 ## Metrics
 

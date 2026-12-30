@@ -14,6 +14,8 @@ export type RecordedRun = { readonly feature: string; readonly runId: string; re
 export interface EventStore {
   /** The feature's events in `seq` order, already upcast. */
   read(feature: string): TeamEvent[];
+  /** Every feature's events above `seq`, in `seq` order, already upcast. */
+  readAfter(seq: number): TeamEvent[];
   /** Every feature with a `run.started`, oldest first. */
   runs(): RecordedRun[];
   /** All of them or none, in one short write transaction, which also checks that `openFeature` has no `run.closed`. */

@@ -33,6 +33,7 @@ export function openSqliteStore(path: string): EventStore {
   const db = new DatabaseSync(path);
   db.exec(schema);
   const select = db.prepare('SELECT * FROM event WHERE feature = ? ORDER BY seq');
+  const selectAfter = db.prepare('SELECT * FROM event WHERE seq > ? ORDER BY seq');
   const selectRuns = db.prepare("SELECT * FROM event WHERE type IN ('run.started', 'run.closed') ORDER BY seq");
   const insert = db.prepare(
     `INSERT INTO event (feature, run_id, type, v, actor, idem_key, data, trace_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -61,6 +62,7 @@ export function openSqliteStore(path: string): EventStore {
   };
   return {
     read: (feature) => select.all(feature).map((row) => upcast(toEvent(row))),
+    readAfter: (seq) => selectAfter.all(seq).map((row) => upcast(toEvent(row))),
     runs() {
       const events = selectRuns.all().map((row) => upcast(toEvent(row)));
       const closed = new Set(events.filter(({ type }) => type === 'run.closed').map(({ feature }) => feature));

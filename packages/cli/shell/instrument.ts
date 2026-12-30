@@ -1,4 +1,6 @@
 // A child span for every call out of the process: Orca, Git, the store append and project hooks.
+// Every store a command opens also sends telemetry the events it lacks, as the command lets go of it.
+import { dirname } from 'node:path';
 import type { Telemetry } from '../ports/telemetry.ts';
 import type { Deps } from './deps.ts';
 
@@ -19,7 +21,15 @@ export function instrumented(deps: Deps): Deps {
     hooks: (cwd) => spanned(telemetry, 'hook', deps.hooks(cwd)),
     openStore(path) {
       const store = deps.openStore(path);
-      return { ...store, append: (events, openFeature) => telemetry.effect('store append', () => store.append(events, openFeature)) };
+      return {
+        ...store,
+        append: (events, openFeature) => telemetry.effect('store append', () => store.append(events, openFeature)),
+        close: () => {
+          // `<project>/.team/team.db`
+          telemetry.export(dirname(dirname(path)), (seq) => store.readAfter(seq));
+          store.close();
+        },
+      };
     },
   };
 }

@@ -1,3 +1,4 @@
+export { exportedSeq, exportEvents, readEvents, type StoredEvent } from './events.ts';
 export { ledgerHomePath, telemetryDbPath } from './location.ts';
 export type { Attributes, Batch, LogRecord, MetricPoint, Span, SpanEvent, SpanLink } from './model.ts';
 export { priceOf, type ModelPrice, type TokenPrice } from './prices.ts';

@@ -17,4 +17,7 @@ export const noopTelemetry: Telemetry = {
     // Nothing is kept.
   },
   traceId: () => '',
+  export: () => {
+    // Nothing is kept.
+  },
 };
