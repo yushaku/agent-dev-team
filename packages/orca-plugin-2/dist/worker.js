@@ -275,6 +275,7 @@ var noFacts = (feature, checkRoles2) => ({
   closed: false,
   gates: {},
   workspaces: {},
+  lastTicketIn: {},
   tickets: [],
   integrations: {},
   reports: [],
@@ -334,8 +335,10 @@ function apply(facts, event) {
     }
     case "task.dispatched": {
       const path = field(event, "workspace");
-      const workspaces = path ? { ...facts.workspaces, [ticketNo(field(event, "ticket"))]: path } : facts.workspaces;
-      return { ...facts, workspaces, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const no = ticketNo(field(event, "ticket"));
+      const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
+      const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
+      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
       return withReport(facts, event);

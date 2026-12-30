@@ -1,14 +1,29 @@
 #!/bin/sh
-# Rebuilds and stages bin/team.mjs when a commit changes the CLI, so the committed bundle matches its source.
+# Rebuilds and stages each committed bundle whose sources the commit changes, so the bundle matches its source.
 # bin/setup enables it (core.hooksPath).
-# root=$(git rev-parse --show-toplevel)
-# cd "$root" || exit 1
-# set -- packages/cli ':(exclude)packages/cli/tests'
-# git diff --cached --quiet -- "$@" && exit 0
-# # The bundle is built from the files on disk, so they must be what is being committed.
-# if ! git diff --quiet -- "$@" || [ -n "$(git ls-files --others --exclude-standard -- "$@")" ]; then
-#   echo "pre-commit: unstaged changes under packages/cli/ would end up in bin/team.mjs; stage them or set them aside" >&2
-#   exit 1
-# fi
-# # node_modules may be behind the staged lockfile; a no-op when it is not.
-# pnpm --dir "$root" install --frozen-lockfile >&2 && pnpm --dir "$root/packages/cli" bundle >&2 && git add bin/team.mjs
+root=$(git rev-parse --show-toplevel)
+cd "$root" || exit 1
+installed=0
+
+# rebuild <package> <bundle> <source path>...
+rebuild() {
+  pkg=$1 out=$2
+  shift 2
+  set -- "$@" ':(exclude)**/tests/**' ':(exclude)**/*.test.*'
+  git diff --cached --quiet -- "$@" && return 0
+  # The bundle is built from the files on disk, so they must be what is being committed.
+  if ! git diff --quiet -- "$@" || [ -n "$(git ls-files --others --exclude-standard -- "$@")" ]; then
+    echo "pre-commit: unstaged changes in the sources of $out would end up in it; stage them or set them aside" >&2
+    exit 1
+  fi
+  # node_modules may be behind the staged lockfile; a no-op when it is not.
+  if [ "$installed" = 0 ]; then
+    pnpm --dir "$root" install --frozen-lockfile >&2 || exit 1
+    installed=1
+  fi
+  pnpm --dir "$root/packages/$pkg" bundle >&2 && git add "$out" || exit 1
+}
+
+rebuild cli bin/team.mjs packages/cli packages/telemetry
+rebuild orca-plugin-2 packages/orca-plugin-2/dist/worker.js packages/orca-plugin-2/src packages/cli packages/telemetry
+exit 0
