@@ -43,43 +43,30 @@ function anchor(lane, task, at) {
   return block?.y ?? lane.top + TRACK_TOP;
 }
 
-function timeScale({ start, blocks, events }) {
-  const marks = [...new Set([start, ...events.map(({ at }) => at), ...blocks.flatMap((block) => [block.start, block.end ?? block.start])])].sort(
-    (a, b) => a - b,
-  );
-  const gaps = [];
-  let removed = 0;
-  for (let i = 1; i < marks.length; i++) {
-    const from = marks[i - 1];
-    const to = marks[i];
-    if (to - from > 300) {
-      const saved = to - from - 75;
-      gaps.push({ from, to, saved, removed });
-      removed += saved;
+// The shared clock advances when at least one worker has a recorded work interval.
+function timeScale(blocks) {
+  const intervals = [];
+  for (const { start, end } of blocks.toSorted((a, b) => a.start - b.start)) {
+    if (end === null || end <= start) {
+      continue;
+    }
+    const previous = intervals.at(-1);
+    if (previous && start <= previous.end) {
+      previous.end = Math.max(previous.end, end);
+    } else {
+      const elapsed = previous ? previous.elapsed + previous.end - previous.start : 0;
+      intervals.push({ start, end, elapsed });
     }
   }
-  const last = marks.at(-1);
-  const span = Math.max(1, last - start - removed);
   function offset(at) {
-    const gap = gaps.findLast(({ from }) => at >= from);
-    if (!gap) {
-      return at - start;
-    }
-    const inside = Math.min(1, (at - gap.from) / (gap.to - gap.from));
-    return at - start - gap.removed - inside * gap.saved;
+    const interval = intervals.findLast(({ start }) => start <= at);
+    return interval ? interval.elapsed + Math.min(at, interval.end) - interval.start : 0;
   }
+  const total = offset(Infinity);
+  const span = Math.max(1, total);
   const position = (at) => `${(offset(at) / span) * 100}%`;
   const width = (from, to) => `${(Math.max(0, offset(to) - offset(from)) / span) * 100}%`;
-  const ticks = [];
-  let previous = 0;
-  for (const mark of marks) {
-    const fraction = offset(mark) / span;
-    if (fraction - previous >= 0.13 && fraction <= 0.87) {
-      ticks.push(mark);
-      previous = fraction;
-    }
-  }
-  return { gaps, last, position, width, ticks };
+  return { total, position, width };
 }
 
 function zoomControls(viewport, canvas, element) {
@@ -117,19 +104,23 @@ function zoomControls(viewport, canvas, element) {
 }
 
 export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, timestamp, elapsed, duration }) {
-  const lanes = layOutLanes(flow, roleName, preferredRoles);
-  if (!lanes.size) {
+  const blocks = flow.blocks.filter(({ kind }) => kind === 'worker');
+  if (blocks.length === 0) {
     return null;
   }
-  const start = flow.start;
-  const { last, gaps, position, width, ticks } = timeScale(flow);
+  const events = flow.events.filter(({ kind }) => kind !== 'gate_question' && kind !== 'gate_answer');
+  const lanes = layOutLanes({ blocks, events }, roleName, preferredRoles);
+  const { total, position, width } = timeScale(blocks);
   const diagram = element('div', 'handoff-diagram');
   const axis = element('div', 'handoff-diagram-axis');
-  axis.append(element('span', '', timestamp(start)), element('span', '', timestamp(last)));
-  for (const time of ticks) {
-    const tick = element('span', 'handoff-axis-tick', timestamp(time));
-    tick.style.left = position(time);
-    axis.append(tick);
+  axis.append(element('span', '', '0 giây'));
+  if (total > 0) {
+    for (const fraction of [0.25, 0.5, 0.75]) {
+      const tick = element('span', 'handoff-axis-tick', elapsed(total * fraction));
+      tick.style.left = `${fraction * 100}%`;
+      axis.append(tick);
+    }
+    axis.append(element('span', '', elapsed(total)));
   }
   const plot = element('div', 'handoff-plot');
   const detail = element('p', 'handoff-diagram-detail', 'Chọn một thanh hoặc điểm nối để xem chi tiết.');
@@ -141,14 +132,6 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
     selected = control;
     control.setAttribute('aria-pressed', 'true');
     detail.textContent = text;
-  }
-
-  for (const { from, to } of gaps) {
-    const gap = element('div', 'handoff-gap');
-    gap.style.left = position(from);
-    gap.style.width = width(from, to);
-    gap.title = `Rút gọn ${elapsed(to - from)} không có mốc ghi nhận`;
-    plot.append(gap);
   }
 
   for (const [role, lane] of lanes) {
@@ -173,7 +156,7 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
     plot.append(row);
   }
 
-  for (const event of flow.events) {
+  for (const event of events) {
     const from = lanes.get(roleName(event.role));
     const to = lanes.get(roleName(event.toRole));
     if (!from || !to) {
@@ -207,9 +190,9 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
   canvas.append(axis, plot);
   viewport.append(canvas);
   const controls = zoomControls(viewport, canvas, element);
-  if (gaps.length) {
-    controls.prepend(element('span', 'handoff-gap-legend', 'Khoảng trống rút gọn'));
-  }
+  const clockLabel = element('span', 'handoff-clock-label', 'Thời gian làm việc');
+  clockLabel.title = 'Trục chỉ chạy khi có ít nhất một worker làm việc. Mốc giờ thật nằm trong chi tiết.';
+  controls.prepend(clockLabel);
   diagram.append(controls, detail, viewport);
   return diagram;
 }

@@ -121,23 +121,10 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--lane-color) 19%, var(--page));
 }
-.handoff-gap-legend::before {
-  content: '';
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 5px;
-  background: repeating-linear-gradient(135deg, transparent 0 2px, var(--muted) 2px 3px);
-}
-.handoff-gap-legend {
+.handoff-clock-label {
   margin-right: auto;
   color: var(--muted);
   font-size: 11px;
-}
-.handoff-gap {
-  position: absolute;
-  inset-block: 0;
-  background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--muted) 16%, transparent) 5px 6px);
 }
 .handoff-diagram-bar[aria-pressed='true'] {
   outline: 2px solid var(--lane-color);
