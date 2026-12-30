@@ -2441,7 +2441,17 @@ function readHandoffs({ runId }) {
         });
       }
     }
-    const events = run2.events.map(({ at, kind, from, to, text: text3 }) => ({ at, kind, from, to, text: text3.slice(0, 180) }));
+    const roleOf = (actor, task2) => actor === "coordinator" ? "orchestrator" : tasks2.get(task2 ?? "")?.role ?? null;
+    const events = run2.events.map(({ at, kind, from, to, text: text3, body, from_actor, from_task, to_actor, to_task }) => ({
+      at,
+      kind,
+      role: roleOf(from_actor, from_task),
+      toRole: roleOf(to_actor, to_task),
+      from,
+      to,
+      text: text3.slice(0, 180),
+      excerpt: kind === "message" || kind === "peer" ? `${body.slice(0, 300)}${body.length > 300 ? "\u2026" : ""}` : ""
+    }));
     blocks.sort((a, b) => a.start - b.start);
     const start = Math.min(run2.created ?? Infinity, blocks[0]?.start ?? Infinity, events[0]?.at ?? Infinity);
     return { title: run2.objective, start: Number.isFinite(start) ? start : 0, blocks, events };

@@ -90,9 +90,12 @@ export interface UsageSnapshot {
 interface HandoffEvent {
   at: number;
   kind: string;
+  role: string | null;
+  toRole: string | null;
   from: string;
   to: string;
   text: string;
+  excerpt: string;
 }
 
 interface HandoffBlock {

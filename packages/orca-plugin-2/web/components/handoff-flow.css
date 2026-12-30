@@ -3,152 +3,75 @@
   text-underline-offset: 3px;
 }
 .handoff-flow {
-  container-type: inline-size;
   margin-top: 14px;
 }
 .handoff-flow h2 {
   font-size: clamp(17px, 2.5vw, 21px);
 }
 .handoff-status,
-.handoff-detail,
 .handoff-time {
   color: var(--muted);
 }
 .handoff-status {
   margin-top: 4px;
 }
-.handoff-frame {
-  margin-top: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--page);
-}
-.handoff-chart {
-  padding-right: 10px;
-}
-.handoff-row {
-  display: grid;
-  grid-template-columns: clamp(76px, 24%, 108px) minmax(0, 1fr);
-  min-height: 33px;
-}
-.handoff-row + .handoff-row {
-  border-top: 1px solid var(--line);
-}
-.handoff-lane {
-  padding: 7px 8px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.handoff-track {
-  position: relative;
-  border-left: 1px solid var(--line);
-  background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), var(--line) calc(25% - 1px) 25%);
-}
-.handoff-axis {
+.handoff-filters {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-inline: 6px;
-  color: var(--muted);
-  font-size: 11px;
-  background: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 14px 0 12px;
 }
-.handoff-bar {
-  position: absolute;
-  top: 6px;
-  left: var(--handoff-left);
-  right: var(--handoff-right);
-  height: 20px;
-  min-width: 5px;
-  padding: 0 2px;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
+.handoff-filters button {
+  padding: 3px 9px;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--tile-blue);
-}
-.handoff-bar-time {
-  display: none;
-}
-.handoff-bar.gate {
-  background: var(--tile-clay);
-}
-.handoff-bar:hover {
-  border-color: var(--accent);
-}
-.handoff-marker {
-  position: absolute;
-  top: 50%;
-  width: 7px;
-  height: 7px;
-  transform: translate(-50%, -50%);
-  border: 1px solid var(--page);
-  border-radius: 50%;
-  background: var(--accent);
-}
-.handoff-detail:empty {
-  display: none;
-}
-.handoff-detail {
-  margin-top: 8px;
+  border-radius: 5px;
+  background: var(--page);
   font-size: 12px;
 }
-.handoff-events {
-  margin-top: 10px;
-}
-.handoff-events summary {
-  cursor: pointer;
-  width: fit-content;
+.handoff-filters button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--tile-blue);
 }
 .handoff-log {
   list-style: none;
-  padding: 0;
-  margin: 4px 0 0;
+  padding: 0 0 0 14px;
+  margin: 0 0 0 5px;
+  border-left: 1px solid var(--line);
 }
 .handoff-entry {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 8px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  position: relative;
+  min-width: 0;
 }
-
-@container (max-width: 540px) {
-  .handoff-chart {
-    padding-right: 0;
-  }
-  .handoff-row {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 8px;
-  }
-  .handoff-overview {
-    display: none;
-  }
-  .handoff-lane {
-    padding: 0 0 4px;
-  }
-  .handoff-track {
-    border: 0;
-    background: none;
-  }
-  .handoff-bar {
-    position: static;
-    width: 100%;
-    height: auto;
-    padding: 6px 8px;
-    font-size: 12px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .handoff-bar-time {
-    display: block;
-    margin-top: 2px;
-    color: var(--muted);
-  }
+.handoff-entry + .handoff-entry {
+  margin-top: 8px;
+}
+.handoff-entry::before {
+  content: '';
+  position: absolute;
+  top: 15px;
+  left: -18px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.handoff-entry-copy {
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--page);
+}
+.handoff-entry-copy p,
+.handoff-entry-copy details {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.handoff-entry-copy summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--accent);
+}
+.handoff-entry-copy details p {
+  white-space: pre-wrap;
 }

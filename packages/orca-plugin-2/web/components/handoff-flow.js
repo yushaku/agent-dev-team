@@ -1,18 +1,16 @@
-const clock = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const clock = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const timestamp = (seconds) => clock.format(seconds * 1000);
+const TEAM_ROLES = ['Orchestrator', 'Builder', 'Reviewer', 'QA', 'SA'];
+const ROLE_NAMES = new Map(TEAM_ROLES.map((name) => [name.toLowerCase(), name]));
+ROLE_NAMES.set('solution-architect', 'SA');
+ROLE_NAMES.set('architect', 'SA');
+const roleName = (role) => role && (ROLE_NAMES.get(role.toLowerCase()) ?? role);
 
 function element(tag, className, text = '') {
   const node = document.createElement(tag);
   node.className = className;
   node.textContent = text;
   return node;
-}
-
-function timelineRow(label) {
-  const row = element('div', 'handoff-row');
-  const track = element('div', 'handoff-track');
-  row.append(element('span', 'handoff-lane', label), track);
-  return { row, track };
 }
 
 function elapsed(seconds) {
@@ -26,68 +24,85 @@ function elapsed(seconds) {
   return `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
 }
 
-function renderTimeline(flow) {
-  const { start, blocks, events } = flow;
-  const end = blocks.reduce((last, block) => Math.max(last, block.start, block.end ?? 0), Math.max(start + 1, events.at(-1)?.at ?? 0));
-  const percent = (duration) => `${(duration / (end - start)) * 100}%`;
-  const frame = element('div', 'handoff-frame');
-  const chart = element('div', 'handoff-chart');
-  const axis = timelineRow('Thời gian');
-  axis.row.classList.add('handoff-overview');
-  axis.track.classList.add('handoff-axis');
-  axis.track.append(element('span', '', timestamp(start)), element('span', '', timestamp(end)));
-  chart.append(axis.row);
-  const detail = element('p', 'handoff-detail');
-  detail.setAttribute('role', 'status');
-  if (events.length) {
-    const markers = timelineRow('Bàn giao');
-    markers.row.classList.add('handoff-overview');
-    for (const event of events) {
-      const marker = element('span', 'handoff-marker');
-      marker.style.left = percent(event.at - start);
-      marker.title = `${timestamp(event.at)} · ${event.from} → ${event.to} · ${event.text}`;
-      markers.track.append(marker);
+const duration = (block) => (block.end === null ? 'Chưa có mốc kết thúc' : elapsed(Math.max(0, block.end - block.start)));
+
+function historyOf({ events, blocks }) {
+  const unmatched = new Set(blocks);
+  const history = events.map((event) => {
+    const fromRole = roleName(event.role);
+    const toRole = roleName(event.toRole);
+    const block = event.kind === 'dispatch' && [...unmatched].find((item) => item.start === event.at && item.title === event.to);
+    if (block) {
+      unmatched.delete(block);
     }
-    chart.append(markers.row);
+    const sameRole = fromRole && fromRole === toRole;
+    const from = sameRole ? event.from : fromRole || event.from;
+    const to = sameRole ? event.to : toRole || event.to;
+    const summary = block ? `${event.text} · ${block.title}` : event.text;
+    return {
+      at: event.at,
+      heading: `${from} → ${to}`,
+      participants: block ? '' : `${event.from} → ${event.to}`,
+      excerpt: event.excerpt,
+      summary,
+      duration: block ? duration(block) : '',
+      roles: [fromRole, toRole].filter(Boolean),
+    };
+  });
+  for (const block of unmatched) {
+    const role = roleName(block.role);
+    history.push({ at: block.start, heading: role, participants: '', excerpt: '', summary: block.title, duration: duration(block), roles: [role] });
   }
-  const colors = ['--tile-blue', '--tile-teal', '--tile-green'];
-  const roles = [...new Set(blocks.filter((block) => block.kind === 'worker').map((block) => block.role))];
-  for (const block of blocks) {
-    const { row, track } = timelineRow(block.role);
-    const duration = block.end === null ? 'Chưa có mốc kết thúc' : elapsed(Math.max(0, block.end - block.start));
-    const description = `${block.title} · ${timestamp(block.start)} · ${duration}`;
-    const bar = element('button', `handoff-bar ${block.kind}`, block.title);
-    bar.type = 'button';
-    if (block.kind === 'worker') {
-      bar.style.backgroundColor = `var(${colors[roles.indexOf(block.role) % colors.length]})`;
-    }
-    bar.style.setProperty('--handoff-left', percent(block.start - start));
-    bar.style.setProperty('--handoff-right', percent(end - Math.max(block.end ?? block.start, block.start)));
-    bar.append(element('span', 'handoff-bar-time', `${timestamp(block.start)} · ${duration}`));
-    bar.title = description;
-    bar.setAttribute('aria-label', description);
-    bar.addEventListener('click', () => {
-      detail.textContent = description;
-    });
-    track.append(bar);
-    chart.append(row);
-  }
-  frame.append(chart);
-  return [frame, detail];
+  return history.sort((a, b) => a.at - b.at);
 }
 
-function renderEvents(events) {
-  const details = element('details', 'handoff-events');
+function renderHistory(flow) {
+  const history = historyOf(flow);
+  const roles = [...new Set(history.flatMap((entry) => entry.roles))];
+  const root = element('div', 'handoff-history');
+  const filters = element('div', 'handoff-filters');
+  filters.setAttribute('role', 'group');
+  filters.setAttribute('aria-label', 'Lọc lịch sử theo vai trò');
   const list = element('ol', 'handoff-log');
-  for (const event of events) {
-    const item = element('li', 'handoff-entry');
-    const entry = element('div', 'handoff-entry-copy');
-    entry.append(element('strong', '', `${event.from} → ${event.to}`), element('p', '', event.text));
-    item.append(element('span', 'handoff-time', timestamp(event.at)), entry);
-    list.append(item);
+  const buttons = ['Tất cả', ...TEAM_ROLES.filter((role) => roles.includes(role)), ...roles.filter((role) => !TEAM_ROLES.includes(role))].map(
+    (label, index) => {
+      const button = element('button', '', label);
+      button.type = 'button';
+      button.addEventListener('click', () => show(index === 0 ? null : label));
+      filters.append(button);
+      return button;
+    },
+  );
+
+  function show(role) {
+    for (const [index, button] of buttons.entries()) {
+      button.setAttribute('aria-pressed', String(role === (index === 0 ? null : button.textContent)));
+    }
+    const entries = history.filter((entry) => role === null || entry.roles.includes(role));
+    list.replaceChildren(
+      ...entries.map((entry) => {
+        const item = element('li', 'handoff-entry');
+        const card = element('div', 'handoff-entry-copy');
+        const heading = element('strong', '', entry.heading);
+        const meta = [timestamp(entry.at), entry.duration].filter(Boolean).join(' · ');
+        card.append(heading);
+        if (entry.participants && entry.participants !== entry.heading) {
+          card.append(element('p', 'handoff-time', entry.participants));
+        }
+        card.append(element('p', '', entry.summary), element('p', 'handoff-time', meta));
+        if (entry.excerpt) {
+          const details = element('details', '');
+          details.append(element('summary', '', 'Xem trích đoạn tin nhắn'), element('p', '', entry.excerpt));
+          card.append(details);
+        }
+        item.append(card);
+        return item;
+      }),
+    );
   }
-  details.append(element('summary', '', `Nhật ký bàn giao (${events.length})`), list);
-  return details;
+  show(null);
+  root.append(filters, list);
+  return root;
 }
 
 export function mountHandoffFlow(section, request) {
@@ -116,10 +131,7 @@ export function mountHandoffFlow(section, request) {
         return;
       }
       status.textContent = flow.title || task.title;
-      content.append(...renderTimeline(flow));
-      if (flow.events.length) {
-        content.append(renderEvents(flow.events));
-      }
+      content.append(renderHistory(flow));
     } catch (error) {
       if (id === sequence) {
         status.textContent = `Không tải được flow bàn giao. ${error.message}`;

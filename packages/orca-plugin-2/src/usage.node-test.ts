@@ -97,10 +97,10 @@ test('the monitor groups usage by date and looks up the selected Run’s recorde
     assert.equal(flow?.title, 'Task title');
     assert.deepEqual(flow.blocks, [{ title: 'builder: Implement', role: 'builder', start: at(1), end: null, kind: 'worker' }]);
     assert.deepEqual(
-      flow.events.map(({ from, to }) => [from, to]),
+      flow.events.map(({ role, toRole, from, to }) => [role, toRole, from, to]),
       [
-        ['Orchestrator', 'builder: Implement'],
-        ['builder: Implement', 'Orchestrator'],
+        ['orchestrator', 'builder', 'Orchestrator', 'builder: Implement'],
+        ['builder', 'orchestrator', 'builder: Implement', 'Orchestrator'],
       ],
     );
     assert.equal(readHandoffs({ runId: 'unknown' }), null);
