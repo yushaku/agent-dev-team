@@ -98,10 +98,7 @@ void test('done refuses what is not pending, naming the pending ids', () =>
     await refusedDone(['create:09'], 'team: create:09 is not pending\n  fix: pending: create:01, create:02\n');
     await run.team('tracker', 'link', '01', 'T1');
     await dispatch(run);
-    await refusedDone(
-      [inProgress, '--task', 'T2'],
-      'team: status:01:in_progress takes no --task\n  fix: team tracker done status:01:in_progress; team tracker link 01 <taskId> changes the link\n',
-    );
+    await refusedDone([inProgress, '--task', 'T2'], 'team: status:01:in_progress takes no --task\n  fix: team tracker done status:01:in_progress\n');
     await run.team('tracker', 'done', inProgress);
     await run.team('tracker', 'done', 'create:02', '--task', 'T2');
     await refusedDone([inProgress], 'team: status:01:in_progress is not pending\n  fix: nothing is pending: team tracker pending\n');

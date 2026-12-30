@@ -1,36 +1,46 @@
 // `team tracker done <op>`: records that the Orchestrator made the call of a pending op, so it is not listed again.
 import { plan, refuse } from '../domain/plan.ts';
-import { syncedEvent, trackerOps } from '../domain/tracker.ts';
+import { doneCommand, syncedEvent, type TrackerOp, trackerOps } from '../domain/tracker.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type TrackerDoneInput = { readonly op: string; readonly task?: string; readonly hours?: number };
 
+/** Jizen's log_work takes no finer hours; NaN, from a word, fails too. */
+const loggable = (hours: number): boolean => hours > 0 && hours <= 24 && Math.round(hours * 100) / 100 === hours;
+
+/** What is wrong with the flags given for the op. */
+function flagError({ id, takes }: TrackerOp, { task, hours }: TrackerDoneInput): string | undefined {
+  if (takes === 'task' && !task?.trim()) {
+    return `${id} needs the id of the task it made`;
+  }
+  if (takes !== 'task' && task !== undefined) {
+    return `${id} takes no --task`;
+  }
+  if (takes !== 'hours') {
+    return hours === undefined ? undefined : `${id} takes no --hours`;
+  }
+  if (hours === undefined) {
+    return `${id} needs the hours to log`;
+  }
+  return loggable(hours) ? undefined : `--hours ${String(hours)} is not in (0, 24] with at most 2 decimals`;
+}
+
 export const trackerDone: UseCase<TrackerDoneInput> = {
   name: 'tracker done',
   policies: [],
-  decide: ({ state, events, config, mainCheckout }, { op, task, hours }) => {
+  decide: ({ state, events, config, mainCheckout }, input) => {
+    const { op, task, hours } = input;
     const ops = trackerOps(state, config.tracker, mainCheckout);
     const found = ops.find(({ id }) => id === op);
     if (!found) {
       const pending = ops.map(({ id }) => id).join(', ');
       return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : 'nothing is pending: team tracker pending');
     }
-    if (found.takes === 'task' && !task?.trim()) {
-      return refuse(`${op} needs the id of the task it made`, `team tracker done ${op} --task <the id ${found.tool} returned>`);
-    }
-    if (found.takes !== 'task' && task !== undefined) {
-      return refuse(`${op} takes no --task`, `team tracker done ${op}; team tracker link ${found.ticket} <taskId> changes the link`);
-    }
-    const range = `team tracker done ${op} --hours <more than 0, at most 24>`;
-    if (found.takes === 'hours' && hours === undefined) {
-      return refuse(`${op} needs the hours to log`, range);
-    }
-    if (found.takes !== 'hours' && hours !== undefined) {
-      return refuse(`${op} takes no --hours`, `team tracker done ${op}`);
-    }
-    // NaN, from a word, fails both.
-    if (hours !== undefined && !(hours > 0 && hours <= 24)) {
-      return refuse(`--hours ${String(hours)} is not in (0, 24]`, range);
+    const wrong = flagError(found, input);
+    if (wrong) {
+      // The fix keeps what was right in the command.
+      const kept = { ...(task?.trim() && { task }), ...(hours !== undefined && loggable(hours) && { hours: String(hours) }) };
+      return refuse(wrong, doneCommand(found, kept));
     }
     return plan([syncedEvent(state, events, op, { ...(task && { task_id: task }), ...(hours !== undefined && { hours }) })]);
   },

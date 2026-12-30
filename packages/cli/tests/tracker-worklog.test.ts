@@ -86,7 +86,7 @@ void test('done of a work log takes the hours the PO chose, in (0, 24], and reco
     await run.team('tracker', 'link', '01', 'T1');
 
     const before = await run.record();
-    const fix = `  fix: team tracker done ${firstLog} --hours <more than 0, at most 24>\n`;
+    const fix = `  fix: team tracker done ${firstLog} --hours <the hours the PO chose>\n`;
     assert.deepEqual(await run.team('tracker', 'done', firstLog), { code: 1, out: '', err: `team: ${firstLog} needs the hours to log\n${fix}` });
     // One at a time: the commands share `process.exitCode`.
     await ['0', '-1', '24.5', 'two', ''].reduce(async (done, hours) => {
@@ -103,4 +103,39 @@ void test('done of a work log takes the hours the PO chose, in (0, 24], and reco
     // Logged: another task does not take it again.
     await run.team('tracker', 'link', '01', 'T2');
     assert.deepEqual(await logs(run), []);
+  }, linking));
+
+void test('a flag too many is refused with a command that works, for a work log and for a create op', (t) =>
+  onFeature(
+    async (run) => {
+      await plan(run);
+      const put = at(t, run);
+      await run.team('tracker', 'link', '01', 'T1');
+      await firstRound(put);
+      await run.record({ type: 'tickets.planned', data: { tickets: [{ no: 2, slug: 'ui', path: 't/02-ui.md', blocked_by: [] }] } });
+      /** Refused and nothing recorded, then the command of the fix succeeds. */
+      const recovers = async (argv: string[], fix: string) => {
+        const before = await run.record();
+        const refused = await run.team('tracker', 'done', ...argv);
+        assert.equal(refused.code, 1);
+        assert.ok(refused.err.endsWith(`  fix: ${fix}\n`), refused.err);
+        assert.deepEqual(await run.record(), before);
+        assert.equal((await run.team(...fix.split(' ').slice(1))).code, 0, fix);
+      };
+      await recovers([firstLog, hoursFlag, '2', '--task', 'W'], `team tracker done ${firstLog} --hours 2`);
+      await recovers(['create:02', '--task', 'K', hoursFlag, '1'], 'team tracker done create:02 --task K');
+    },
+    { config: { tracker: { createIn: 'p' } } },
+  ));
+
+void test('hours finer than Jizen takes are refused and the work log stays owed', (t) =>
+  onFeature(async (run) => {
+    await plan(run);
+    await run.team('tracker', 'link', '01', 'T1');
+    await firstRound(at(t, run));
+    const before = await run.record();
+    assert.match((await run.team('tracker', 'done', firstLog, hoursFlag, '0.001')).err, /at most 2 decimals/);
+    assert.match((await run.team('tracker', 'done', firstLog, hoursFlag, '1.255')).err, /at most 2 decimals/);
+    assert.deepEqual(await run.record(), before);
+    assert.equal((await run.team('tracker', 'done', firstLog, hoursFlag, '0.57')).code, 0);
   }, linking));

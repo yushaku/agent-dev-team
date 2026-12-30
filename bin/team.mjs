@@ -8749,20 +8749,20 @@ var UnsatisfiedPositionalError = class extends ArgumentScannerError {
    * If specified, indicates the minimum number of arguments that are expected and the last argument count.
    */
   limit;
-  constructor(placeholder2, limit) {
+  constructor(placeholder, limit) {
     let message;
     if (limit) {
-      message = `Expected at least ${limit[0]} argument(s) for ${placeholder2}`;
+      message = `Expected at least ${limit[0]} argument(s) for ${placeholder}`;
       if (limit[1] === 0) {
         message += " but found none";
       } else {
         message += ` but only found ${limit[1]}`;
       }
     } else {
-      message = `Expected argument for ${placeholder2}`;
+      message = `Expected argument for ${placeholder}`;
     }
     super(message);
-    this.placeholder = placeholder2;
+    this.placeholder = placeholder;
     this.limit = limit;
   }
 };
@@ -9133,25 +9133,25 @@ function buildArgumentScanner(parameters, config) {
         }
         positionalValues_p = allSettledOrElse(
           positionalInputs.map(async (input, i) => {
-            const placeholder2 = getPlaceholder(positional.parameter, i + 1);
-            return parseInput(placeholder2, positional.parameter, input, context);
+            const placeholder = getPlaceholder(positional.parameter, i + 1);
+            return parseInput(placeholder, positional.parameter, input, context);
           })
         );
       } else {
         positionalValues_p = allSettledOrElse(
           positional.parameters.map(async (param, i) => {
-            const placeholder2 = getPlaceholder(param, i + 1);
+            const placeholder = getPlaceholder(param, i + 1);
             const input = positionalInputs[i];
             if (typeof input !== "string") {
               if (typeof param.default === "string") {
-                return parseInput(placeholder2, param, param.default, context);
+                return parseInput(placeholder, param, param.default, context);
               }
               if (param.optional) {
                 return;
               }
-              throw new UnsatisfiedPositionalError(placeholder2);
+              throw new UnsatisfiedPositionalError(placeholder);
             }
-            return parseInput(placeholder2, param, input, context);
+            return parseInput(placeholder, param, input, context);
           })
         );
       }
@@ -10048,8 +10048,8 @@ function formatUsageLineForParameters(parameters, args) {
     if (flag3.kind === "enum" && typeof flag3.placeholder !== "string") {
       return [flag3, `${displayName} ${flag3.values.join("|")}`];
     }
-    const placeholder2 = flag3.placeholder ?? "value";
-    return [flag3, `${displayName} ${placeholder2}`];
+    const placeholder = flag3.placeholder ?? "value";
+    return [flag3, `${displayName} ${placeholder}`];
   }).map(([flag3, usage]) => {
     if (flag3.kind === "parsed" && flag3.variadic) {
       if (isOptionalAtRuntime(flag3)) {
@@ -11003,6 +11003,14 @@ function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
   return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
 }
 var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
+function doneCommand({ id, takes, tool }, given = {}, feature) {
+  const named = feature === void 0 ? "" : ` --feature ${feature}`;
+  const command = `team tracker done ${id}${named}`;
+  if (takes === "task") {
+    return `${command} --task ${given.task ?? `<the id ${tool} returned>`}`;
+  }
+  return takes === "hours" ? `${command} --hours ${given.hours ?? "<the hours the PO chose>"}` : command;
+}
 var hourMs = 36e5;
 function agentTime({ work, unreported }) {
   const total = (list) => list.reduce((sum, { ms }) => sum + ms, 0) / hourMs;
@@ -11898,31 +11906,37 @@ var status2 = ({ state, tasks, config, delivery }) => ({
 });
 
 // usecases/tracker-done.ts
+var loggable = (hours) => hours > 0 && hours <= 24 && Math.round(hours * 100) / 100 === hours;
+function flagError({ id, takes }, { task, hours }) {
+  if (takes === "task" && !task?.trim()) {
+    return `${id} needs the id of the task it made`;
+  }
+  if (takes !== "task" && task !== void 0) {
+    return `${id} takes no --task`;
+  }
+  if (takes !== "hours") {
+    return hours === void 0 ? void 0 : `${id} takes no --hours`;
+  }
+  if (hours === void 0) {
+    return `${id} needs the hours to log`;
+  }
+  return loggable(hours) ? void 0 : `--hours ${String(hours)} is not in (0, 24] with at most 2 decimals`;
+}
 var trackerDone = {
   name: "tracker done",
   policies: [],
-  decide: ({ state, events, config, mainCheckout }, { op, task, hours }) => {
+  decide: ({ state, events, config, mainCheckout }, input) => {
+    const { op, task, hours } = input;
     const ops = trackerOps(state, config.tracker, mainCheckout);
     const found2 = ops.find(({ id }) => id === op);
     if (!found2) {
       const pending = ops.map(({ id }) => id).join(", ");
       return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : "nothing is pending: team tracker pending");
     }
-    if (found2.takes === "task" && !task?.trim()) {
-      return refuse(`${op} needs the id of the task it made`, `team tracker done ${op} --task <the id ${found2.tool} returned>`);
-    }
-    if (found2.takes !== "task" && task !== void 0) {
-      return refuse(`${op} takes no --task`, `team tracker done ${op}; team tracker link ${found2.ticket} <taskId> changes the link`);
-    }
-    const range = `team tracker done ${op} --hours <more than 0, at most 24>`;
-    if (found2.takes === "hours" && hours === void 0) {
-      return refuse(`${op} needs the hours to log`, range);
-    }
-    if (found2.takes !== "hours" && hours !== void 0) {
-      return refuse(`${op} takes no --hours`, `team tracker done ${op}`);
-    }
-    if (hours !== void 0 && !(hours > 0 && hours <= 24)) {
-      return refuse(`--hours ${String(hours)} is not in (0, 24]`, range);
+    const wrong = flagError(found2, input);
+    if (wrong) {
+      const kept = { ...task?.trim() && { task }, ...hours !== void 0 && loggable(hours) && { hours: String(hours) } };
+      return refuse(wrong, doneCommand(found2, kept));
     }
     return plan([syncedEvent(state, events, op, { ...task && { task_id: task }, ...hours !== void 0 && { hours } })]);
   }
@@ -11949,12 +11963,10 @@ var trackerLink = {
 };
 
 // usecases/tracker-pending.ts
-var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map(({ id, ticket, tool, args, takes, agentTime: agentTime2 }) => {
-  const named = feature === void 0 ? "" : ` --feature ${feature}`;
-  const given = takes ? ` ${placeholder(takes, tool)}` : "";
-  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: `team tracker done ${id}${named}${given}` };
+var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
+  const { id, ticket, tool, args, agentTime: agentTime2 } = found2;
+  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: doneCommand(found2, {}, feature) };
 });
-var placeholder = (takes, tool) => takes === "task" ? `--task <the id ${tool} returned>` : "--hours <the hours the PO chose>";
 function timeLine({ hours, split, skipped }) {
   const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(", ");
   const left = skipped > 0 ? `; ${String(skipped)} dispatch${skipped > 1 ? "es" : ""} without a report not counted` : "";
@@ -13060,7 +13072,7 @@ var trackerDoneCommand = buildCommand({
   },
   docs: {
     brief: "Record that the call of a pending op was made",
-    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, on a work log op without --hours in (0, 24], and on either flag with any other op."
+    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, on a work log op without --hours in (0, 24] with at most 2 decimals, and on either flag with any other op."
   }
 });
 var trackerLinkCommand = buildCommand({

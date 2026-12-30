@@ -256,7 +256,7 @@ const trackerDoneCommand = buildCommand<CommandFlags & { readonly task?: string;
     brief: 'Record that the call of a pending op was made',
     fullDescription:
       'Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, ' +
-      'on a create op without --task, on a work log op without --hours in (0, 24], and on either flag with any other op.',
+      'on a create op without --task, on a work log op without --hours in (0, 24] with at most 2 decimals, and on either flag with any other op.',
   },
 });
 

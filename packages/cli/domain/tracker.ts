@@ -38,6 +38,16 @@ function commentOp(taskId: string, { seq, ticket, role, round, verdict, commit }
 /** The verdicts of a check the tracker is told of. */
 const finalVerdicts = new Set(['pass', changesRequested]);
 
+/** The `done` command of an op, complete: with what it takes, `given` or the placeholder to fill. */
+export function doneCommand({ id, takes, tool }: TrackerOp, given: { readonly task?: string; readonly hours?: string } = {}, feature?: string): string {
+  const named = feature === undefined ? '' : ` --feature ${feature}`;
+  const command = `team tracker done ${id}${named}`;
+  if (takes === 'task') {
+    return `${command} --task ${given.task ?? `<the id ${tool} returned>`}`;
+  }
+  return takes === 'hours' ? `${command} --hours ${given.hours ?? '<the hours the PO chose>'}` : command;
+}
+
 const hourMs = 3_600_000;
 
 function agentTime({ work, unreported }: Integration): AgentTime {

@@ -1,6 +1,6 @@
 // `team tracker pending`: a query. Each tracker write the Run owes, as the MCP call to make and the command that records it.
 import type { Snapshot } from '../domain/snapshot.ts';
-import { type AgentTime, type TrackerOp, trackerOps } from '../domain/tracker.ts';
+import { type AgentTime, doneCommand, type TrackerOp, trackerOps } from '../domain/tracker.ts';
 
 export type PendingOp = Pick<TrackerOp, 'ticket' | 'tool' | 'args' | 'agentTime'> & { readonly op: string; readonly done: string };
 
@@ -8,14 +8,10 @@ export type PendingOp = Pick<TrackerOp, 'ticket' | 'tool' | 'args' | 'agentTime'
 export const trackerPending =
   (feature?: string) =>
   ({ state, config, mainCheckout }: Snapshot): readonly PendingOp[] =>
-    trackerOps(state, config.tracker, mainCheckout).map(({ id, ticket, tool, args, takes, agentTime }) => {
-      const named = feature === undefined ? '' : ` --feature ${feature}`;
-      const given = takes ? ` ${placeholder(takes, tool)}` : '';
-      return { op: id, ticket, tool, args, ...(agentTime && { agentTime }), done: `team tracker done ${id}${named}${given}` };
+    trackerOps(state, config.tracker, mainCheckout).map((found) => {
+      const { id, ticket, tool, args, agentTime } = found;
+      return { op: id, ticket, tool, args, ...(agentTime && { agentTime }), done: doneCommand(found, {}, feature) };
     });
-
-const placeholder = (takes: 'task' | 'hours', tool: string): string =>
-  takes === 'task' ? `--task <the id ${tool} returned>` : '--hours <the hours the PO chose>';
 
 function timeLine({ hours, split, skipped }: AgentTime): string {
   const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(', ');
