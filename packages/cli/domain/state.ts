@@ -51,6 +51,8 @@ type Facts = {
   readonly gates: Readonly<Record<string, GateStatus>>;
   /** By ticket number: where its latest dispatch ran. Events of an older CLI may give several tickets one path. */
   readonly workspaces: Readonly<Record<string, string>>;
+  /** By worktree path: the ticket dispatched there last, whose work its HEAD holds. */
+  readonly lastTicketIn: Readonly<Record<string, string>>;
   /** In ticket order. */
   readonly tickets: readonly TicketState[];
   /** By ticket number: how often it was recorded as merged, whatever happened to it since. */
@@ -88,6 +90,7 @@ const noFacts = (feature: string, checkRoles: readonly string[]): Facts => ({
   closed: false,
   gates: {},
   workspaces: {},
+  lastTicketIn: {},
   tickets: [],
   integrations: {},
   reports: [],
@@ -196,8 +199,10 @@ function apply(facts: Facts, event: TeamEvent): Facts {
     }
     case 'task.dispatched': {
       const path = field(event, 'workspace');
-      const workspaces = path ? { ...facts.workspaces, [ticketNo(field(event, 'ticket'))]: path } : facts.workspaces;
-      return { ...facts, workspaces, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const no = ticketNo(field(event, 'ticket'));
+      const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
+      const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
+      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case 'report.submitted': {
       return withReport(facts, event);

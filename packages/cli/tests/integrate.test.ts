@@ -65,6 +65,46 @@ void test('a ticket blocked by another starts from the feature branch after it i
     assert.equal(await git(worktree('02'), 'rev-parse', 'HEAD'), await tip(repo));
   }));
 
+void test('the next ticket goes on in the worktree and sessions of the one merged before it', () =>
+  onRepo(['01', '02:01'], async (repo) => {
+    const { events, pass, send, submit, spec, worktree } = repo;
+    await pass('01', 'one.txt');
+    const lane = worktree('01');
+    const { out } = await send('builder', '02');
+    assert.ok(out.includes(`in ${lane}, where ticket 01 finished, moved to ${branch}\n`), out);
+    assert.match(out, /^in the session of ctx_of_task_1, the last builder there/m);
+    assert.equal(worktree('02'), lane);
+    assert.equal(await git(lane, 'rev-parse', 'HEAD'), await tip(repo));
+    const started = (await events(dispatchedType)).at(-1)?.data;
+    assert.deepEqual([started?.workspace, started?.start_commit, started?.follow_up_of], [lane, await tip(repo), 'ctx_of_task_1']);
+    // Another ticket: the worker reads it in full.
+    assert.match(spec(), /Read it in full/);
+    await commit(lane, 'two.txt');
+    await submit('builder', '02', 'implemented');
+    // Ticket 02's commits there are not later work of ticket 01.
+    assert.equal(await nextOf(repo), 'team dispatch reviewer --ticket 02\n');
+    await send(reviewerRole, '02');
+    assert.equal((await events(dispatchedType)).at(-1)?.data.follow_up_of, 'ctx_of_task_2');
+    assert.match(spec(), /Range: `[0-9a-f]+\.\.[0-9a-f]+`/);
+    await submit(reviewerRole, '02', 'pass');
+    assert.deepEqual(await files(repo), ['base.txt', 'one.txt', 'two.txt']);
+    assert.equal(await nextOf(repo), openGate2);
+  }));
+
+void test('a new worktree when the merged one is not free: uncommitted work, or a ticket already going on there', () =>
+  onRepo(['01', '02:01', '03:01', '04:01'], async (repo) => {
+    const { pass, send, worktree } = repo;
+    await pass('01', 'one.txt');
+    await writeFile(join(worktree('01'), 'scratch.txt'), 'left behind');
+    await send('builder', '02');
+    assert.notEqual(worktree('02'), worktree('01'));
+    await rm(join(worktree('01'), 'scratch.txt'));
+    await send('builder', '03');
+    assert.equal(worktree('03'), worktree('01'));
+    await send('builder', '04');
+    assert.deepEqual(new Set([worktree('02'), worktree('03'), worktree('04')]).size, 3);
+  }));
+
 void test('a conflict records nothing: the builder merges the feature branch, the review covers its own work, then it merges', () =>
   onRepo(['01', '02'], async (repo) => {
     const { events, pass, send, submit, worktree, spec, team } = repo;

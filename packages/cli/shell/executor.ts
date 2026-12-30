@@ -54,6 +54,19 @@ async function applyOne(deps: Deps, context: Context, runId: string, effect: Eff
       await deps.git.ensureBranch(context.worktree, effect.branch, effect.base);
       return;
     }
+    case 'git.fastForward': {
+      const commit = made.get(effect.commitKey);
+      if (!commit) {
+        throw new Error(`plan: ${effect.path} needs ${effect.commitKey} first`);
+      }
+      await deps.git.fastForward(effect.path, commit).catch((error: unknown) => {
+        const why = (error as Error).message.replaceAll(/\s+/g, ' ');
+        throw new Error(`${effect.path} cannot move to ${commit}: ${why}; nothing was started\n  fix: commit or clean what is there, then rerun`, {
+          cause: error,
+        });
+      });
+      return;
+    }
     case 'orca.createTask': {
       made.set(effect.key, await deps.orca.createTask(runId, effect.title, effect.spec));
       return;

@@ -20,6 +20,8 @@ export interface Git {
   commitTree(cwd: string, tree: string, parents: readonly string[], message: string): Promise<string>;
   /** Moves the ref alone, no checkout; fails when the branch is not at `from`. */
   moveBranch(cwd: string, branch: string, from: string, to: string): Promise<void>;
+  /** Moves the worktree's branch and files forward to `commit`; fails unless that is a fast-forward. */
+  fastForward(worktree: string, commit: string): Promise<void>;
   /** What is not committed in the worktree, one `git status --porcelain` line each; ignored files are left out. */
   changes(worktree: string): Promise<string[]>;
 }

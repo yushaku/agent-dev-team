@@ -161,10 +161,19 @@ void test('a worktree whose HEAD cannot be read holds close; overridden, it is k
   }));
 
 const closed = async ({ events }: Repo) => events(closedType);
-const both = async (repo: Repo): Promise<void> => {
-  await repo.pass('01', 'one.txt');
-  await repo.pass('02', 'two.txt');
-  await repo.approveGate2();
+/** Built side by side, so each has its own worktree. */
+const both = async ({ send, submit, worktree, approveGate2 }: Repo): Promise<void> => {
+  await send('builder', '01');
+  await send('builder', '02');
+  const finish = async (ticket: string, file: string): Promise<void> => {
+    await commit(worktree(ticket), file);
+    await submit('builder', ticket, 'implemented');
+    await send('reviewer', ticket);
+    await submit('reviewer', ticket, 'pass');
+  };
+  await finish('01', 'one.txt');
+  await finish('02', 'two.txt');
+  await approveGate2();
 };
 
 void test('every ticket merged: the Run closes, and --remove-worktree removes each ticket worktree', () =>

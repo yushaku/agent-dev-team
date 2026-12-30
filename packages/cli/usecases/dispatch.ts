@@ -1,11 +1,11 @@
-// `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the ticket's own worktree.
+// `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the ticket's worktree.
 import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
 import { absent, conflicting } from '../domain/integrate.ts';
 import { type Picked, pickAlias } from '../domain/pick-alias.ts';
-import { plan, refuse, startCommitKey, type PlannedLaunch, workspaceKey } from '../domain/plan.ts';
+import { type Effect, plan, refuse, startCommitKey, type PlannedLaunch, workspaceKey } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
-import type { Snapshot } from '../domain/snapshot.ts';
+import type { Snapshot, Worktree } from '../domain/snapshot.ts';
 import { allPass, asksChanges, builder, changesRequested, dispatchedType, holderOf, landed, type Report, type RunState, ticketNo } from '../domain/state.ts';
 import type { UseCase } from '../domain/use-case.ts';
 import { type Work, workerSpec } from '../domain/worker-spec.ts';
@@ -164,31 +164,61 @@ function workOf(snapshot: Snapshot, role: string, no: string): Work {
     : { kind: 'ticket' };
 }
 
-/** The worktree of the ticket's earlier Tasks, else a new one at the commit read under `startKey`. */
-function worktreeOf({ state }: Snapshot, no: string, startKey: string): PlannedLaunch['worktree'] {
-  const path = state.workspaces[no];
-  return path ? { path } : { newChild: `${state.feature}-${no}`, baseKey: startKey };
+/** Every worktree a Task ran in, the latest first. */
+const worktreesUsed = (events: readonly TeamEvent[]): readonly string[] => [
+  ...new Set(
+    events
+      .filter(({ type }) => type === dispatchedType)
+      .map((event) => field(event, 'workspace'))
+      .filter(Boolean)
+      .toReversed(),
+  ),
+];
+
+/**
+ * A worktree an earlier ticket finished in, for the next ticket to go on in: Git has its HEAD in the feature branch,
+ * nothing in it is uncommitted, no Task is out there, and each ticket it holds passed and merged.
+ * Tickets that run beside each other find none free, and get a worktree each.
+ */
+function freeWorktree({ state, events, delivery }: Snapshot): Worktree | undefined {
+  const free = (worktree: Worktree | undefined): worktree is Worktree =>
+    worktree?.head !== undefined &&
+    worktree.error === undefined &&
+    worktree.merged &&
+    worktree.changes.length === 0 &&
+    !worktree.isCurrent &&
+    !state.tasksOut.some(({ workspace }) => workspace === worktree.path) &&
+    state.tickets
+      .filter(({ no }) => state.workspaces[no] === worktree.path)
+      .every((ticket) => landed(ticket, state.workspaces) && !absent(delivery, ticket.no));
+  return worktreesUsed(events)
+    .map((path) => delivery?.worktrees.find((worktree) => worktree.path === path))
+    .find(free);
 }
 
 /**
- * The ticket's last Dispatch in this role, when its worker can take the next step in its own session:
- * it is no longer out and ran on the alias picked now.
+ * The latest Dispatch in this role in the worktree, when its worker can take the next step in its own session:
+ * it is no longer out and ran on the alias picked now. `sameTicket`: it worked on this ticket.
  */
 function sessionToFollow(
   { state, events }: Snapshot,
   input: DispatchInput,
   alias: string,
-): { readonly dispatchId: string; readonly workspace: string } | undefined {
-  const no = ticketNo(input.ticket);
-  const last = dispatchesOf(events, no).findLast((event) => field(event, 'role') === input.role);
+  workspace: string | undefined,
+): { readonly dispatchId: string; readonly workspace: string; readonly sameTicket: boolean } | undefined {
+  const last = events.findLast((event) => event.type === dispatchedType && field(event, 'role') === input.role && field(event, 'workspace') === workspace);
   const dispatchId = last && field(last, 'dispatch_id');
-  const workspace = state.workspaces[no];
   if (input.fresh || !last || !dispatchId || !workspace || field(last, 'catalog') !== alias) {
     return undefined;
   }
   const out = state.tasksOut.some(({ id }) => id === field(last, taskIdField));
-  return out ? undefined : { dispatchId, workspace };
+  return out ? undefined : { dispatchId, workspace, sameTicket: ticketNo(field(last, 'ticket')) === ticketNo(input.ticket) };
 }
+
+const heldBy = (state: RunState, path: string): string => {
+  const held = state.tickets.filter(({ no }) => state.workspaces[no] === path).map(({ no }) => no);
+  return held.length > 0 ? `ticket ${held.join(', ')}` : 'earlier work';
+};
 
 function pickNote(config: ProjectConfig, role: string, { alias, tier, fallback }: Picked): string {
   const why = tier ? `tier ${tier}` : '--catalog';
@@ -199,6 +229,8 @@ const absolute = (root: string, path: string): string => (path.startsWith('/') ?
 
 export const dispatch: UseCase<DispatchInput> = {
   name: 'dispatch',
+  // Whether an earlier ticket's worktree is clean enough to go on in.
+  readsChanges: true,
   policies: [oneTaskPerTicket, maxConcurrentAgents, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
     const { state, events, config, mainCheckout, skillsDir, teamBin } = snapshot;
@@ -224,8 +256,11 @@ export const dispatch: UseCase<DispatchInput> = {
     const workerKey = `worker:${key}`;
     const { alias, agent, model, effort, tier, fallback } = picked;
     const startKey = startCommitKey(workerKey);
-    const worktree = worktreeOf(snapshot, no, startKey);
-    const follow = sessionToFollow(snapshot, input, alias);
+    const own = state.workspaces[no];
+    const lane = own ? undefined : freeWorktree(snapshot);
+    const path = lane?.path ?? own;
+    const worktree: PlannedLaunch['worktree'] = path ? { path } : { newChild: `${feature}-${no}`, baseKey: startKey };
+    const follow = sessionToFollow(snapshot, input, alias, path);
     const title = `${no} ${role} r${String(round)}: ${ticket.slug}`;
     const spec = workerSpec({
       feature,
@@ -238,8 +273,32 @@ export const dispatch: UseCase<DispatchInput> = {
       skillsDir,
       teamBin,
       work: workOf(snapshot, role, no),
-      followUp: follow !== undefined,
+      followUp: follow?.sameTicket,
     });
+    // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
+    const startEffects: Effect[] = own
+      ? []
+      : [
+          { kind: 'git.readCommit', key: startKey, branch: state.branch },
+          ...(lane ? [{ kind: 'git.fastForward' as const, path: lane.path, commitKey: startKey }] : []),
+        ];
+    const launchEffects: Effect[] = follow
+      ? [
+          {
+            kind: 'orca.followUp',
+            key: workerKey,
+            taskKey: key,
+            dispatchId: follow.dispatchId,
+            workspace: follow.workspace,
+            subject: title,
+            spec,
+            fresh: `team dispatch ${role} --ticket ${no} --fresh`,
+          },
+        ]
+      : [
+          { kind: 'orca.createTask', key, title, spec },
+          { kind: 'orca.startWorker', key: workerKey, taskKey: key, launch: { worktree, agent, ...(model && { model }), ...(effort && { effort }) } },
+        ];
     return plan(
       (made) => [
         {
@@ -269,32 +328,11 @@ export const dispatch: UseCase<DispatchInput> = {
         },
       ],
       {
-        effects: follow
-          ? [
-              {
-                kind: 'orca.followUp',
-                key: workerKey,
-                taskKey: key,
-                ...follow,
-                subject: title,
-                spec,
-                fresh: `team dispatch ${role} --ticket ${no} --fresh`,
-              },
-            ]
-          : [
-              // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
-              ...('newChild' in worktree ? [{ kind: 'git.readCommit' as const, key: startKey, branch: state.branch }] : []),
-              { kind: 'orca.createTask', key, title, spec },
-              {
-                kind: 'orca.startWorker',
-                key: workerKey,
-                taskKey: key,
-                launch: { worktree, agent, ...(model && { model }), ...(effort && { effort }) },
-              },
-            ],
+        effects: [...startEffects, ...launchEffects],
         notes: [
           pickNote(config, role, picked),
-          ...(follow ? [`in the session of ${follow.dispatchId}, which did this ticket's last ${role} step (--fresh for a new worker)`] : []),
+          ...(lane ? [`in ${lane.path}, where ${heldBy(state, lane.path)} finished, moved to ${state.branch}`] : []),
+          ...(follow ? [`in the session of ${follow.dispatchId}, the last ${role} there (--fresh for a new worker)`] : []),
         ],
       },
     );

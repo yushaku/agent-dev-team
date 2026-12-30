@@ -277,11 +277,13 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
     positional: { kind: 'tuple', parameters: [{ brief: 'A role of .team/config.yaml, e.g. builder', parse: String, placeholder: 'role' }] },
   },
   docs: {
-    brief: "Start a worker on a ticket's next step, in the ticket's own worktree",
+    brief: "Start a worker on a ticket's next step, in the ticket's worktree",
     fullDescription:
-      "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. " +
-      "When the ticket's last worker in this role has finished and ran on the alias picked now, the step goes to that worker's own session " +
-      '(reopened if Orca closed it), so a fix round or a rejected gate2 reaches the worker that knows the work; --fresh starts a new worker instead. ' +
+      "Start a worker on a ticket's next step. A ticket's first dispatch goes on in a worktree whose tickets all passed and merged, " +
+      'with nothing uncommitted and no Task out, moved forward to the feature branch; with none free it creates a worktree from the feature branch. ' +
+      'Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, ' +
+      "the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches " +
+      'the worker that knows the work; --fresh starts a new worker instead. ' +
       'Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). ' +
       'Each is overridden on its own with --override <id> --because <why>.',
   },

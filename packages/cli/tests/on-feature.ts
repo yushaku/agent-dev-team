@@ -79,6 +79,7 @@ export async function onFeature(
         mergeTree: notUsed,
         commitTree: notUsed,
         moveBranch: notUsed,
+        fastForward: notUsed,
         changes: () => Promise.resolve([]),
         ...git,
       },

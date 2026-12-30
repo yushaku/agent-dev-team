@@ -7884,6 +7884,9 @@ var gitCli = {
   async moveBranch(cwd, branch, from, to) {
     await exec("git", ["update-ref", "-m", "team integrate", `refs/heads/${branch}`, to, from], cwd);
   },
+  async fastForward(worktree, commit) {
+    await exec("git", ["merge", "--ff-only", "--quiet", commit], worktree);
+  },
   async changes(worktree) {
     const status3 = await exec("git", ["status", "--porcelain", "--untracked-files=normal"], worktree);
     return status3 ? status3.split("\n").map((line) => line.trim()) : [];
@@ -10589,6 +10592,7 @@ var noFacts = (feature, checkRoles2) => ({
   closed: false,
   gates: {},
   workspaces: {},
+  lastTicketIn: {},
   tickets: [],
   integrations: {},
   reports: [],
@@ -10634,8 +10638,10 @@ function apply(facts, event) {
     }
     case "task.dispatched": {
       const path = field(event, "workspace");
-      const workspaces = path ? { ...facts.workspaces, [ticketNo(field(event, "ticket"))]: path } : facts.workspaces;
-      return { ...facts, workspaces, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const no = ticketNo(field(event, "ticket"));
+      const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
+      const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
+      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
       return withReport(facts, event);
@@ -10762,6 +10768,10 @@ function openWork(tickets, workspaces) {
 
 // domain/integrate.ts
 var worktreeOfTicket = ({ workspaces }, delivery, no) => delivery?.worktrees.find(({ path }) => path === workspaces[no]);
+function worktreeAhead(state, delivery, no) {
+  const worktree = worktreeOfTicket(state, delivery, no);
+  return worktree && state.lastTicketIn[worktree.path] === no ? worktree : void 0;
+}
 function passedCommit({ reports, checkRoles: checkRoles2 }, no) {
   const own = reports.filter(({ ticket }) => ticket === no);
   const build = own.findLast(({ role }) => role === builder);
@@ -10855,7 +10865,7 @@ var ticketNotIntegrated = {
     if (missing) {
       return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
     }
-    const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeOfTicket(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
+    const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeAhead(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
     return ahead ? {
       message: `the worktree ${ahead.worktree?.path ?? ""} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
       fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`
@@ -11027,12 +11037,13 @@ function strayItems(team, state, delivery, { claim }) {
       const line2 = `ticket ${no}: Git cannot compare it with ${delivery.branch} (${work.error}); repair the history in ${state.workspaces[no]}`;
       return merging.has(no) ? [] : [{ kind: "judgement", line: line2, ticket: no }];
     }
-    if (!passed(ticket) || !worktree?.head || worktree.merged || worktree.head === work.commit) {
+    const ahead = worktreeAhead(state, delivery, no);
+    if (!passed(ticket) || !ahead?.head || ahead.merged || ahead.head === work.commit) {
       return [];
     }
     const busy = claim(no);
     const review = busy ? `${busy}, have them reviewed later` : `have them reviewed (${dispatch(team, builder, no)})`;
-    const line = `ticket ${no} has commits after the ones that passed, in ${worktree.path}: ${review}, or drop them`;
+    const line = `ticket ${no} has commits after the ones that passed, in ${ahead.path}: ${review}, or drop them`;
     return [{ kind: "judgement", line, ticket: no }];
   });
 }
@@ -11305,21 +11316,28 @@ function workOf(snapshot, role, no) {
   const merge = role === builder && conflicting(snapshot.delivery, no) ? snapshot.state.branch : void 0;
   return reviews.length > 0 || poAnswer || merge ? { kind: "fix", reports: reviews, ...poAnswer && { poAnswer }, ...merge && { merge } } : { kind: "ticket" };
 }
-function worktreeOf({ state }, no, startKey) {
-  const path = state.workspaces[no];
-  return path ? { path } : { newChild: `${state.feature}-${no}`, baseKey: startKey };
+var worktreesUsed = (events) => [
+  ...new Set(
+    events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")).filter(Boolean).toReversed()
+  )
+];
+function freeWorktree({ state, events, delivery }) {
+  const free = (worktree) => worktree?.head !== void 0 && worktree.error === void 0 && worktree.merged && worktree.changes.length === 0 && !worktree.isCurrent && !state.tasksOut.some(({ workspace }) => workspace === worktree.path) && state.tickets.filter(({ no }) => state.workspaces[no] === worktree.path).every((ticket) => landed(ticket, state.workspaces) && !absent(delivery, ticket.no));
+  return worktreesUsed(events).map((path) => delivery?.worktrees.find((worktree) => worktree.path === path)).find(free);
 }
-function sessionToFollow({ state, events }, input, alias) {
-  const no = ticketNo(input.ticket);
-  const last = dispatchesOf(events, no).findLast((event) => field(event, "role") === input.role);
+function sessionToFollow({ state, events }, input, alias, workspace) {
+  const last = events.findLast((event) => event.type === dispatchedType && field(event, "role") === input.role && field(event, "workspace") === workspace);
   const dispatchId = last && field(last, "dispatch_id");
-  const workspace = state.workspaces[no];
   if (input.fresh || !last || !dispatchId || !workspace || field(last, "catalog") !== alias) {
     return void 0;
   }
   const out = state.tasksOut.some(({ id }) => id === field(last, taskIdField));
-  return out ? void 0 : { dispatchId, workspace };
+  return out ? void 0 : { dispatchId, workspace, sameTicket: ticketNo(field(last, "ticket")) === ticketNo(input.ticket) };
 }
+var heldBy = (state, path) => {
+  const held = state.tickets.filter(({ no }) => state.workspaces[no] === path).map(({ no }) => no);
+  return held.length > 0 ? `ticket ${held.join(", ")}` : "earlier work";
+};
 function pickNote(config, role, { alias, tier, fallback }) {
   const why = tier ? `tier ${tier}` : "--catalog";
   return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ""})`;
@@ -11327,6 +11345,8 @@ function pickNote(config, role, { alias, tier, fallback }) {
 var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
 var dispatch2 = {
   name: "dispatch",
+  // Whether an earlier ticket's worktree is clean enough to go on in.
+  readsChanges: true,
   policies: [oneTaskPerTicket, maxConcurrentAgents, ticketBlocked, reviewWithoutBuild],
   decide: (snapshot, input) => {
     const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
@@ -11352,8 +11372,11 @@ var dispatch2 = {
     const workerKey = `worker:${key}`;
     const { alias, agent, model, effort, tier, fallback } = picked;
     const startKey = startCommitKey(workerKey);
-    const worktree = worktreeOf(snapshot, no, startKey);
-    const follow = sessionToFollow(snapshot, input, alias);
+    const own = state.workspaces[no];
+    const lane = own ? void 0 : freeWorktree(snapshot);
+    const path = lane?.path ?? own;
+    const worktree = path ? { path } : { newChild: `${feature}-${no}`, baseKey: startKey };
+    const follow = sessionToFollow(snapshot, input, alias, path);
     const title = `${no} ${role} r${String(round)}: ${ticket.slug}`;
     const spec = workerSpec({
       feature,
@@ -11366,8 +11389,27 @@ var dispatch2 = {
       skillsDir: skillsDir2,
       teamBin: teamBin2,
       work: workOf(snapshot, role, no),
-      followUp: follow !== void 0
+      followUp: follow?.sameTicket
     });
+    const startEffects = own ? [] : [
+      { kind: "git.readCommit", key: startKey, branch: state.branch },
+      ...lane ? [{ kind: "git.fastForward", path: lane.path, commitKey: startKey }] : []
+    ];
+    const launchEffects = follow ? [
+      {
+        kind: "orca.followUp",
+        key: workerKey,
+        taskKey: key,
+        dispatchId: follow.dispatchId,
+        workspace: follow.workspace,
+        subject: title,
+        spec,
+        fresh: `team dispatch ${role} --ticket ${no} --fresh`
+      }
+    ] : [
+      { kind: "orca.createTask", key, title, spec },
+      { kind: "orca.startWorker", key: workerKey, taskKey: key, launch: { worktree, agent, ...model && { model }, ...effort && { effort } } }
+    ];
     return plan(
       (made) => [
         {
@@ -11397,30 +11439,11 @@ var dispatch2 = {
         }
       ],
       {
-        effects: follow ? [
-          {
-            kind: "orca.followUp",
-            key: workerKey,
-            taskKey: key,
-            ...follow,
-            subject: title,
-            spec,
-            fresh: `team dispatch ${role} --ticket ${no} --fresh`
-          }
-        ] : [
-          // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
-          ..."newChild" in worktree ? [{ kind: "git.readCommit", key: startKey, branch: state.branch }] : [],
-          { kind: "orca.createTask", key, title, spec },
-          {
-            kind: "orca.startWorker",
-            key: workerKey,
-            taskKey: key,
-            launch: { worktree, agent, ...model && { model }, ...effort && { effort } }
-          }
-        ],
+        effects: [...startEffects, ...launchEffects],
         notes: [
           pickNote(config, role, picked),
-          ...follow ? [`in the session of ${follow.dispatchId}, which did this ticket's last ${role} step (--fresh for a new worker)`] : []
+          ...lane ? [`in ${lane.path}, where ${heldBy(state, lane.path)} finished, moved to ${state.branch}`] : [],
+          ...follow ? [`in the session of ${follow.dispatchId}, the last ${role} there (--fresh for a new worker)`] : []
         ]
       }
     );
@@ -12071,11 +12094,11 @@ async function deliveryOf(git, context, events, state, changes) {
   const paths = new Set(events.filter(({ type }) => type === dispatchedType).map((event) => field(event, "workspace")));
   paths.delete("");
   const feature = await git.findBranch(context.mainCheckout, branch);
-  const worktrees = await Promise.all([...paths].map((path) => worktreeOf2(git, context, feature?.head, path, changes)));
+  const worktrees = await Promise.all([...paths].map((path) => worktreeOf(git, context, feature?.head, path, changes)));
   const tickets = await Promise.all(state.tickets.map((ticket) => workOf2(git, context.mainCheckout, feature?.head, state, ticket, worktrees)));
   return { branch, ...feature, worktrees, tickets: Object.fromEntries(tickets.flat()) };
 }
-async function worktreeOf2(git, { mainCheckout, worktree }, tip, path, withChanges) {
+async function worktreeOf(git, { mainCheckout, worktree }, tip, path, withChanges) {
   try {
     return await readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges);
   } catch (error) {
@@ -12195,6 +12218,20 @@ async function applyOne(deps2, context, runId, effect, made) {
     }
     case "git.ensureBranch": {
       await deps2.git.ensureBranch(context.worktree, effect.branch, effect.base);
+      return;
+    }
+    case "git.fastForward": {
+      const commit = made.get(effect.commitKey);
+      if (!commit) {
+        throw new Error(`plan: ${effect.path} needs ${effect.commitKey} first`);
+      }
+      await deps2.git.fastForward(effect.path, commit).catch((error) => {
+        const why = error.message.replaceAll(/\s+/g, " ");
+        throw new Error(`${effect.path} cannot move to ${commit}: ${why}; nothing was started
+  fix: commit or clean what is there, then rerun`, {
+          cause: error
+        });
+      });
       return;
     }
     case "orca.createTask": {
@@ -12856,8 +12893,8 @@ var dispatchCommand = buildCommand({
     positional: { kind: "tuple", parameters: [{ brief: "A role of .team/config.yaml, e.g. builder", parse: String, placeholder: "role" }] }
   },
   docs: {
-    brief: "Start a worker on a ticket's next step, in the ticket's own worktree",
-    fullDescription: "Start a worker on a ticket's next step. The first dispatch of a ticket creates its worktree from the feature branch; later ones reuse it. When the ticket's last worker in this role has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round or a rejected gate2 reaches the worker that knows the work; --fresh starts a new worker instead. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
+    brief: "Start a worker on a ticket's next step, in the ticket's worktree",
+    fullDescription: "Start a worker on a ticket's next step. A ticket's first dispatch goes on in a worktree whose tickets all passed and merged, with nothing uncommitted and no Task out, moved forward to the feature branch; with none free it creates a worktree from the feature branch. Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches the worker that knows the work; --fresh starts a new worker instead. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
   }
 });
 var submitCommand = buildCommand({

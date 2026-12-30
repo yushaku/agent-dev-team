@@ -8,6 +8,12 @@ import { builder, holderOf, passed, type RunState, type TicketState, unmerged } 
 export const worktreeOfTicket = ({ workspaces }: Pick<RunState, 'workspaces'>, delivery: Delivery | undefined, no: string): Worktree | undefined =>
   delivery?.worktrees.find(({ path }) => path === workspaces[no]);
 
+/** The ticket's worktree while no later ticket went on in it: only then are commits there past its pass its own. */
+export function worktreeAhead(state: Pick<RunState, 'workspaces' | 'lastTicketIn'>, delivery: Delivery | undefined, no: string): Worktree | undefined {
+  const worktree = worktreeOfTicket(state, delivery, no);
+  return worktree && state.lastTicketIn[worktree.path] === no ? worktree : undefined;
+}
+
 /**
  * The commit the ticket passed at: what the earliest standing pass since its latest build named, so nothing a check did
  * not see goes in. Passes recorded without one (an older CLI) stand for the build's commit. '' when none was named.

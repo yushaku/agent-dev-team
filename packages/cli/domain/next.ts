@@ -1,5 +1,5 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
-import { absent, dueTickets, integration, type Obstacle, worktreeOfTicket } from './integrate.ts';
+import { absent, dueTickets, integration, type Obstacle, worktreeAhead, worktreeOfTicket } from './integrate.ts';
 import type { Delivery } from './snapshot.ts';
 import { builder, holderOf, landed, openWork, passed, type RunState, type TicketState, unmerged, type Waiting } from './state.ts';
 
@@ -152,12 +152,13 @@ function strayItems(team: Cli, state: RunState, delivery: Delivery | undefined, 
       const line = `ticket ${no}: Git cannot compare it with ${delivery.branch} (${work.error}); repair the history in ${state.workspaces[no]}`;
       return merging.has(no) ? [] : [{ kind: 'judgement', line, ticket: no }];
     }
-    if (!passed(ticket) || !worktree?.head || worktree.merged || worktree.head === work.commit) {
+    const ahead = worktreeAhead(state, delivery, no);
+    if (!passed(ticket) || !ahead?.head || ahead.merged || ahead.head === work.commit) {
       return [];
     }
     const busy = claim(no);
     const review = busy ? `${busy}, have them reviewed later` : `have them reviewed (${dispatch(team, builder, no)})`;
-    const line = `ticket ${no} has commits after the ones that passed, in ${worktree.path}: ${review}, or drop them`;
+    const line = `ticket ${no} has commits after the ones that passed, in ${ahead.path}: ${review}, or drop them`;
     return [{ kind: 'judgement', line, ticket: no }];
   });
 }

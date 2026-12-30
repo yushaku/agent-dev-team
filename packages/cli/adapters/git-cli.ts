@@ -64,6 +64,9 @@ export const gitCli: Git = {
   async moveBranch(cwd, branch, from, to) {
     await exec('git', ['update-ref', '-m', 'team integrate', `refs/heads/${branch}`, to, from], cwd);
   },
+  async fastForward(worktree, commit) {
+    await exec('git', ['merge', '--ff-only', '--quiet', commit], worktree);
+  },
   async changes(worktree) {
     const status = await exec('git', ['status', '--porcelain', '--untracked-files=normal'], worktree);
     return status ? status.split('\n').map((line) => line.trim()) : [];

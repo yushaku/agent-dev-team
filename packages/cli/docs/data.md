@@ -99,7 +99,7 @@ Mỗi bước trong chu trình là một type:
 | Ticket đang ở round mấy | `round` bắt đầu từ 1, do `team dispatch` ghi vào `task.dispatched`, và tăng 1 khi một check báo `changes requested` |
 | Reviewer cần đọc report nào | `report_path` của `report.submitted` gần nhất từ builder |
 | Lần trước dùng catalog nào | `task.dispatched` trước đó |
-| Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất của ticket; chưa có thì tạo worktree mới từ branch của feature |
+| Worker chạy ở worktree nào | `workspace` của `task.dispatched` gần nhất của ticket; chưa có thì worktree rảnh của ticket trước (đã pass và merge, sạch, không Task đang chạy), fast-forward lên branch feature; không có thì tạo worktree mới từ branch của feature |
 | Review từ commit nào | `start_commit` của ticket; ticket chưa dispatch thì branch của feature; CLI cũ đã dispatch mà không ghi thì spec nói rõ là không biết |
 | Còn worker đang chạy không | Orca |
 | Ticket đã đạt đã vào branch của feature chưa | `ticket.integrated`; report mới của builder làm nó hết hiệu lực |

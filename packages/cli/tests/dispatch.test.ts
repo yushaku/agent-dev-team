@@ -244,7 +244,7 @@ void test("a rejected gate2 goes to the session of the ticket's last builder, an
     await rejectGate2(run.team, 'the button is too small');
     const { code, out, err } = await run.dispatch('builder', '01');
     assert.deepEqual({ code, err }, { code: 0, err: '' });
-    assert.match(out, /^in the session of ctx_of_task_1, which did this ticket's last builder step \(--fresh for a new worker\)$/m);
+    assert.match(out, /^in the session of ctx_of_task_1, the last builder there \(--fresh for a new worker\)$/m);
     assert.deepEqual(run.sent[2], { ...run.sent[2], title: '01 builder r1: api', followUp: 'ctx_of_task_1' });
     assert.equal(run.sent[2].launch, undefined);
     const spec = specOf(run);

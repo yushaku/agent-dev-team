@@ -18,6 +18,8 @@ export type Effect =
   /** The commit `branch` is at; fails when it has none. */
   | { readonly kind: 'git.readCommit'; readonly key: string; readonly branch: string }
   | { readonly kind: 'git.ensureBranch'; readonly key: string; readonly branch: string; readonly base: string }
+  /** Moves the worktree at `path` forward to the commit read under `commitKey`. */
+  | { readonly kind: 'git.fastForward'; readonly path: string; readonly commitKey: string }
   | { readonly kind: 'orca.createTask'; readonly key: string; readonly title: string; readonly spec: string }
   | { readonly kind: 'orca.startWorker'; readonly key: string; readonly taskKey: string; readonly launch: PlannedLaunch }
   /**

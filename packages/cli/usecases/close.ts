@@ -1,5 +1,5 @@
 // `team close`: checks every passed ticket is in the feature branch and closes the Run. It never merges into the base branch.
-import { absent, worktreeOfTicket } from '../domain/integrate.ts';
+import { absent, worktreeAhead, worktreeOfTicket } from '../domain/integrate.ts';
 import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Delivery, Worktree } from '../domain/snapshot.ts';
@@ -68,7 +68,7 @@ const ticketNotIntegrated: Policy<CloseInput> = {
     // Later work in a worktree, which no check saw. A gone worktree has none.
     const ahead = state.tickets
       .filter((ticket) => passed(ticket))
-      .map(({ no }) => ({ no, worktree: worktreeOfTicket(state, delivery, no) }))
+      .map(({ no }) => ({ no, worktree: worktreeAhead(state, delivery, no) }))
       .find(({ worktree }) => worktree?.head && !worktree.merged);
     return ahead
       ? {

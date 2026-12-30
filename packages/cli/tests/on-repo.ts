@@ -56,19 +56,31 @@ export function onRepo(
     removed.push({ path, force });
     return Promise.resolve();
   };
+  /** Where each Dispatch runs; a Task's title starts with its ticket. */
+  const places = new Map<string, string>();
+  let titled = '';
+  const placed = (taskId: string, path: string) => {
+    worktrees.set(titled.slice(0, 2), path);
+    places.set(`ctx_of_${taskId}`, path);
+    return { dispatchId: `ctx_of_${taskId}`, workspace: path };
+  };
   const orca: Partial<Orca> = {
-    createTask: (_run, _title, spec) => Promise.resolve(`task_${String(specs.push(spec))}`),
+    createTask: (_run, title, spec) => {
+      titled = title;
+      return Promise.resolve(`task_${String(specs.push(spec))}`);
+    },
     startWorker: async (_run, taskId, { worktree }: WorkerLaunch) => {
       if ('path' in worktree) {
-        return { dispatchId: `ctx_of_${taskId}`, workspace: worktree.path };
+        return placed(taskId, worktree.path);
       }
       const path = join(root, '.git', worktree.newChild);
       await git(root, 'worktree', 'add', '-q', '-b', worktree.newChild, path, worktree.base);
-      worktrees.set(worktree.newChild.slice(-2), path);
-      return { dispatchId: `ctx_of_${taskId}`, workspace: path };
+      return placed(taskId, path);
     },
-    followUp: (_run, _dispatch, _title, spec) => {
+    followUp: (_run, dispatch, title, spec) => {
+      titled = title;
       const taskId = `task_${String(specs.push(spec))}`;
+      placed(taskId, places.get(dispatch) ?? assert.fail(`no Dispatch ${dispatch}`));
       return Promise.resolve({ taskId, dispatchId: `ctx_of_${taskId}` });
     },
     workerDone: () => Promise.resolve(),
