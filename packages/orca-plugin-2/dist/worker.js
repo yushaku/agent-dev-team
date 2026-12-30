@@ -277,7 +277,7 @@ var noFacts = (feature, checkRoles2) => ({
   workspaces: {},
   lastTicketIn: {},
   tickets: [],
-  integrations: {},
+  integrations: [],
   paths: {},
   links: {},
   synced: [],
@@ -345,7 +345,7 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      const task = { ticket: no, role: field(event, "role"), round: event.data.round };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round, seq: event.seq, at: event.at };
       const dispatches2 = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
       return { ...facts, workspaces, lastTicketIn, dispatches: dispatches2, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
@@ -355,7 +355,7 @@ function apply(facts, event) {
     case "ticket.integrated": {
       const no = field(event, "ticket");
       const commit = field(event, "commit");
-      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      const integrations = [...facts.integrations, integrationOf(facts, no, event)];
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
     }
     case "tracker.synced": {
@@ -412,8 +412,18 @@ function withSubmission(facts, event) {
   if (!Object.hasOwn(facts.dispatches, id)) {
     return facts;
   }
-  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  const { ticket, role, round, at } = facts.dispatches[id];
+  const ms = Date.parse(event.at) - Date.parse(at);
+  const submission = { ticket, role, round, task: id, ms, seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
   return { ...facts, submissions: [...facts.submissions, submission] };
+}
+function integrationOf({ integrations, submissions, dispatches: dispatches2 }, ticket, { seq, at }) {
+  const earlier = integrations.filter((known) => known.ticket === ticket);
+  const since = earlier.at(-1)?.seq ?? 0;
+  const reported = new Set(submissions.map(({ task }) => task));
+  const unreported = Object.entries(dispatches2).filter(([id, sent]) => sent.ticket === ticket && sent.seq > since && !reported.has(id)).length;
+  const work = submissions.filter((given) => given.ticket === ticket && given.seq > since);
+  return { ticket, n: earlier.length + 1, seq, at, work, unreported };
 }
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));

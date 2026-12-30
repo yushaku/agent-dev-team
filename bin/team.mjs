@@ -8749,20 +8749,20 @@ var UnsatisfiedPositionalError = class extends ArgumentScannerError {
    * If specified, indicates the minimum number of arguments that are expected and the last argument count.
    */
   limit;
-  constructor(placeholder, limit) {
+  constructor(placeholder2, limit) {
     let message;
     if (limit) {
-      message = `Expected at least ${limit[0]} argument(s) for ${placeholder}`;
+      message = `Expected at least ${limit[0]} argument(s) for ${placeholder2}`;
       if (limit[1] === 0) {
         message += " but found none";
       } else {
         message += ` but only found ${limit[1]}`;
       }
     } else {
-      message = `Expected argument for ${placeholder}`;
+      message = `Expected argument for ${placeholder2}`;
     }
     super(message);
-    this.placeholder = placeholder;
+    this.placeholder = placeholder2;
     this.limit = limit;
   }
 };
@@ -9133,25 +9133,25 @@ function buildArgumentScanner(parameters, config) {
         }
         positionalValues_p = allSettledOrElse(
           positionalInputs.map(async (input, i) => {
-            const placeholder = getPlaceholder(positional.parameter, i + 1);
-            return parseInput(placeholder, positional.parameter, input, context);
+            const placeholder2 = getPlaceholder(positional.parameter, i + 1);
+            return parseInput(placeholder2, positional.parameter, input, context);
           })
         );
       } else {
         positionalValues_p = allSettledOrElse(
           positional.parameters.map(async (param, i) => {
-            const placeholder = getPlaceholder(param, i + 1);
+            const placeholder2 = getPlaceholder(param, i + 1);
             const input = positionalInputs[i];
             if (typeof input !== "string") {
               if (typeof param.default === "string") {
-                return parseInput(placeholder, param, param.default, context);
+                return parseInput(placeholder2, param, param.default, context);
               }
               if (param.optional) {
                 return;
               }
-              throw new UnsatisfiedPositionalError(placeholder);
+              throw new UnsatisfiedPositionalError(placeholder2);
             }
-            return parseInput(placeholder, param, input, context);
+            return parseInput(placeholder2, param, input, context);
           })
         );
       }
@@ -10048,8 +10048,8 @@ function formatUsageLineForParameters(parameters, args) {
     if (flag3.kind === "enum" && typeof flag3.placeholder !== "string") {
       return [flag3, `${displayName} ${flag3.values.join("|")}`];
     }
-    const placeholder = flag3.placeholder ?? "value";
-    return [flag3, `${displayName} ${placeholder}`];
+    const placeholder2 = flag3.placeholder ?? "value";
+    return [flag3, `${displayName} ${placeholder2}`];
   }).map(([flag3, usage]) => {
     if (flag3.kind === "parsed" && flag3.variadic) {
       if (isOptionalAtRuntime(flag3)) {
@@ -10622,7 +10622,7 @@ var noFacts = (feature, checkRoles2) => ({
   workspaces: {},
   lastTicketIn: {},
   tickets: [],
-  integrations: {},
+  integrations: [],
   paths: {},
   links: {},
   synced: [],
@@ -10676,7 +10676,7 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      const task = { ticket: no, role: field(event, "role"), round: event.data.round };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round, seq: event.seq, at: event.at };
       const dispatches = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
       return { ...facts, workspaces, lastTicketIn, dispatches, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
@@ -10686,7 +10686,7 @@ function apply(facts, event) {
     case "ticket.integrated": {
       const no = field(event, "ticket");
       const commit = field(event, "commit");
-      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      const integrations = [...facts.integrations, integrationOf(facts, no, event)];
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
     }
     case "tracker.synced": {
@@ -10743,8 +10743,18 @@ function withSubmission(facts, event) {
   if (!Object.hasOwn(facts.dispatches, id)) {
     return facts;
   }
-  const submission = { ...facts.dispatches[id], seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  const { ticket, role, round, at } = facts.dispatches[id];
+  const ms = Date.parse(event.at) - Date.parse(at);
+  const submission = { ticket, role, round, task: id, ms, seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
   return { ...facts, submissions: [...facts.submissions, submission] };
+}
+function integrationOf({ integrations, submissions, dispatches }, ticket, { seq, at }) {
+  const earlier = integrations.filter((known) => known.ticket === ticket);
+  const since = earlier.at(-1)?.seq ?? 0;
+  const reported2 = new Set(submissions.map(({ task }) => task));
+  const unreported = Object.entries(dispatches).filter(([id, sent]) => sent.ticket === ticket && sent.seq > since && !reported2.has(id)).length;
+  const work = submissions.filter((given) => given.ticket === ticket && given.seq > since);
+  return { ticket, n: earlier.length + 1, seq, at, work, unreported };
 }
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
@@ -10843,7 +10853,7 @@ var dueTickets = (state, delivery) => (state.closed ? [] : state.tickets).filter
   (ticket) => (unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no)) && !ticket.lost && !holderOf(state, ticket.no) && state.tickets.every((other) => state.workspaces[other.no] !== state.workspaces[ticket.no] || passed(other))
 );
 function integratedEvent({ feature, runId, integrations }, no, commit, head) {
-  const idemKey = `integrate:${feature}:${no}:${String(integrations[no] ?? 0)}`;
+  const idemKey = `integrate:${feature}:${no}:${String(integrations.filter(({ ticket }) => ticket === no).length)}`;
   return { type: "ticket.integrated", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { ticket: no, commit, head } };
 }
 function integration(state, delivery, no) {
@@ -10986,17 +10996,33 @@ var close = {
 // domain/tracker.ts
 function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
-  return { id: `create:${ticket}`, ticket, tool: "create_task", args, makesTask: true };
+  return { id: `create:${ticket}`, ticket, tool: "create_task", args, takes: "task" };
 }
 function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
   const text4 = `${role} r${String(round)}: ${verdict}${commit && ` \xB7 commit ${commit.slice(0, 7)}`}`;
   return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
 }
 var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
-function syncedEvent({ feature, runId }, events, op, task) {
+var hourMs = 36e5;
+function agentTime({ work, unreported }) {
+  const total = (list) => list.reduce((sum, { ms }) => sum + ms, 0) / hourMs;
+  const steps = Object.values(Object.groupBy(work, ({ role, round }) => `${role} ${String(round)}`));
+  const split = steps.map((list) => ({ role: list[0].role, round: list[0].round, hours: Math.round(total(list) * 100) / 100 }));
+  return { hours: Math.ceil(total(work) * 4) / 4, split, skipped: unreported };
+}
+function localDate(at) {
+  const date = new Date(at);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+}
+function worklogOp(taskId, integration2) {
+  const { ticket, n, at } = integration2;
+  const args = { taskId, workDate: localDate(at), hours: "<the hours the PO chose>" };
+  return { id: `worklog:${ticket}:${String(n)}`, ticket, tool: "log_work", args, takes: "hours", agentTime: agentTime(integration2) };
+}
+function syncedEvent({ feature, runId }, events, op, given = {}) {
   const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
   const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ""}`;
-  return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...task && { task_id: task } } };
+  return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...given } };
 }
 function trackerOps(state, tracker, mainCheckout) {
   if (!tracker || state.closed) {
@@ -11010,10 +11036,11 @@ function trackerOps(state, tracker, mainCheckout) {
     }
     const taskId = state.links[no];
     const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
-    const status3 = Object.hasOwn(state.integrations, no) ? "awaiting_review" : started;
+    const status3 = state.integrations.some(({ ticket }) => ticket === no) ? "awaiting_review" : started;
     return status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
   });
-  return [...planned2, ...comments].filter(({ id }) => !state.synced.includes(id));
+  const worklogs = state.integrations.filter(({ ticket }) => Object.hasOwn(state.links, ticket)).map((one) => worklogOp(state.links[one.ticket], one));
+  return [...planned2, ...comments, ...worklogs].filter(({ id }) => !state.synced.includes(id));
 }
 
 // domain/next.ts
@@ -11874,20 +11901,30 @@ var status2 = ({ state, tasks, config, delivery }) => ({
 var trackerDone = {
   name: "tracker done",
   policies: [],
-  decide: ({ state, events, config, mainCheckout }, { op, task }) => {
+  decide: ({ state, events, config, mainCheckout }, { op, task, hours }) => {
     const ops = trackerOps(state, config.tracker, mainCheckout);
     const found2 = ops.find(({ id }) => id === op);
     if (!found2) {
       const pending = ops.map(({ id }) => id).join(", ");
       return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : "nothing is pending: team tracker pending");
     }
-    if (found2.makesTask && !task?.trim()) {
+    if (found2.takes === "task" && !task?.trim()) {
       return refuse(`${op} needs the id of the task it made`, `team tracker done ${op} --task <the id ${found2.tool} returned>`);
     }
-    if (!found2.makesTask && task !== void 0) {
+    if (found2.takes !== "task" && task !== void 0) {
       return refuse(`${op} takes no --task`, `team tracker done ${op}; team tracker link ${found2.ticket} <taskId> changes the link`);
     }
-    return plan([syncedEvent(state, events, op, task)]);
+    const range = `team tracker done ${op} --hours <more than 0, at most 24>`;
+    if (found2.takes === "hours" && hours === void 0) {
+      return refuse(`${op} needs the hours to log`, range);
+    }
+    if (found2.takes !== "hours" && hours !== void 0) {
+      return refuse(`${op} takes no --hours`, `team tracker done ${op}`);
+    }
+    if (hours !== void 0 && !(hours > 0 && hours <= 24)) {
+      return refuse(`--hours ${String(hours)} is not in (0, 24]`, range);
+    }
+    return plan([syncedEvent(state, events, op, { ...task && { task_id: task }, ...hours !== void 0 && { hours } })]);
   }
 };
 
@@ -11907,18 +11944,25 @@ var trackerLink = {
     if (state.links[no] === task) {
       return plan([]);
     }
-    return plan([syncedEvent(state, events, `link:${no}`, task)]);
+    return plan([syncedEvent(state, events, `link:${no}`, { task_id: task })]);
   }
 };
 
 // usecases/tracker-pending.ts
-var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map(({ id, ticket, tool, args, makesTask }) => {
+var trackerPending = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map(({ id, ticket, tool, args, takes, agentTime: agentTime2 }) => {
   const named = feature === void 0 ? "" : ` --feature ${feature}`;
-  const task = makesTask ? ` --task <the id ${tool} returned>` : "";
-  return { op: id, ticket, tool, args, done: `team tracker done ${id}${named}${task}` };
+  const given = takes ? ` ${placeholder(takes, tool)}` : "";
+  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: `team tracker done ${id}${named}${given}` };
 });
-var pendingLines = (ops) => ops.length > 0 ? ops.map(({ op, tool, args, done }) => `${op}
-  ${tool} ${JSON.stringify(args)}
+var placeholder = (takes, tool) => takes === "task" ? `--task <the id ${tool} returned>` : "--hours <the hours the PO chose>";
+function timeLine({ hours, split, skipped }) {
+  const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(", ");
+  const left = skipped > 0 ? `; ${String(skipped)} dispatch${skipped > 1 ? "es" : ""} without a report not counted` : "";
+  return `  agent time ${String(hours)} h${steps && `: ${steps}`}${left}
+`;
+}
+var pendingLines = (ops) => ops.length > 0 ? ops.map(({ op, tool, args, agentTime: agentTime2, done }) => `${op}
+${agentTime2 ? timeLine(agentTime2) : ""}  ${tool} ${JSON.stringify(args)}
   then: ${done}
 `).join("") : "no tracker op is pending\n";
 
@@ -12998,23 +13042,25 @@ var trackerPendingCommand = buildCommand({
   parameters: { flags: queryFlags },
   docs: {
     brief: "The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it",
-    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment."
+    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment. Each integration is a work log: the agent time since the one before is shown, and the PO chooses the hours to log."
   }
 });
 var trackerDoneCommand = buildCommand({
   func(flags, op) {
-    return reported(this, "tracker done", () => runCommand2(this.deps, trackerDone, { op, task: flags.task }, options(flags)));
+    const { task, hours } = flags;
+    return reported(this, "tracker done", () => runCommand2(this.deps, trackerDone, { op, task, hours }, options(flags)));
   },
   parameters: {
     flags: {
       ...commandFlags,
-      task: { kind: "parsed", parse: String, brief: "For a create op: the id create_task returned", placeholder: "id", optional: true }
+      task: { kind: "parsed", parse: String, brief: "For a create op: the id create_task returned", placeholder: "id", optional: true },
+      hours: { kind: "parsed", parse: Number, brief: "For a work log op: the hours the PO chose", placeholder: "h", optional: true }
     },
     positional: { kind: "tuple", parameters: [{ brief: "An op team tracker pending lists", parse: String, placeholder: "op" }] }
   },
   docs: {
     brief: "Record that the call of a pending op was made",
-    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, and on --task with any other op."
+    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, on a work log op without --hours in (0, 24], and on either flag with any other op."
   }
 });
 var trackerLinkCommand = buildCommand({

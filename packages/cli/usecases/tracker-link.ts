@@ -21,6 +21,6 @@ export const trackerLink: UseCase<TrackerLinkInput> = {
     if (state.links[no] === task) {
       return plan([]);
     }
-    return plan([syncedEvent(state, events, `link:${no}`, task)]);
+    return plan([syncedEvent(state, events, `link:${no}`, { task_id: task })]);
   },
 };

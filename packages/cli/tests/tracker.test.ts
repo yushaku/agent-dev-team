@@ -80,8 +80,9 @@ void test('only the latest wanted status is listed, and not again once recorded'
       },
     ]);
     await integrated(run);
-    assert.deepEqual(await ops(run), ['status:01:awaiting_review']);
+    assert.deepEqual(await ops(run), ['status:01:awaiting_review', 'worklog:01:1']);
     assert.equal((await run.team('tracker', 'done', 'status:01:awaiting_review')).code, 0);
+    assert.equal((await run.team('tracker', 'done', 'worklog:01:1', '--hours', '1')).code, 0);
     assert.deepEqual(await ops(run), []);
     assert.equal((await run.team('tracker', 'pending')).out, 'no tracker op is pending\n');
   }, linking));
