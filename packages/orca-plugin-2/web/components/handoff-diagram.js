@@ -110,6 +110,13 @@ export function renderHandoffDiagram(flow, { element, roleName, preferredRoles, 
     line.append(marker);
     plot.append(line);
   }
-  diagram.append(axis, plot, detail);
+  const viewport = element('div', 'handoff-diagram-scroll');
+  viewport.tabIndex = 0;
+  viewport.setAttribute('role', 'region');
+  viewport.ariaLabel = 'Timeline bàn giao, có thể cuộn ngang';
+  const canvas = element('div', 'handoff-diagram-canvas');
+  canvas.append(axis, plot);
+  viewport.append(canvas);
+  diagram.append(viewport, detail);
   return diagram;
 }
