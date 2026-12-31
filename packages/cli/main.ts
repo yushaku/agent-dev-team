@@ -3,7 +3,7 @@ import { configFile } from './adapters/config-file.ts';
 import { featureFromEnv, orcaBin, parserEnv, sessions, skillsDir, teamBin, teamHome, telemetryDb } from './adapters/env.ts';
 import { isDirectory, isFile } from './adapters/files.ts';
 import { gitCli } from './adapters/git-cli.ts';
-import { noTracker, scriptHooks } from './adapters/integrations.ts';
+import { scriptHooks } from './adapters/integrations.ts';
 import { orcaCli } from './adapters/orca-cli.ts';
 import { openSqliteStore } from './adapters/sqlite-store.ts';
 import { noopTelemetry } from './adapters/telemetry-noop.ts';
@@ -24,7 +24,6 @@ const deps: Deps = {
   config: configFile,
   telemetry: telemetryPath === undefined ? noopTelemetry : sqliteTelemetry(telemetryPath, { 'service.name': 'team-cli' }),
   sessions: sessions(),
-  tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
   isFile,

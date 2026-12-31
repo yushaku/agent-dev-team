@@ -17,10 +17,11 @@ Platform presets: `skills/init-team/references/platforms.md`. Model presets: `sk
 
 ```yaml
 tracker:
-  type: none                 # backlog | jira | linear | github | gitlab | none
-  project: owner/repo        # e.g.
+  type: none                 # jizen | backlog | jira | linear | github | gitlab | none
+  project: owner/repo        # e.g.; jizen: the project id
   access: manual             # mcp | cli | api | manual (PO pastes the ticket)
-  write: false               # agents never post
+  write: false               # agents never post; jizen + true: the Orchestrator posts the ops of `team tracker`
+  create: false              # jizen: true = a ticket with no linked task gets one in `project`
   query: "assignee:me state:open"   # e.g.
 languages:
   client: en                 # tracker drafts

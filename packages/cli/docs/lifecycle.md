@@ -27,6 +27,8 @@ stateDiagram-v2
 
 `fold` (`domain/state.ts`) tính stage từ event, `nextSteps` (`domain/next.ts`) trả mọi việc làm được ngay, mỗi việc một dòng (`team next`):
 
+Khi Run còn nợ lệnh ghi tracker (`team tracker pending`), danh sách có thêm một dòng trỏ tới lệnh đó; dòng này không chặn việc khác và không đổi stage.
+
 | Stage | Khi nào | `team next` |
 |---|---|---|
 | `planning` | chưa mở gate1 | `team gate open gate1 --material <spec>` |
@@ -58,14 +60,14 @@ stateDiagram-v2
 
 | Lệnh | Event ghi | Ghi chú |
 |---|---|---|
-| `team init <feature> --objective` | `run.started` | tạo branch `feat/<feature>` từ `base` (dùng lại nếu đã có) và Orca Run; chạy lại không đổi gì. Không tạo worktree: worker nhận worktree riêng khi dispatch |
+| `team init <feature> --objective` | `run.started` | tạo branch `feat/<feature>` từ `base` mới nhất của origin, hoặc bản local khi nó đi trước (dùng lại nếu đã có) và Orca Run; chạy lại không đổi gì. Không tạo worktree: worker nhận worktree riêng khi dispatch |
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
-| `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file |
-| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi ticket có một worktree: lần đầu tạo `<feature>-<NN>` từ branch của feature, các lần sau dùng lại; `deny` khi worktree của ticket còn Task đang chạy (`one-task-per-ticket`) hoặc đã đủ số Task (`max-concurrent-agents`) |
+| `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file, từ chối file không tồn tại |
+| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event; `--note` là quyết định của Orchestrator sau gate1, được ghi lại và thắng review. Mỗi ticket có một worktree: lần đầu tạo `<feature>-<NN>` từ branch của feature, các lần sau dùng lại; `deny` khi worktree của ticket còn Task đang chạy (`one-task-per-ticket`) hoặc đã đủ số Task (`max-concurrent-agents`) |
 | `team submit` | `report.submitted` | worker gọi, kèm verdict; ghi event rồi gửi `worker_done` để đánh thức Orchestrator. Gửi lỗi thì exit 1, chạy lại cùng lệnh sẽ gửi lại mà không ghi thêm. Trả lời đúng Task của `--round` và `--attempt` trong spec, cả khi Task đó đã bị thay; mỗi Task nhận đúng một report |
 | `team retry <role>` | `task.dispatched` | catalog khác, giữ Task |
 | `team integrate --ticket` | `ticket.integrated` | chỉ cần khi `team next` liệt kê nó; flag và điều kiện từ chối: `team integrate --help` |
 | `team close` | `run.closed` | kiểm mọi ticket đạt đã vào branch của feature, không bao giờ merge vào base. Điều kiện từ chối: `team close --help` |
 
-Tracker sync và tạo PR không phải lệnh riêng mà là hook ([extensions.md](extensions.md)).
+Tạo PR không phải lệnh riêng mà là hook; lệnh ghi tracker do `team tracker` liệt kê cho Orchestrator ([extensions.md](extensions.md)).

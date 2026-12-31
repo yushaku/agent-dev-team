@@ -6,7 +6,7 @@ export interface Git {
   branch(cwd: string): Promise<string>;
   /** The full id of the commit `ref` names, undefined when the repository has none. */
   commit(cwd: string, ref: string): Promise<string | undefined>;
-  /** Creates the branch from `base`, or reuses it when it exists. */
+  /** Creates the branch, or reuses it when it exists. A `base` branch is fetched from origin first; the start is whichever of the two is ahead. */
   ensureBranch(cwd: string, branch: string, base: string): Promise<void>;
   /** The local branch's commit, and the worktree that has it checked out. Undefined when there is no such branch. */
   findBranch(cwd: string, branch: string): Promise<{ readonly head: string; readonly checkedOutAt?: string } | undefined>;

@@ -1,4 +1,5 @@
 // `team submit`: a worker hands in its Task. Records the verdict, then wakes the Orchestrator through Orca.
+import { teamOf } from '../domain/command.ts';
 import { reviewedRole } from '../domain/config.ts';
 import { field } from '../domain/events.ts';
 import { plan, refuse } from '../domain/plan.ts';
@@ -30,7 +31,7 @@ export const submit: UseCase<SubmitInput> = {
     if (!task) {
       return refuse(
         `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,
-        `check --feature, --ticket, --role, --round and --attempt against your Task; team log --feature ${feature} lists the Tasks`,
+        `check --feature, --ticket, --role, --round and --attempt against your Task; ${teamOf(feature)('log')} lists the Tasks`,
       );
     }
     const kind = reviewedRole(config, role) === undefined ? 'work' : 'review';
@@ -48,7 +49,7 @@ export const submit: UseCase<SubmitInput> = {
     if (reported && ['verdict', 'report_path', 'commit'].some((name, index) => field(reported, name) !== same[index])) {
       return refuse(
         `${taskId} (ticket ${no}, ${role}) already has another report: ${field(reported, 'verdict')}, ${field(reported, 'report_path')}`,
-        `a Task takes one report; team log --feature ${feature} shows it`,
+        `a Task takes one report; ${teamOf(feature)('log')} shows it`,
       );
     }
     return plan(

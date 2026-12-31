@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDirectory, isFile } from '../adapters/files.ts';
-import { noTracker, scriptHooks } from '../adapters/integrations.ts';
+import { scriptHooks } from '../adapters/integrations.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
 import { defaultConfig, type ProjectConfig } from '../domain/config.ts';
@@ -37,8 +37,19 @@ type Options = {
   /** The team repo; the project itself by default, never the real one. */
   readonly teamHome?: string;
   /** TEAM_FEATURE is not set; else it is `f`. */ readonly noEnv?: boolean;
+  /** Every NN-slug.md is a file by default, so that a plan needs none written. */ readonly isFile?: Deps['isFile'];
   /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
 };
+
+/** The commands about one Run, up to what ends a command in a sentence; `team integrate refs/…` is Git's reflog text. */
+const runCommands =
+  /\bteam (?:(?:dispatch|integrate(?! refs)|next|status|log)\b|gate (?:open|resolve)|tracker (?:pending|done|link)|close(?! runs))[^,;()\n]*/g;
+
+/** Whatever `team` prints, a command in it names its feature: run later or elsewhere, a bare one may pick another Run. */
+function assertNamed(printed: string): void {
+  const bare = [...printed.matchAll(runCommands)].map(([command]) => command).filter((command) => !command.includes(' --feature '));
+  assert.deepEqual(bare, [], 'a printed team command does not name its feature');
+}
 
 /** A feature `f` after `team init`. */
 export async function onFeature(
@@ -52,6 +63,7 @@ export async function onFeature(
     sessions = {},
     teamHome,
     noEnv = false,
+    isFile: fileExists = async (path) => /\/\d{2}-[a-z0-9-]+\.md$/.test(path) || (await isFile(path)),
     prepare,
   }: Options = {},
 ): Promise<void> {
@@ -99,16 +111,16 @@ export async function onFeature(
       config: { load: loadConfig },
       telemetry,
       sessions,
-      tracker: noTracker,
       hooks: scriptHooks,
       openStore: openSqliteStore,
-      isFile,
+      isFile: fileExists,
       isDirectory,
       io: { out: (text) => out.push(text), err: (text) => err.push(text) },
     };
     await runApp(deps, argv);
     const code = Number(process.exitCode ?? 0);
     process.exitCode = 0;
+    assertNamed(out.join('') + err.join(''));
     return { code, out: out.join(''), err: err.join('') };
   };
   const team: Team['team'] = (...argv) => teamIn(dir, ...argv);

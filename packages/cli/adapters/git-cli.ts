@@ -2,6 +2,58 @@ import { resolve } from 'node:path';
 import type { Git } from '../ports/git.ts';
 import { exec } from './exec.ts';
 
+/** Whether origin has the branch now; asked over the network. */
+async function originHas(cwd: string, branch: string): Promise<boolean> {
+  try {
+    await exec('git', ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], cwd);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 2) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** origin's commit of the branch, fetched now; undefined when origin does not have it. */
+async function fetched(cwd: string, branch: string): Promise<string | undefined> {
+  const ref = `refs/remotes/origin/${branch}`;
+  try {
+    if (!(await originHas(cwd, branch))) {
+      return;
+    }
+    await exec('git', ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:${ref}`], cwd);
+  } catch (error) {
+    const why = (error as Error).message.trim().replaceAll(/\s+/g, ' ');
+    throw new Error(`cannot fetch ${branch} from origin: ${why}\n  fix: rerun when origin answers, or start from what is here with --base origin/${branch}`, {
+      cause: error,
+    });
+  }
+  return gitCli.commit(cwd, ref);
+}
+
+/** The commit a new branch starts at. A base branch is compared with origin first: the local one may be behind. */
+async function startOf(cwd: string, base: string): Promise<string> {
+  const local = await gitCli.commit(cwd, `refs/heads/${base}`);
+  const other = local ? undefined : await gitCli.commit(cwd, base);
+  if (other) {
+    // A commit, a tag or `origin/<branch>`: the caller chose the exact start.
+    return other;
+  }
+  const remotes = await exec('git', ['remote'], cwd);
+  const remote = remotes.split('\n').includes('origin') ? await fetched(cwd, base) : undefined;
+  if (!remote) {
+    return local ?? base;
+  }
+  if (!local || (await gitCli.isAncestor(cwd, local, remote))) {
+    return remote;
+  }
+  if (await gitCli.isAncestor(cwd, remote, local)) {
+    return local;
+  }
+  throw new Error(`${base} and origin/${base} have diverged\n  fix: name the start: --base origin/${base}, or --base ${local} for the local one`);
+}
+
 export const gitCli: Git = {
   commonDir: async (cwd) => resolve(cwd, await exec('git', ['rev-parse', '--git-common-dir'], cwd)),
   worktree: (cwd) => exec('git', ['rev-parse', '--show-toplevel'], cwd),
@@ -16,7 +68,7 @@ export const gitCli: Git = {
   async ensureBranch(cwd, branch, base) {
     const found = await exec('git', ['branch', '--list', branch], cwd);
     if (!found) {
-      await exec('git', ['branch', branch, base], cwd);
+      await exec('git', ['branch', '--no-track', branch, await startOf(cwd, base)], cwd);
     }
   },
   async findBranch(cwd, branch) {

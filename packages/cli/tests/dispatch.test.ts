@@ -25,7 +25,7 @@ const secondTicket = '/abs/02-ui.md';
 const material = 'm.md';
 const gate1 = 'gate1';
 const endTurn = 'nothing to do; end the turn\n';
-const reviewFirst = 'team dispatch reviewer --ticket 01\n';
+const reviewFirst = 'team dispatch reviewer --ticket 01 --feature f\n';
 const reportType = 'report.submitted';
 const dispatchType = 'task.dispatched';
 const hung = 'it hung';
@@ -183,6 +183,39 @@ void test('a fix round names the review to fix, also when it is retried', () =>
     assert.equal((await run.record()).at(-2)?.idemKey, 'task:f:01:builder:2:2');
     await run.dispatch('reviewer', '01');
     assert.match(specOf(run), /Range: `start:0\.\.c2`/);
+  }));
+
+void test('a note overrules the review for the builder in its old session, the reviewer after it and a new worker; a later one is added', () =>
+  onPlan(async (run) => {
+    const decided = "## Orchestrator's decisions";
+    await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
+    assert.ok(!specOf(run).includes(decided));
+    await sendAndReport(run, 'reviewer', '01', changes, 'c1');
+    const { code } = await run.dispatch('builder', '01', '--note', 'Fix F2.\nF1 stays: it is out of scope.');
+    assert.equal(code, 0);
+    assert.equal(run.sent[2].followUp, 'ctx_of_task_1');
+    assert.equal((await latest(run))?.data.note, 'Fix F2.\nF1 stays: it is out of scope.');
+    assert.match(specOf(run), /Read it again: it may have changed since\./);
+    const first = '\n1. Fix F2.\n   F1 stays: it is out of scope.\n';
+    assert.ok(specOf(run).includes(decided) && specOf(run).includes(first), specOf(run));
+    await run.report('implemented', 'c2');
+    await sendAndReport(run, 'reviewer', '01', changes, 'c2');
+    assert.ok(specOf(run).includes(first), specOf(run));
+    await run.dispatch('builder', '01', '--fresh', '--note', 'Drop F3.');
+    assert.ok(specOf(run).includes(`${first}2. Drop F3.\n`), specOf(run));
+  }));
+
+void test('a note stays with its ticket, and an empty one is refused', () =>
+  onPlan(async (run) => {
+    const empty = await run.dispatch('builder', '01', '--note', ' ');
+    assert.deepEqual(empty, { code: 1, out: '', err: 'team: --note is empty\n  fix: --note "<what you decided>"\n' });
+    assert.equal(run.sent.length, 0);
+    await run.dispatch('builder', '01', '--note', 'only for 01');
+    await run.report('implemented', 'c1');
+    await sendAndReport(run, 'reviewer', '01', 'pass', 'c1');
+    await run.team('integrate', '--ticket', '01');
+    await run.dispatch('builder', '02');
+    assert.doesNotMatch(specOf(run), /only for 01/);
   }));
 
 void test('a retry writes its own report file: a late write of the replaced attempt leaves it alone', () =>
@@ -372,7 +405,7 @@ void test('tickets an older CLI put in one worktree take one worker at a time', 
     assert.match(err, /a worker still has task_1 .*in \/old, where ticket 02 works too.*\n.*--override one-task-per-ticket/);
     assert.equal(run.sent.length, 1);
     await run.report('pass');
-    assert.equal(await next(), 'team dispatch reviewer --ticket 02\n');
+    assert.equal(await next(), 'team dispatch reviewer --ticket 02 --feature f\n');
   }));
 
 void test('a ticket with no recorded start gets no range in its place', () =>
@@ -411,7 +444,7 @@ async function buildThree(run: Run): Promise<void> {
 void test('independent tickets run at once, each in its own worktree and reviewed on its own range', () =>
   onPlan(async (run) => {
     await approvePlan(run.team, ...threeTickets);
-    assert.equal((await run.team('next')).out, ['01', '02', '03'].map((no) => `team dispatch builder --ticket ${no}\n`).join(''));
+    assert.equal((await run.team('next')).out, ['01', '02', '03'].map((no) => `team dispatch builder --ticket ${no} --feature f\n`).join(''));
     await buildThree(run);
     assert.deepEqual(
       run.sent.map(({ launch }) => launch?.worktree),
@@ -466,9 +499,9 @@ void test('max-concurrent-agents: next offers only the free slots, one more disp
     async (run) => {
       await approvePlan(run.team, ...threeTickets, '04-cli.md');
       const next = async () => (await run.team('next')).out;
-      assert.equal(await next(), 'team dispatch builder --ticket 01\nteam dispatch builder --ticket 02\n');
+      assert.equal(await next(), 'team dispatch builder --ticket 01 --feature f\nteam dispatch builder --ticket 02 --feature f\n');
       await run.dispatch('builder', '01');
-      assert.equal(await next(), 'team dispatch builder --ticket 02\n');
+      assert.equal(await next(), 'team dispatch builder --ticket 02 --feature f\n');
       await run.dispatch('builder', '02');
       assert.equal(await next(), endTurn);
       const { code, err } = await run.dispatch('builder', '03');
@@ -495,7 +528,7 @@ void test('the worker of a ticket the new plan dropped still counts, until it re
       assert.equal((await run.team('next')).out, endTurn);
       assert.match((await run.dispatch('builder', '03')).err, /workers out: 1, the limit is 1/);
       await run.report('partial');
-      assert.equal((await run.team('next')).out, 'team dispatch builder --ticket 03\n');
+      assert.equal((await run.team('next')).out, 'team dispatch builder --ticket 03 --feature f\n');
       assert.equal((await run.dispatch('builder', '03')).code, 0);
     },
     { maxAgents: 1 },
@@ -507,27 +540,27 @@ void test('a re-scope opened while a worker is out stays listed until the PO ans
     await sendAndReport(run, 'builder', '01', 'blocked');
     await run.dispatch('builder', '02');
     const next = async () => (await run.team('next')).out;
-    assert.match(await next(), /^decide on ticket 01 .*team gate open gate1 --material <spec>.*\n$/);
+    assert.match(await next(), /^decide on ticket 01 .*team gate open gate1 --feature f --material <spec>.*\n$/);
     const opened = await openGate(run.team, gate1);
-    const waiting = /^wait for the PO, then: team gate resolve gate1 .*\n$/;
+    const waiting = /^wait for the PO, then: team gate resolve gate1 --feature f .*\n$/;
     assert.match(await next(), waiting);
     assert.ok(opened.out.endsWith(await next()));
     const resolved = await resolvePlan(run.team, secondTicket, newTicket);
     assert.equal(resolved.code, 0);
-    assert.equal(await next(), 'team dispatch builder --ticket 03\n');
+    assert.equal(await next(), 'team dispatch builder --ticket 03 --feature f\n');
     await run.report('implemented', 'c1');
-    assert.equal(await next(), 'team dispatch reviewer --ticket 02\nteam dispatch builder --ticket 03\n');
+    assert.equal(await next(), 'team dispatch reviewer --ticket 02 --feature f\nteam dispatch builder --ticket 03 --feature f\n');
   }));
 
 void test('the wake loop: a dispatch leaves the other ready ticket listed, and its report adds the review', () =>
   onPlan(async (run) => {
     await approvePlan(run.team, firstTicket, secondTicket);
     const next = async () => (await run.team('next')).out;
-    assert.equal(await next(), 'team dispatch builder --ticket 01\nteam dispatch builder --ticket 02\n');
-    assert.match((await run.dispatch('builder', '01')).out, /\nteam dispatch builder --ticket 02\n$/);
-    assert.equal(await next(), 'team dispatch builder --ticket 02\n');
+    assert.equal(await next(), 'team dispatch builder --ticket 01 --feature f\nteam dispatch builder --ticket 02 --feature f\n');
+    assert.match((await run.dispatch('builder', '01')).out, /\nteam dispatch builder --ticket 02 --feature f\n$/);
+    assert.equal(await next(), 'team dispatch builder --ticket 02 --feature f\n');
     await run.report('implemented', 'c1');
-    assert.equal(await next(), 'team dispatch reviewer --ticket 01\nteam dispatch builder --ticket 02\n');
+    assert.equal(await next(), 'team dispatch reviewer --ticket 01 --feature f\nteam dispatch builder --ticket 02 --feature f\n');
   }));
 
 void test('ticket-blocked refuses to start a ticket before its blockers, unless overridden', () =>
@@ -598,7 +631,7 @@ void test('a report of a role that does not check leaves the build to review', (
   onPlan(async (run) => {
     await sendAndReport(run, 'builder', '01', 'implemented', 'c1');
     await sendAndReport(run, 'support-engineer', '01', 'implemented');
-    assert.match((await run.team('status')).out, /team dispatch reviewer --ticket 01/);
+    assert.match((await run.team('status')).out, /team dispatch reviewer --ticket 01 --feature f/);
     assert.doesNotMatch((await run.dispatch('reviewer', '01')).err, /review-without-build/);
   }));
 
@@ -639,7 +672,7 @@ void test('a session Orca will not reopen leaves no event, and the fix is a new 
       await team('dispatch', 'builder', '--ticket', '01');
       await record({ type: reportType, data: { orca_task_id: 'task_1', verdict: 'blocked', report_path: 'r.md' } });
       const { code, err } = await team('dispatch', 'builder', '--ticket', '01');
-      assert.deepEqual({ code, err }, { code: 1, err: 'team: gone; nothing was started\n  fix: team dispatch builder --ticket 01 --fresh\n' });
+      assert.deepEqual({ code, err }, { code: 1, err: 'team: gone; nothing was started\n  fix: team dispatch builder --ticket 01 --feature f --fresh\n' });
       assert.equal((await record()).length, 6);
       assert.equal((await team('dispatch', 'builder', '--ticket', '01', '--fresh')).code, 0);
     },

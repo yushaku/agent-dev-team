@@ -8,7 +8,7 @@ import { configFile } from '../adapters/config-file.ts';
 import { exec } from '../adapters/exec.ts';
 import { isDirectory, isFile } from '../adapters/files.ts';
 import { gitCli } from '../adapters/git-cli.ts';
-import { noTracker, scriptHooks } from '../adapters/integrations.ts';
+import { scriptHooks } from '../adapters/integrations.ts';
 import { orcaCli } from '../adapters/orca-cli.ts';
 import { openSqliteStore } from '../adapters/sqlite-store.ts';
 import { noopTelemetry } from '../adapters/telemetry-noop.ts';
@@ -29,7 +29,6 @@ const deps: Omit<Deps, 'cwd'> = {
   config: configFile,
   telemetry: noopTelemetry,
   sessions: {},
-  tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
   teamHome: '/team',
@@ -133,8 +132,8 @@ void test('after a build, next names the first check of the file, also before a 
   ];
   const events = steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'r', actor: 'orchestrator', seq: index + 1, at: '' }));
   assert.deepEqual(
-    nextSteps(fold('f', events, checkRoles(config)), config.maxAgents).map(({ line }) => line),
-    ['team dispatch qc --ticket 01'],
+    nextSteps(fold('f', events, checkRoles(config)), config).map(({ line }) => line),
+    ['team dispatch qc --ticket 01 --feature f'],
   );
 });
 
@@ -148,6 +147,14 @@ void test('a role without `skill` gets the built-in one, else team-<role>', asyn
     docs: 'team-docs',
     constructor: 'team-constructor',
   });
+});
+
+void test('tracker: only jizen with write: true is one to write to', async () => {
+  const of = async (yaml: string) => (await load(yaml)).tracker;
+  assert.deepEqual(await of('tracker: {type: jizen, write: true, project: p, create: true}'), { createIn: 'p' });
+  assert.deepEqual(await of('tracker: {type: jizen, write: true, project: p}'), {});
+  assert.equal(await of('tracker: {type: jizen, write: false, project: p, create: true}'), undefined);
+  assert.equal(await of('tracker: {type: github, write: true}'), undefined);
 });
 
 void test('a malformed file is an error with its path and key', async () => {
@@ -169,6 +176,13 @@ void test('a malformed file is an error with its path and key', async () => {
     ['models: {roles: {builder: {skill: 3}}}', /models\.roles\.builder\.skill: expected a non-empty string/],
     ['policies: {gate-open-once: maybe}', /policies\.gate-open-once: expected one of warn, deny, off/],
     ['hooks: {run.done: [pr.draft]}', /hooks\.run\.done: unknown, expected one of run\.started/],
+    ['tracker: jizen', /tracker: expected a mapping/],
+    ['tracker: {write: true, project: p, create: true}', /tracker\.type: missing/],
+    ['tracker: {type: 3}', /tracker\.type: expected a non-empty string/],
+    ['tracker: {type: jizen, write: "yes"}', /tracker\.write: expected true or false/],
+    ['tracker: {type: jizen, write: true, create: 1}', /tracker\.create: expected true or false/],
+    ['tracker: {type: jizen, write: true, project: 3}', /tracker\.project: expected a non-empty string/],
+    ['tracker: {type: jizen, write: true, create: true}', /tracker\.project: missing/],
   ];
   await Promise.all(
     cases.map(([yaml, expected]) =>

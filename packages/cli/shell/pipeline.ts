@@ -2,6 +2,7 @@
 // resolve context → load snapshot → policies → decide → apply effects → record events → hooks → merge passed tickets
 // → `after` effects → print the next list.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
+import { teamOf } from '../domain/command.ts';
 import { checkRoles } from '../domain/config.ts';
 import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { inboxFeature, type InboxItem, inboxItems } from '../domain/inbox.ts';
@@ -183,6 +184,7 @@ export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, inp
     if (decision.kind === 'refusal') {
       return refused(deps, decision.message, decision.fix);
     }
+    const { warnings } = verdict;
     const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
     const toRecord = traced(deps, [
       ...decision.record(made),
@@ -193,7 +195,7 @@ export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, inp
     if (appended.closed) {
       return closedMeanwhile(deps, context.feature, decision.effects ?? [], made);
     }
-    observe(deps, { ...appended, warnings: verdict.warnings });
+    observe(deps, { ...appended, warnings });
     // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
     await notify(deps, context, snapshot.config, appended.recorded);
     const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
@@ -204,7 +206,7 @@ export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, inp
       context,
       snapshot,
       made,
-      warnings: verdict.warnings,
+      warnings,
       decision,
     };
   });
@@ -235,11 +237,11 @@ async function deliver(deps: Deps, run: Parameters<typeof integrateDue>[1]): Pro
     const events = store.read(context.feature);
     const after = reconcile(fold(context.feature, events, checkRoles), events, orcaView);
     const delivery = await deliveryOf(deps.git, context, events, after, false);
-    return { merged, items: itemLines(nextSteps(after, config.maxAgents, delivery)) };
+    return { merged, items: itemLines(nextSteps(after, config, delivery)) };
   } catch (error) {
     const why = (error as Error).message.replaceAll(/\s+/g, ' ');
-    complain(deps, { message: `recorded, but Git could not be read after it: ${why}`, fix: 'team next' });
-    return { merged, items: 'next: team next\n' };
+    complain(deps, { message: `recorded, but Git could not be read after it: ${why}`, fix: teamOf(context.feature)('next') });
+    return { merged, items: `next: ${teamOf(context.feature)('next')}\n` };
   }
 }
 

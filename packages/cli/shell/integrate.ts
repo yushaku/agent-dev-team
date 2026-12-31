@@ -1,5 +1,6 @@
 // After a command records: merges every ticket that is now due, so a pass never waits for the Orchestrator. A conflict or a
 // branch that cannot move records nothing; `team next` lists it. A failure is reported and never undoes the command.
+import { teamOf } from '../domain/command.ts';
 import type { TeamEvent } from '../domain/events.ts';
 import type { ProjectConfig } from '../domain/config.ts';
 import { dueTickets, integration } from '../domain/integrate.ts';
@@ -44,7 +45,7 @@ async function mergeOne(deps: Deps, run: Run, no: string, left: number): Promise
       return mergeOne(deps, run, no, left - 1);
     }
     const why = (error as Error).message.replaceAll(/\s+/g, ' ');
-    complain(deps, { message: `ticket ${no} is not merged: ${why}`, fix: `team integrate --ticket ${no}` });
+    complain(deps, { message: `ticket ${no} is not merged: ${why}`, fix: teamOf(context.feature)(`integrate --ticket ${no}`) });
     return [];
   }
 }

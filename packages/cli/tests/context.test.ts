@@ -72,6 +72,22 @@ void test('several open Runs: refused with their list, nothing recorded', () =>
     assert.equal((await run.record()).length, 1);
   }));
 
+const otherRun = 'on the branch of another Run, a printed command still names its own: run as printed, it reaches that Run';
+void test(otherRun, () =>
+  onMain(async (run) => {
+    await init(run, 'g');
+    run.checkout('feat/g');
+    const refused = await run.team('gate', 'resolve', 'gate1', '--reject', '--answer', 'no', '--feature', 'f');
+    assert.equal(refused.err, 'team: gate1 is not open\n  fix: open it first: team gate open <gate1 or gate2> --feature f --material <path>\n');
+    const { out } = await run.team(...openGate1, '--feature', 'f');
+    assert.match(out, /team gate resolve gate1 --feature f --approve/);
+    assert.match((await run.team('next', '--feature', 'f')).out, /team gate resolve gate1 --feature f --approve/);
+    assert.equal((await run.record()).at(-1)?.type, 'gate.opened');
+    const { err } = await run.team('close', '--feature', 'g');
+    assert.match(err, /not approved gate2[^\n]*\n {2}fix: team next --feature g lists what comes before it, or --override close-before-gate2/);
+  }),
+);
+
 void test('an objective of several lines or over 72 characters is refused: it is the Run title', () =>
   onMain(async (run) => {
     const fix = '  fix: a one-line title of at most 72 characters; the request itself goes in the spec\n';

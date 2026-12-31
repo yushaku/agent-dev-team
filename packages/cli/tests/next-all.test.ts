@@ -35,10 +35,10 @@ const listF = 'f (run_1):\nteam dispatch builder --ticket 01 --feature f\n';
 const listG =
   'g (run_2):\nwait for the PO, then: team gate resolve gate1 --feature g --approve --answer "<answer>" --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket), or --reject --answer "<answer>"\n';
 
-void test('every open Run, grouped by feature, each command with its --feature; one feature alone is as before', () =>
+void test('every open Run, grouped by feature, and one feature alone prints the same commands', () =>
   twoRuns(async ({ team }) => {
     assert.deepEqual(await team('next', '--all'), { code: 0, out: listF + listG, err: '' });
-    assert.equal((await team('next', '--feature', 'f')).out, 'team dispatch builder --ticket 01\n');
+    assert.equal((await team('next', '--feature', 'f')).out, 'team dispatch builder --ticket 01 --feature f\n');
     const items = JSON.parse((await team('next', '--all', '--json')).out) as { feature: string; kind: string }[];
     assert.deepEqual(
       items.map(({ feature, kind }) => [feature, kind]),

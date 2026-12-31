@@ -59,7 +59,7 @@ type Step = { readonly effects: readonly Effect[]; readonly record: (made: Made)
 
 function integratedEvent({ feature, runId, integrations }: RunState, no: string, commit: string, head: string): NewEvent {
   // By how many records came before: a later merge is a new one, even of the same commits; a concurrent retry is not.
-  const idemKey = `integrate:${feature}:${no}:${String(integrations[no] ?? 0)}`;
+  const idemKey = `integrate:${feature}:${no}:${String(integrations.filter(({ ticket }) => ticket === no).length)}`;
   return { type: 'ticket.integrated', v: 1, feature, runId, actor: 'orchestrator', idemKey, data: { ticket: no, commit, head } };
 }
 

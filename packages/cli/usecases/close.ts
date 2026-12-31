@@ -1,9 +1,11 @@
 // `team close`: checks every passed ticket is in the feature branch and closes the Run. It never merges into the base branch.
+import { type Team, teamOf } from '../domain/command.ts';
 import { absent, worktreeAhead, worktreeOfTicket } from '../domain/integrate.ts';
 import { type Effect, plan, refuse } from '../domain/plan.ts';
 import type { Policy } from '../domain/policy.ts';
 import type { Delivery, Worktree } from '../domain/snapshot.ts';
 import { passed, type RunState, unmerged } from '../domain/state.ts';
+import { trackerOps } from '../domain/tracker.ts';
 import type { UseCase } from '../domain/use-case.ts';
 
 export type CloseInput = { readonly removeWorktree: boolean };
@@ -15,7 +17,7 @@ const closeBeforeGate2: Policy<CloseInput> = {
     state.gates.gate2 !== 'approved'
       ? {
           message: `the PO has not approved gate2 (it is ${'gate2' in state.gates ? state.gates.gate2 : 'not opened'})`,
-          fix: 'team next lists what comes before it',
+          fix: `${teamOf(state.feature)('next')} lists what comes before it`,
         }
       : undefined,
 };
@@ -63,7 +65,7 @@ const ticketNotIntegrated: Policy<CloseInput> = {
     // Git, not only the record: the branch may have been moved back since.
     const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || (passed(ticket) && absent(delivery, ticket.no)));
     if (missing) {
-      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
+      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: teamOf(state.feature)(`integrate --ticket ${missing.no}`) };
     }
     // Later work in a worktree, which no check saw. A gone worktree has none.
     const ahead = state.tickets
@@ -73,9 +75,19 @@ const ticketNotIntegrated: Policy<CloseInput> = {
     return ahead
       ? {
           message: `the worktree ${ahead.worktree?.path ?? ''} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
-          fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`,
+          fix: `${teamOf(state.feature)(`dispatch builder --ticket ${ahead.no}`)} to have them reviewed and merged`,
         }
       : undefined;
+  },
+};
+
+const trackerPending: Policy<CloseInput> = {
+  id: 'tracker-pending',
+  severity: 'warn',
+  check: ({ state, config, mainCheckout }) => {
+    const ops = trackerOps(state, config.tracker, mainCheckout);
+    const fix = teamOf(state.feature)('tracker pending');
+    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(', ')}`, fix } : undefined;
   },
 };
 
@@ -83,12 +95,12 @@ type Removal = { readonly effects: readonly Effect[]; readonly notes: readonly s
 type Refusal = { readonly message: string; readonly fix: string };
 
 /** Every ticket worktree still there, or why one of them cannot go. */
-function removalOf(worktrees: readonly Worktree[]): Removal | Refusal {
+function removalOf(team: Team, worktrees: readonly Worktree[]): Removal | Refusal {
   const present = worktrees.filter(({ head }) => head);
   const current = present.find(({ isCurrent }) => isCurrent);
   if (current) {
     // Orca stops the sessions of the worktree it removes, this command with them.
-    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: 'run team close from the main checkout' };
+    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: `run ${team('close')} from the main checkout` };
   }
   const dirty = present.find(({ changes }) => changes.length > 0);
   if (dirty) {
@@ -110,7 +122,7 @@ function removalOf(worktrees: readonly Worktree[]): Removal | Refusal {
 
 export const close: UseCase<CloseInput> = {
   name: 'close',
-  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated],
+  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated, trackerPending],
   readsChanges: true,
   decide: ({ state, delivery }, { removeWorktree }) => {
     const { feature, runId, base } = state;
@@ -119,9 +131,9 @@ export const close: UseCase<CloseInput> = {
     }
     const { branch, head, worktrees } = delivery;
     if (!head) {
-      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
+      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then ${teamOf(feature)('close')} again`);
     }
-    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
+    const removal = removeWorktree ? removalOf(teamOf(feature), worktrees) : { effects: [], notes: [] };
     if ('message' in removal) {
       return refuse(removal.message, removal.fix);
     }

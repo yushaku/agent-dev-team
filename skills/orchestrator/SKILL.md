@@ -10,7 +10,7 @@ Take one objective from request to delivery. Plan with the PO using Matt Pocock'
 ## Fixed rules
 
 - **`team` for state:** Run, ticket worktrees, Tasks, rounds, gates, ticket merges and close go through `team`. Order comes from `team next`; write commands and `team status` print the same list.
-- **`team dispatch` writes the worker's spec** from the ticket and the reports. What a worker must know goes in the ticket file before you dispatch.
+- **`team dispatch` writes the worker's spec** from the ticket, the reports and your notes. After Gate 1 the ticket stays as the PO approved it: what you decide since then (a finding overruled, a missing fact) goes in `--note`, which also reaches the ticket's later workers.
 - **Matt skills for planning** (below). Load them by absolute path `$AGENT_SKILLS_DIR/<name>/SKILL.md` (default `~/.agents/skills`).
 - **PO owns** scope and business rules, Gate 1 (spec + tickets), Gate 2 (delivery), merge into the base branch, deploy and anything posted to clients. Approval is an explicit PO answer.
 - **Scripts first:** before a mechanical step `team` does not cover, look in `.team/SCRIPTS.md`, this project's map of scripts written in earlier sessions (`.team/scripts/`). Note every step you still do by hand in `.team/<feature>/retro.md` as you go (command, why); the retro turns repeats into scripts.
@@ -26,7 +26,7 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 
 ## Flow
 
-1. **Start:** read `.team/config.yaml` (missing: run `init-team`) and `.team/SCRIPTS.md` when it exists. New objective: `team init <feature> --objective "<short title>"`; the PO's request goes in the spec, not the title. Resume: `team status`, then `.team/<feature>/decisions.md`. With several features open at once, `team` refuses to guess: pass `--feature <feature>`.
+1. **Start:** read `.team/config.yaml` (missing: run `init-team`) and `.team/SCRIPTS.md` when it exists. New objective: `team init <feature> --objective "<short title>"`; the PO's request goes in the spec, not the title. Resume: `team status`, then `.team/<feature>/decisions.md`. Run the commands `team` prints as they are: each names its feature. In your own, pass `--feature <feature>` when several are open.
 2. **Plan** with the Matt skills. When a choice is hard to reverse, needs a new dependency or is new to this repo, run solution research with read-only subagents before asking the PO about it: `$AGENT_TEAM_HOME/skills/researcher/references/solution-research.md` (default home `~/.agents/teams`). Put the chosen approach, the rejected options and their sources in the spec's implementation decisions, so Gate 1 covers them.
 3. **Gate 1:** `team gate open gate1 --material <spec>`, show the PO the spec and tickets, and wait. Record the answer with `team gate resolve gate1 --approve --answer "<answer>" --ticket <path>[:<blocked-by>,...]` (one `--ticket` per ticket), or `--reject --answer "<answer>"`. Record PO decisions in `.team/<feature>/decisions.md`.
 4. **Build and review:** on every wake, run `team next` (with several features open: `team next --all`), do its first item, and run it again: one item can make the others stale, so never work from an older list. End the turn only when it lists nothing you have not done; an item that waits for the PO is done once you have asked, so take the next one. A notification only wakes you: reports arrive merged, late or not at all, so take the work from the list, never from the notification. For a `decide` item, read the report, then see Judgement.
@@ -36,7 +36,8 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 
 ## Judgement
 
-- **`partial`, `blocked`, `failed`, `inconclusive`:** find the cause in the report. Send back when the ticket still holds and the obstacle is gone (add the missing fact to the ticket, or pick a stronger `--tier`). Re-scope through a new Gate 1 when the ticket is wrong or too big. Ask the PO when it turns on scope, a business rule or access.
+- **`partial`, `blocked`, `failed`, `inconclusive`:** find the cause in the report. Send back when the ticket still holds and the obstacle is gone (give the missing fact with `--note`, or pick a stronger `--tier`). Re-scope through a new Gate 1 when the ticket is wrong or too big. Ask the PO when it turns on scope, a business rule or access.
+- **Tracker ops** (`team next` lists them): follow `team tracker pending`. Ask the PO for the hours of all pending work logs in one question, with the agent time it shows.
 - **Support Engineer or QC report:** `team` prints no fixed step after these; use the findings to choose the ticket's next dispatch.
 - **Gate 2 rejected:** dispatch the Builder on the ticket the answer concerns; a new requirement goes through Gate 1.
 - **Same worker or a new one:** a later step of a ticket, and the next ticket after a merged one, go to the session of the last worker in that role in the worktree, which knows the work. Add `--fresh` when that session went wrong (looping, lost in a long context) or the step needs a clean read.
@@ -47,6 +48,6 @@ Spec goes to `.team/<feature>/spec.md`, tickets to `matt.tracker` as `NN-<slug>.
 ## Defaults (change them when the job needs it)
 
 - One Builder, one Reviewer; research is a subagent call, not a role. Add a Support Engineer for read-only investigation.
-- A fix round answers the review's findings; new ideas become later tickets.
+- A fix round answers the review's findings, less the ones you overrule with `--note`; new ideas become later tickets.
 - You read reports, config and `.team/` artifacts; workers read code and full logs.
 - Need Orca beyond `team` (browser, DEV terminal, relocating coordination): load `orca-cli`.

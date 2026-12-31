@@ -1,10 +1,10 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run, type StricliProcess } from '@stricli/core';
 import { close } from '../usecases/close.ts';
+import { teamOf } from '../domain/command.ts';
 import { itemLines } from '../domain/next.ts';
 import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
-import { gateResolve } from '../usecases/gate-resolve.ts';
 import { init } from '../usecases/init.ts';
 import { inboxLines, inboxList } from '../usecases/inbox-list.ts';
 import { inboxTriage, type TriageInput } from '../usecases/inbox-triage.ts';
@@ -12,9 +12,13 @@ import { integrate } from '../usecases/integrate.ts';
 import { log, logLine } from '../usecases/log.ts';
 import { retroAdd, type RetroAddInput } from '../usecases/retro-add.ts';
 import { findingLines, retroList } from '../usecases/retro-list.ts';
-import { next, nextNamed } from '../usecases/next.ts';
+import { next } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
+import { trackerDone } from '../usecases/tracker-done.ts';
+import { trackerLink } from '../usecases/tracker-link.ts';
+import { pendingLines, trackerPending } from '../usecases/tracker-pending.ts';
 import type { Deps } from './deps.ts';
+import { runGateResolve } from './gate-resolve.ts';
 import { catchUp, instrumented } from './instrument.ts';
 import { complain, refused, rejected } from './observe.ts';
 import { readEvents, readInbox, runCommand, runQuery, runQueryAll, runInbox } from './pipeline.ts';
@@ -80,11 +84,11 @@ const statusCommand = buildCommand<QueryFlags, [], AppContext>({
 
 /** Every open Run's items under its own heading; a Run with none is left out. */
 async function nextOfAll(deps: Deps, json: boolean): Promise<number> {
-  const runs = await runQueryAll(deps, nextNamed);
+  const runs = await runQueryAll(deps, next);
   const listed = runs.flatMap((run) => ('view' in run && run.view.length > 0 ? [run] : []));
   const failed = runs.flatMap((run) => ('error' in run ? [run] : []));
   for (const { feature, error } of failed) {
-    complain(deps, { message: `feature "${feature}": ${error}`, fix: `team next --feature ${feature}` });
+    complain(deps, { message: `feature "${feature}": ${error}`, fix: teamOf(feature)('next') });
   }
   if (json) {
     deps.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}\n`);
@@ -110,7 +114,7 @@ const nextCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], Ap
     });
   },
   parameters: {
-    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every open Run; each command names its --feature', optional: true, withNegated: false } },
+    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every open Run', optional: true, withNegated: false } },
   },
   docs: { brief: 'Everything to do now, one command or judgement per line, judgement first' },
 });
@@ -216,6 +220,67 @@ const inboxTriageCommand = buildCommand<TriageFlags, [string], AppContext>({
   },
 });
 
+const trackerPendingCommand = buildCommand<QueryFlags, [], AppContext>({
+  func(flags) {
+    return reported(this, 'tracker pending', async () => {
+      const ops = await runQuery(this.deps, trackerPending, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(ops)}\n` : pendingLines(ops));
+      return 0;
+    });
+  },
+  parameters: { flags: queryFlags },
+  docs: {
+    brief: 'The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it',
+    fullDescription:
+      'List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. ' +
+      'A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. ' +
+      'Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. ' +
+      'Each pass or changes requested of a check role is a comment. ' +
+      'Each integration is a work log: the agent time since the one before is shown, and the PO chooses the hours to log.',
+  },
+});
+
+const trackerDoneCommand = buildCommand<CommandFlags & { readonly task?: string; readonly hours?: number }, [string], AppContext>({
+  func(flags, op) {
+    const { task, hours } = flags;
+    return reported(this, 'tracker done', () => runCommand(this.deps, trackerDone, { op, task, hours }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      task: { kind: 'parsed', parse: String, brief: 'For a create op: the id create_task returned', placeholder: 'id', optional: true },
+      hours: { kind: 'parsed', parse: Number, brief: 'For a work log op: the hours the PO chose', placeholder: 'h', optional: true },
+    },
+    positional: { kind: 'tuple', parameters: [{ brief: 'An op team tracker pending lists', parse: String, placeholder: 'op' }] },
+  },
+  docs: {
+    brief: 'Record that the call of a pending op was made',
+    fullDescription:
+      'Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, ' +
+      'on a create op without --task, on a work log op without --hours in (0, 24] with at most 2 decimals, and on either flag with any other op.',
+  },
+});
+
+const trackerLinkCommand = buildCommand<CommandFlags, [string, string], AppContext>({
+  func(flags, ticket, task) {
+    return reported(this, 'tracker link', () => runCommand(this.deps, trackerLink, { ticket, task }, options(flags)));
+  },
+  parameters: {
+    flags: commandFlags,
+    positional: {
+      kind: 'tuple',
+      parameters: [
+        { brief: 'Ticket number in the plan, e.g. 01', parse: String, placeholder: 'ticket' },
+        { brief: 'The id of its Jizen task', parse: String, placeholder: 'taskId' },
+      ],
+    },
+  },
+  docs: {
+    brief: 'Tie a ticket to a Jizen task that exists',
+    fullDescription: 'Tie a ticket to an existing Jizen task; the latest link counts. Refused for a ticket that is not in the plan, or an empty task id.',
+  },
+});
+
 const gateOpenCommand = buildCommand<CommandFlags & { readonly material: string }, [string], AppContext>({
   func(flags, gate) {
     return reported(this, 'gate open', () => runCommand(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
@@ -237,7 +302,7 @@ type GateResolveFlags = CommandFlags & {
 const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>({
   func(flags, gate) {
     const { approve = false, reject = false, answer, ticket: tickets = [] } = flags;
-    return reported(this, 'gate resolve', () => runCommand(this.deps, gateResolve, { gate, approve, reject, answer, tickets }, options(flags)));
+    return reported(this, 'gate resolve', () => runGateResolve(this.deps, { gate, approve, reject, answer }, tickets, options(flags)));
   },
   parameters: {
     flags: {
@@ -248,7 +313,7 @@ const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>(
       ticket: {
         kind: 'parsed',
         parse: String,
-        brief: 'gate1 --approve: a ticket of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01',
+        brief: 'gate1 --approve: a ticket file of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01; refused when the file is missing',
         placeholder: 'path[:blocked-by,...]',
         optional: true,
         variadic: true,
@@ -259,12 +324,18 @@ const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>(
   docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" },
 });
 
-type DispatchFlags = CommandFlags & { readonly ticket: string; readonly catalog?: string; readonly tier?: string; readonly fresh?: boolean };
+type DispatchFlags = CommandFlags & {
+  readonly ticket: string;
+  readonly catalog?: string;
+  readonly tier?: string;
+  readonly fresh?: boolean;
+  readonly note?: string;
+};
 
 const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
   func(flags, role) {
-    const { ticket, catalog, tier, fresh } = flags;
-    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier, fresh }, options(flags)));
+    const { ticket, catalog, tier, fresh, note } = flags;
+    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier, fresh, note }, options(flags)));
   },
   parameters: {
     flags: {
@@ -272,6 +343,7 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
       ticket: { kind: 'parsed', parse: String, brief: 'Ticket number in the plan, e.g. 01', placeholder: 'NN' },
       catalog: { kind: 'parsed', parse: String, brief: 'Catalog alias to launch on, whatever its tier', optional: true },
       tier: { kind: 'parsed', parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+      note: { kind: 'parsed', parse: String, brief: 'What you decided since gate1: a finding overruled, a missing fact', optional: true },
       fresh: { kind: 'boolean', brief: 'A new worker, not the session of the last one in this role', optional: true, withNegated: false },
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'A role of .team/config.yaml, e.g. builder', parse: String, placeholder: 'role' }] },
@@ -284,6 +356,7 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
       'Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, ' +
       "the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches " +
       'the worker that knows the work; --fresh starts a new worker instead. ' +
+      '--note is recorded and goes word for word to this worker and to every later one on the ticket, the reviewer too; it wins over a review, and a later note over an earlier one. ' +
       'Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). ' +
       'Each is overridden on its own with --override <id> --because <why>.',
   },
@@ -342,8 +415,9 @@ const closeCommand = buildCommand<CommandFlags & { readonly 'remove-worktree'?: 
   docs: {
     brief: 'Close the Run once every passed ticket is in the feature branch; never merges into the base branch',
     fullDescription:
-      'Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), ' +
+      'Close the Run; never merges into the base branch. A closed Run takes no write but retro add, tracker done and tracker link. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), ' +
       'and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). ' +
+      'Warns while tracker ops are pending (tracker-pending): they stay pending after close. ' +
       '--remove-worktree is refused from inside a ticket worktree or over uncommitted changes.',
   },
 });
@@ -362,11 +436,23 @@ const initCommand = buildCommand<InitFlags, [string], AppContext>({
         brief: 'Short title of what the feature delivers, one line, at most 72 characters; Orca shows it as the Run title',
       },
       branch: { kind: 'parsed', parse: String, brief: 'Feature branch (default: feat/<feature>); reused when it exists', optional: true },
-      base: { kind: 'parsed', parse: String, brief: 'Branch a new feature branch starts from (default: main)', optional: true },
+      base: {
+        kind: 'parsed',
+        parse: String,
+        brief:
+          'Where a new feature branch starts: a branch, or an exact start such as origin/main or a commit (default: branches.base of the config, else main)',
+        optional: true,
+      },
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'Feature slug, e.g. csv-export', parse: String, placeholder: 'feature' }] },
   },
-  docs: { brief: 'Start a feature: its branch and Orca Run. Again: no change' },
+  docs: {
+    brief: 'Start a feature: its branch and Orca Run. Again: no change',
+    fullDescription:
+      'Start a feature: its branch and Orca Run. Again: no change. A new feature branch starts from the base branch as origin has it now, ' +
+      'or from the local one when that is ahead or origin lacks it. Refused when origin cannot be reached or the two have diverged: ' +
+      'then --base names the exact start.',
+  },
 });
 
 const app = buildApplication(
@@ -386,6 +472,10 @@ const app = buildApplication(
         routes: { list: inboxListCommand, triage: inboxTriageCommand },
         defaultCommand: 'list',
         docs: { brief: 'Feedback for the team repo' },
+      }),
+      tracker: buildRouteMap({
+        routes: { pending: trackerPendingCommand, done: trackerDoneCommand, link: trackerLinkCommand },
+        docs: { brief: 'Jizen writes the Run owes' },
       }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: 'PO gates' } }),
     },

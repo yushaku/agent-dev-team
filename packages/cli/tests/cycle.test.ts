@@ -8,16 +8,16 @@ import { fold } from '../domain/state.ts';
 type Step = readonly [EventType, Readonly<Record<string, unknown>>];
 
 const endTurn = 'nothing to do; end the turn';
-const openGate1 = 'team gate open gate1 --material <spec>';
+const openGate1 = 'team gate open gate1 --feature f --material <spec>';
 const changes = 'changes requested';
 /** A role that does not check. */
 const outsider = 'support-engineer';
 const askGate1 =
-  'wait for the PO, then: team gate resolve gate1 --approve --answer "<answer>" --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket), or --reject --answer "<answer>"';
-const askGate2 = 'wait for the PO, then: team gate resolve gate2 --approve --answer "<answer>", or --reject --answer "<answer>"';
-const openGate2 = 'team gate open gate2 --material <delivery notes>';
-const build = (ticket: string) => `team dispatch builder --ticket ${ticket}`;
-const review = (ticket: string) => `team dispatch reviewer --ticket ${ticket}`;
+  'wait for the PO, then: team gate resolve gate1 --feature f --approve --answer "<answer>" --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket), or --reject --answer "<answer>"';
+const askGate2 = 'wait for the PO, then: team gate resolve gate2 --feature f --approve --answer "<answer>", or --reject --answer "<answer>"';
+const openGate2 = 'team gate open gate2 --feature f --material <delivery notes>';
+const build = (ticket: string) => `team dispatch builder --ticket ${ticket} --feature f`;
+const review = (ticket: string) => `team dispatch reviewer --ticket ${ticket} --feature f`;
 
 const started: Step = ['run.started', { objective: 'o', branch: 'feat/f', worktree: '/w', base: 'main' }];
 const opened = (gate: string): Step => ['gate.opened', { gate, material: 'm.md' }];
@@ -38,7 +38,7 @@ const passed = (ticket: string): Step[] => [...built(ticket), ...reviewed('pass'
 const checked = (role: string, verdict: string, ticket: string, round = 1): Step[] => [sent(role, ticket, round), report(verdict, role, ticket, round)];
 
 const decideFor = (ticket: string, role: string, verdict: string) =>
-  `decide on ticket ${ticket} (${role}: ${verdict}): send back (team dispatch ${role} --ticket ${ticket}), re-scope (${openGate1}) or ask the PO`;
+  `decide on ticket ${ticket} (${role}: ${verdict}): send back (team dispatch ${role} --ticket ${ticket} --feature f), re-scope (${openGate1}) or ask the PO`;
 
 const decideBusy = (ticket: string, role: string, verdict: string) =>
   `decide on ticket ${ticket} (${role}: ${verdict}): re-scope (${openGate1}) or ask the PO; no agent slot is left, send back later`;
@@ -56,7 +56,7 @@ const oneTicket = [started, opened('gate1'), resolved('gate1'), planned({ no: 1 
 
 function expectStep(steps: Step[], stage: string, next: string, maxAgents = 3) {
   const state = run(...steps);
-  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state, maxAgents)) }, { stage, next: `${next}\n` });
+  assert.deepEqual({ stage: state.stage, next: itemLines(nextSteps(state, { maxAgents })) }, { stage, next: `${next}\n` });
 }
 
 void test('planning until gate1 opens, then the PO answers', () => {
@@ -66,7 +66,7 @@ void test('planning until gate1 opens, then the PO answers', () => {
 });
 
 void test('a rejected gate1 goes back to planning, also when an earlier plan was approved', () => {
-  const revise = `revise the spec for the PO's answer (team log), then: ${openGate1}`;
+  const revise = `revise the spec for the PO's answer (team log --feature f), then: ${openGate1}`;
   expectStep([started, opened('gate1'), resolved('gate1', false)], 'planning', revise);
   expectStep([...approved, opened('gate1'), resolved('gate1', false)], 'planning', revise);
   expectStep([started, opened('gate1'), resolved('gate1', false), opened('gate1')], 'gate1', askGate1);
@@ -74,7 +74,7 @@ void test('a rejected gate1 goes back to planning, also when an earlier plan was
 
 void test('a rejected gate2 is for the Orchestrator to decide, until a fix or a new plan', () => {
   const rejected = [...oneTicket, ...passed('01'), opened('gate2'), resolved('gate2', false)];
-  expectStep(rejected, 'judgement', `decide on the PO's answer to gate2 (team log): dispatch fixes (${build('<no>')}) or re-scope (${openGate1})`);
+  expectStep(rejected, 'judgement', `decide on the PO's answer to gate2 (team log --feature f): dispatch fixes (${build('<no>')}) or re-scope (${openGate1})`);
   expectStep([...rejected, sent('builder', '01', 1, 2)], 'building', endTurn);
   expectStep([...rejected, sent('builder', '01', 1, 2), report('implemented', 'builder', '01', 1, 2)], 'reviewing', review('01'));
   const rescoped = [...rejected, opened('gate1'), resolved('gate1')];
@@ -124,7 +124,7 @@ void test('tickets that block each other are for the Orchestrator to decide', ()
   expectStep(
     [started, opened('gate1'), resolved('gate1'), plan],
     'judgement',
-    'decide: every ticket left is blocked by one that cannot pass; re-scope (team gate open gate1 --material <spec>) or ask the PO',
+    'decide: every ticket left is blocked by one that cannot pass; re-scope (team gate open gate1 --feature f --material <spec>) or ask the PO',
   );
 });
 
@@ -160,7 +160,7 @@ void test('every ticket passed: gate2, close, closed', () => {
   const answered = [...done, opened('gate2'), resolved('gate2')];
   expectStep(done, 'gate2', openGate2);
   expectStep([...done, opened('gate2')], 'gate2', askGate2);
-  expectStep(answered, 'closing', 'team close');
+  expectStep(answered, 'closing', 'team close --feature f');
   expectStep([...answered, ['run.closed', { merged: false }]], 'closed', endTurn);
 });
 
@@ -236,7 +236,7 @@ void test('every actionable ticket is listed: judgement, then fix, review, build
     sent('builder', '04'),
     report('blocked', 'builder', '04'),
   ];
-  assert.deepEqual(nextSteps(run(...steps), 4), [
+  assert.deepEqual(nextSteps(run(...steps), { maxAgents: 4 }), [
     { kind: 'judgement', line: decideFor('04', 'builder', 'blocked'), ticket: '04', role: 'builder', verdict: 'blocked' },
     { kind: 'fix', line: build('03'), ticket: '03', role: 'builder' },
     { kind: 'review', line: review('02'), ticket: '02', role: 'reviewer' },
@@ -254,7 +254,7 @@ void test('while a Task is out, a rejected gate2 can still be decided', () => {
   expectStep(
     steps,
     'building',
-    "decide on the PO's answer to gate2 (team log): re-scope (team gate open gate1 --material <spec>); no agent slot is left, dispatch fixes later",
+    "decide on the PO's answer to gate2 (team log --feature f): re-scope (team gate open gate1 --feature f --material <spec>); no agent slot is left, dispatch fixes later",
     1,
   );
 });

@@ -7399,6 +7399,7 @@ var eventTypes = [
   "task.dispatched",
   "report.submitted",
   "ticket.integrated",
+  "tracker.synced",
   "policy.overridden",
   "retro.finding",
   "feedback.received",
@@ -7455,6 +7456,7 @@ function toConfig(source, listed) {
     return { ...spec, ...spec.prefer && { prefer: spec.prefer.filter(isEnabled) } };
   };
   const roles = entries(models.roles, "models.roles", role);
+  const tracker = trackerConfig(root.tracker);
   return {
     base: text(mapping(root.branches, "branches").base, "branches.base") ?? defaultConfig.base,
     maxAgents: count(mapping(root.flow, "flow").max_concurrent_agents, "flow.max_concurrent_agents") ?? defaultConfig.maxAgents,
@@ -7466,8 +7468,34 @@ function toConfig(source, listed) {
     roles: { ...roles, ...defaultConfig.roles, ...roles },
     ...listed.length > 0 && { roleOrder: [.../* @__PURE__ */ new Set([...listed, ...Object.keys(defaultConfig.roles)])] },
     policies: entries(root.policies, "policies", (value, key) => oneOf(value, key, severities)),
-    hooks: entries(root.hooks, "hooks", texts, eventTypes)
+    hooks: entries(root.hooks, "hooks", texts, eventTypes),
+    ...tracker && { tracker }
   };
+}
+function trackerConfig(value) {
+  const { type, write, project, create } = mapping(value, "tracker");
+  const kind = text(type, "tracker.type");
+  const writes = flag(write, "tracker.write");
+  if (writes && kind === void 0) {
+    throw new Error("tracker.type: missing");
+  }
+  if (!writes || kind !== "jizen") {
+    return;
+  }
+  const id = text(project, "tracker.project");
+  if (!flag(create, "tracker.create")) {
+    return {};
+  }
+  if (id === void 0) {
+    throw new Error("tracker.project: missing");
+  }
+  return { createIn: id };
+}
+function flag(value, key) {
+  if (value !== void 0 && value !== null && typeof value !== "boolean") {
+    throw new TypeError(`${key}: expected true or false`);
+  }
+  return value === true;
 }
 function catalogEntry(value, key) {
   const { agent, model, effort, enabled = true } = mapping(value, key);
@@ -7823,6 +7851,53 @@ async function exec(bin, args, cwd, input) {
 }
 
 // adapters/git-cli.ts
+async function originHas(cwd, branch) {
+  try {
+    await exec("git", ["ls-remote", "--exit-code", "origin", `refs/heads/${branch}`], cwd);
+    return true;
+  } catch (error) {
+    if (error.code === 2) {
+      return false;
+    }
+    throw error;
+  }
+}
+async function fetched(cwd, branch) {
+  const ref = `refs/remotes/origin/${branch}`;
+  try {
+    if (!await originHas(cwd, branch)) {
+      return;
+    }
+    await exec("git", ["fetch", "--quiet", "origin", `+refs/heads/${branch}:${ref}`], cwd);
+  } catch (error) {
+    const why = error.message.trim().replaceAll(/\s+/g, " ");
+    throw new Error(`cannot fetch ${branch} from origin: ${why}
+  fix: rerun when origin answers, or start from what is here with --base origin/${branch}`, {
+      cause: error
+    });
+  }
+  return gitCli.commit(cwd, ref);
+}
+async function startOf(cwd, base) {
+  const local = await gitCli.commit(cwd, `refs/heads/${base}`);
+  const other = local ? void 0 : await gitCli.commit(cwd, base);
+  if (other) {
+    return other;
+  }
+  const remotes = await exec("git", ["remote"], cwd);
+  const remote = remotes.split("\n").includes("origin") ? await fetched(cwd, base) : void 0;
+  if (!remote) {
+    return local ?? base;
+  }
+  if (!local || await gitCli.isAncestor(cwd, local, remote)) {
+    return remote;
+  }
+  if (await gitCli.isAncestor(cwd, remote, local)) {
+    return local;
+  }
+  throw new Error(`${base} and origin/${base} have diverged
+  fix: name the start: --base origin/${base}, or --base ${local} for the local one`);
+}
 var gitCli = {
   commonDir: async (cwd) => resolve(cwd, await exec("git", ["rev-parse", "--git-common-dir"], cwd)),
   worktree: (cwd) => exec("git", ["rev-parse", "--show-toplevel"], cwd),
@@ -7837,7 +7912,7 @@ var gitCli = {
   async ensureBranch(cwd, branch, base) {
     const found2 = await exec("git", ["branch", "--list", branch], cwd);
     if (!found2) {
-      await exec("git", ["branch", branch, base], cwd);
+      await exec("git", ["branch", "--no-track", branch, await startOf(cwd, base)], cwd);
     }
   },
   async findBranch(cwd, branch) {
@@ -7895,14 +7970,13 @@ var gitCli = {
 
 // adapters/integrations.ts
 import { spawn } from "node:child_process";
-var noTracker = { sync: () => Promise.resolve() };
 var scriptHooks = (cwd) => ({
-  run: (script, event) => new Promise((resolve3, reject) => {
+  run: (script, event) => new Promise((resolve4, reject) => {
     const child = spawn(script, { cwd, stdio: ["pipe", "inherit", "inherit"] });
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) {
-        resolve3();
+        resolve4();
       } else {
         reject(new Error(`hook ${script} exited ${String(code)}`));
       }
@@ -7965,7 +8039,7 @@ function workspacePath(workspace) {
   return path;
 }
 var orchestration = "orchestration";
-var flag = (name, value) => value === void 0 ? [] : [name, value];
+var flag2 = (name, value) => value === void 0 ? [] : [name, value];
 var atPath = (path) => ["--worktree", `path:${path}`];
 var worktreeArgs = (worktree) => "path" in worktree ? atPath(worktree.path) : (
   // `--setup run`: the repo's orca.yaml setup runs without the PO's approval. Orca rejects it for an existing worktree.
@@ -7992,7 +8066,7 @@ function orcaCli(bin) {
   }
   const call = (command, args, input) => request(command, [...args, "--environment", "local"], input);
   async function workerPages(runId, cursor) {
-    const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag("--cursor", cursor)]);
+    const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag2("--cursor", cursor)]);
     const page = found(workers, toWorker);
     return typeof nextCursor === "string" ? [...page, ...await workerPages(runId, nextCursor)] : page;
   }
@@ -8017,7 +8091,7 @@ function orcaCli(bin) {
     },
     async startWorker(runId, taskId, { worktree, agent, model, effort }) {
       const command = "worker-start";
-      const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag("--model", model), ...flag("--effort", effort)];
+      const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag2("--model", model), ...flag2("--effort", effort)];
       const result = await call(command, args);
       return { dispatchId: text2(command, result, "dispatchId"), workspace: workspacePath(text2(command, result, "workspace")) };
     },
@@ -8038,7 +8112,7 @@ function orcaCli(bin) {
       const { removed, removing } = await request("rm", args, void 0, "worktree");
       if (removed !== true) {
         const why = removing === true ? "Orca is still removing it, and that can fail" : "the reply does not confirm the removal";
-        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then team close again`);
+        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then rerun the same command`);
       }
     }
   };
@@ -8545,8 +8619,8 @@ function formatMessageForArgumentScannerError(error, formatter) {
 }
 function resolveAllowedNegationForFlags(flags) {
   return Object.fromEntries(
-    Object.entries(flags).map(([internalFlagName, flag2]) => {
-      return [internalFlagName, flag2.kind === "boolean" && flag2.withNegated !== false];
+    Object.entries(flags).map(([internalFlagName, flag3]) => {
+      return [internalFlagName, flag3.kind === "boolean" && flag3.withNegated !== false];
     })
   );
 }
@@ -8554,12 +8628,12 @@ function resolveAliases(flags, aliases, scannerCaseStyle) {
   return Object.fromEntries(
     Object.entries(aliases).map(([alias, internalFlagName_]) => {
       const internalFlagName = internalFlagName_;
-      const flag2 = flags[internalFlagName];
-      if (!flag2) {
+      const flag3 = flags[internalFlagName];
+      if (!flag3) {
         const externalFlagName = asExternal(internalFlagName, scannerCaseStyle);
         throw new FlagNotFoundError(externalFlagName, [], alias);
       }
-      return [alias, [internalFlagName, flag2]];
+      return [alias, [internalFlagName, flag3]];
     })
   );
 }
@@ -8754,44 +8828,44 @@ function undoNegation(flagName) {
 }
 function findInternalFlagMatch(externalFlagName, flags, allowsNegation, config) {
   const internalFlagName = externalFlagName;
-  let flag2 = flags[internalFlagName];
+  let flag3 = flags[internalFlagName];
   let foundFlagWithNegatedFalse;
   let foundFlagWithNegatedFalseFromKebabConversion = false;
-  if (!flag2) {
+  if (!flag3) {
     const internalWithoutNegation = undoNegation(internalFlagName);
     if (internalWithoutNegation) {
-      flag2 = flags[internalWithoutNegation];
-      if (flag2) {
+      flag3 = flags[internalWithoutNegation];
+      if (flag3) {
         if (allowsNegation[internalWithoutNegation]) {
-          return [internalWithoutNegation, flag2, true];
+          return [internalWithoutNegation, flag3, true];
         } else {
           foundFlagWithNegatedFalse = internalWithoutNegation;
-          flag2 = void 0;
+          flag3 = void 0;
         }
       }
     }
   }
   const camelCaseFlagName = convertKebabCaseToCamelCase(externalFlagName);
-  if (config.caseStyle === "allow-kebab-for-camel" && !flag2) {
-    flag2 = flags[camelCaseFlagName];
-    if (flag2) {
-      return [camelCaseFlagName, flag2];
+  if (config.caseStyle === "allow-kebab-for-camel" && !flag3) {
+    flag3 = flags[camelCaseFlagName];
+    if (flag3) {
+      return [camelCaseFlagName, flag3];
     }
     const camelCaseWithoutNegation = undoNegation(camelCaseFlagName);
     if (camelCaseWithoutNegation) {
-      flag2 = flags[camelCaseWithoutNegation];
-      if (flag2) {
+      flag3 = flags[camelCaseWithoutNegation];
+      if (flag3) {
         if (allowsNegation[camelCaseWithoutNegation]) {
-          return [camelCaseWithoutNegation, flag2, true];
+          return [camelCaseWithoutNegation, flag3, true];
         } else {
           foundFlagWithNegatedFalse = camelCaseWithoutNegation;
           foundFlagWithNegatedFalseFromKebabConversion = true;
-          flag2 = void 0;
+          flag3 = void 0;
         }
       }
     }
   }
-  if (!flag2) {
+  if (!flag3) {
     if (foundFlagWithNegatedFalse) {
       let correction = foundFlagWithNegatedFalse;
       if (foundFlagWithNegatedFalseFromKebabConversion && externalFlagName.includes("-")) {
@@ -8809,7 +8883,7 @@ function findInternalFlagMatch(externalFlagName, flags, allowsNegation, config) 
     const corrections = filterClosestAlternatives(internalFlagName, Object.keys(flags), config.distanceOptions);
     throw new FlagNotFoundError(externalFlagName, corrections);
   }
-  return [internalFlagName, flag2];
+  return [internalFlagName, flag3];
 }
 function isNiladic(namedFlagWithNegation) {
   if (namedFlagWithNegation[1].kind === "boolean" || namedFlagWithNegation[1].kind === "counter") {
@@ -8878,42 +8952,42 @@ function findFlagByArgumentWithInput(arg, flags, allowsNegation, resolvedAliases
     return [namedFlag, valueText];
   }
 }
-async function parseInputsForFlag(externalFlagName, flag2, inputs, config, context) {
+async function parseInputsForFlag(externalFlagName, flag3, inputs, config, context) {
   if (!inputs) {
-    if ("default" in flag2 && typeof flag2.default !== "undefined") {
-      if (flag2.kind === "boolean") {
-        return flag2.default;
+    if ("default" in flag3 && typeof flag3.default !== "undefined") {
+      if (flag3.kind === "boolean") {
+        return flag3.default;
       }
-      if (flag2.kind === "enum") {
-        if ("variadic" in flag2 && flag2.variadic && Array.isArray(flag2.default)) {
-          const defaultArray = flag2.default;
+      if (flag3.kind === "enum") {
+        if ("variadic" in flag3 && flag3.variadic && Array.isArray(flag3.default)) {
+          const defaultArray = flag3.default;
           for (const value of defaultArray) {
-            if (!flag2.values.includes(value)) {
-              const corrections = filterClosestAlternatives(value, flag2.values, config.distanceOptions);
-              throw new EnumValidationError(externalFlagName, value, flag2.values, corrections);
+            if (!flag3.values.includes(value)) {
+              const corrections = filterClosestAlternatives(value, flag3.values, config.distanceOptions);
+              throw new EnumValidationError(externalFlagName, value, flag3.values, corrections);
             }
           }
-          return flag2.default;
+          return flag3.default;
         }
-        return flag2.default;
+        return flag3.default;
       }
-      if ("variadic" in flag2 && flag2.variadic && Array.isArray(flag2.default)) {
-        const defaultArray = flag2.default;
-        return Promise.all(defaultArray.map((input2) => parseInput(externalFlagName, flag2, input2, context)));
+      if ("variadic" in flag3 && flag3.variadic && Array.isArray(flag3.default)) {
+        const defaultArray = flag3.default;
+        return Promise.all(defaultArray.map((input2) => parseInput(externalFlagName, flag3, input2, context)));
       }
-      return parseInput(externalFlagName, flag2, flag2.default, context);
+      return parseInput(externalFlagName, flag3, flag3.default, context);
     }
-    if (flag2.optional) {
+    if (flag3.optional) {
       return;
     }
-    if (flag2.kind === "boolean") {
+    if (flag3.kind === "boolean") {
       return false;
-    } else if (flag2.kind === "counter") {
+    } else if (flag3.kind === "counter") {
       return 0;
     }
     throw new UnsatisfiedFlagError(externalFlagName);
   }
-  if (flag2.kind === "counter") {
+  if (flag3.kind === "counter") {
     return inputs.reduce((total, input2) => {
       try {
         return total + numberParser.call(context, input2);
@@ -8922,34 +8996,34 @@ async function parseInputsForFlag(externalFlagName, flag2, inputs, config, conte
       }
     }, 0);
   }
-  if ("variadic" in flag2 && flag2.variadic) {
-    if (flag2.kind === "enum") {
+  if ("variadic" in flag3 && flag3.variadic) {
+    if (flag3.kind === "enum") {
       for (const input2 of inputs) {
-        if (!flag2.values.includes(input2)) {
-          const corrections = filterClosestAlternatives(input2, flag2.values, config.distanceOptions);
-          throw new EnumValidationError(externalFlagName, input2, flag2.values, corrections);
+        if (!flag3.values.includes(input2)) {
+          const corrections = filterClosestAlternatives(input2, flag3.values, config.distanceOptions);
+          throw new EnumValidationError(externalFlagName, input2, flag3.values, corrections);
         }
       }
       return inputs;
     }
-    return Promise.all(inputs.map((input2) => parseInput(externalFlagName, flag2, input2, context)));
+    return Promise.all(inputs.map((input2) => parseInput(externalFlagName, flag3, input2, context)));
   }
   const input = inputs[0];
-  if (flag2.kind === "boolean") {
+  if (flag3.kind === "boolean") {
     try {
       return looseBooleanParser.call(context, input);
     } catch (exc) {
       throw new ArgumentParseError(externalFlagName, input, exc);
     }
   }
-  if (flag2.kind === "enum") {
-    if (!flag2.values.includes(input)) {
-      const corrections = filterClosestAlternatives(input, flag2.values, config.distanceOptions);
-      throw new EnumValidationError(externalFlagName, input, flag2.values, corrections);
+  if (flag3.kind === "enum") {
+    if (!flag3.values.includes(input)) {
+      const corrections = filterClosestAlternatives(input, flag3.values, config.distanceOptions);
+      throw new EnumValidationError(externalFlagName, input, flag3.values, corrections);
     }
     return input;
   }
-  return parseInput(externalFlagName, flag2, input, context);
+  return parseInput(externalFlagName, flag3, input, context);
 }
 var UnexpectedFlagError = class extends ArgumentScannerError {
   /**
@@ -8971,23 +9045,23 @@ var UnexpectedFlagError = class extends ArgumentScannerError {
     this.input = input;
   }
 };
-function isVariadicFlag(flag2) {
-  if (flag2.kind === "counter") {
+function isVariadicFlag(flag3) {
+  if (flag3.kind === "counter") {
     return true;
   }
-  if ("variadic" in flag2) {
-    return Boolean(flag2.variadic);
+  if ("variadic" in flag3) {
+    return Boolean(flag3.variadic);
   }
   return false;
 }
-function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag2], input) {
+function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag3], input) {
   const inputs = flagInputs.get(internalFlagName) ?? [];
-  if (inputs.length > 0 && !isVariadicFlag(flag2)) {
+  if (inputs.length > 0 && !isVariadicFlag(flag3)) {
     const externalFlagName = asExternal(internalFlagName, scannerCaseStyle);
     throw new UnexpectedFlagError(externalFlagName, inputs[0], input);
   }
-  if ("variadic" in flag2 && typeof flag2.variadic === "string") {
-    const multipleInputs = input.split(flag2.variadic);
+  if ("variadic" in flag3 && typeof flag3.variadic === "string") {
+    const multipleInputs = input.split(flag3.variadic);
     flagInputs.set(internalFlagName, [...inputs, ...multipleInputs]);
   } else {
     flagInputs.set(internalFlagName, [...inputs, input]);
@@ -8996,8 +9070,8 @@ function storeInput(flagInputs, scannerCaseStyle, [internalFlagName, flag2], inp
 function isFlagSatisfiedByInputs(flags, flagInputs, key) {
   const inputs = flagInputs.get(key);
   if (inputs) {
-    const flag2 = flags[key];
-    if (isVariadicFlag(flag2)) {
+    const flag3 = flags[key];
+    if (isVariadicFlag(flag3)) {
       return false;
     }
     return true;
@@ -9133,13 +9207,13 @@ function buildArgumentScanner(parameters, config) {
       }
       const flagEntries_p = allSettledOrElse(
         Object.entries(flags).map(async (entry) => {
-          const [internalFlagName, flag2] = entry;
+          const [internalFlagName, flag3] = entry;
           const externalFlagName = asExternal(internalFlagName, config.caseStyle);
           if (activeFlag && activeFlag[0] === internalFlagName) {
             throw new UnsatisfiedFlagError(externalFlagName);
           }
           const inputs = flagInputs.get(internalFlagName);
-          const value = await parseInputsForFlag(externalFlagName, flag2, inputs, config, context);
+          const value = await parseInputsForFlag(externalFlagName, flag3, inputs, config, context);
           return [internalFlagName, value];
         })
       );
@@ -9179,12 +9253,12 @@ function buildArgumentScanner(parameters, config) {
               (entry) => !isFlagSatisfiedByInputs(flags, flagInputs, entry[1])
             );
             for (const [alias] of incompleteAliases) {
-              const flag2 = resolvedAliases[alias];
-              if (flag2) {
+              const flag3 = resolvedAliases[alias];
+              if (flag3) {
                 completions.push({
                   kind: "argument:flag",
                   completion: `-${alias}`,
-                  brief: flag2[1].brief
+                  brief: flag3[1].brief
                 });
               }
             }
@@ -9222,12 +9296,12 @@ function buildArgumentScanner(parameters, config) {
               )
             );
             for (const [alias] of incompleteAliases) {
-              const flag2 = resolvedAliases[alias];
-              if (flag2) {
+              const flag3 = resolvedAliases[alias];
+              if (flag3) {
                 completions.push({
                   kind: "argument:flag",
                   completion: `${partial}${alias}`,
-                  brief: flag2[1].brief
+                  brief: flag3[1].brief
                 });
               }
             }
@@ -9298,17 +9372,17 @@ function buildArgumentScanner(parameters, config) {
     }
   };
 }
-async function proposeFlagCompletionsForPartialInput(flag2, context, partial) {
-  if (typeof flag2.variadic === "string") {
-    if (partial.endsWith(flag2.variadic)) {
-      return proposeFlagCompletionsForPartialInput(flag2, context, "");
+async function proposeFlagCompletionsForPartialInput(flag3, context, partial) {
+  if (typeof flag3.variadic === "string") {
+    if (partial.endsWith(flag3.variadic)) {
+      return proposeFlagCompletionsForPartialInput(flag3, context, "");
     }
   }
   let values;
-  if (flag2.kind === "enum") {
-    values = flag2.values;
-  } else if (flag2.proposeCompletions) {
-    values = await flag2.proposeCompletions.call(context, partial);
+  if (flag3.kind === "enum") {
+    values = flag3.values;
+  } else if (flag3.proposeCompletions) {
+    values = await flag3.proposeCompletions.call(context, partial);
   } else {
     values = [];
   }
@@ -9316,7 +9390,7 @@ async function proposeFlagCompletionsForPartialInput(flag2, context, partial) {
     return {
       kind: "argument:value",
       completion: value,
-      brief: flag2.brief
+      brief: flag3.brief
     };
   }).filter(({ completion }) => completion.startsWith(partial));
 }
@@ -9886,12 +9960,12 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text4, ansiColor
   let { activeFlag, ...result } = scanner.finish();
   if (activeFlag || result.target.kind === RouteMapSymbol) {
     if (!activeFlag) {
-      activeFlag = additionalFlags.find((flag2) => flag2.defaultForRouteMap);
+      activeFlag = additionalFlags.find((flag3) => flag3.defaultForRouteMap);
     }
     if (activeFlag) {
       let additionalFlagsForTarget = additionalFlags;
       if (result.target !== app2.root) {
-        additionalFlagsForTarget = additionalFlagsForTarget.filter((flag2) => flag2.global);
+        additionalFlagsForTarget = additionalFlagsForTarget.filter((flag3) => flag3.global);
       }
       try {
         await activeFlag.run.call(context, app2, {
@@ -9957,11 +10031,11 @@ async function scanInputsAndRunTarget(app2, rawInputs, context, text4, ansiColor
   }
   return exitCode;
 }
-function hasDefault(flag2) {
-  return "default" in flag2 && typeof flag2.default !== "undefined";
+function hasDefault(flag3) {
+  return "default" in flag3 && typeof flag3.default !== "undefined";
 }
-function isOptionalAtRuntime(flag2) {
-  return flag2.optional ?? hasDefault(flag2);
+function isOptionalAtRuntime(flag3) {
+  return flag3.optional ?? hasDefault(flag3);
 }
 function withDefaultFormattingConfiguration(config, scannerCaseStyle) {
   let displayCaseStyle;
@@ -9998,15 +10072,15 @@ function wrapVariadicParameter(text4) {
   return `<${text4}>...`;
 }
 function formatUsageLineForParameters(parameters, args) {
-  const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag2]) => {
-    if (flag2.hidden) {
+  const flagsUsage = Object.entries(parameters.flags ?? {}).filter(([, flag3]) => {
+    if (flag3.hidden) {
       return false;
     }
-    if (args.config.onlyRequiredInUsageLine && isOptionalAtRuntime(flag2)) {
+    if (args.config.onlyRequiredInUsageLine && isOptionalAtRuntime(flag3)) {
       return false;
     }
     return true;
-  }).map(([name, flag2]) => {
+  }).map(([name, flag3]) => {
     let displayName = args.config.caseStyle === "convert-camel-to-kebab" ? `--${convertCamelCaseToKebabCase(name)}` : `--${name}`;
     if (parameters.aliases && args.config.useAliasInUsageLine) {
       const aliases = Object.entries(parameters.aliases).filter((entry) => entry[1] === name);
@@ -10014,22 +10088,22 @@ function formatUsageLineForParameters(parameters, args) {
         displayName = `-${aliases[0][0]}`;
       }
     }
-    if (flag2.kind === "boolean") {
-      return [flag2, displayName];
+    if (flag3.kind === "boolean") {
+      return [flag3, displayName];
     }
-    if (flag2.kind === "enum" && typeof flag2.placeholder !== "string") {
-      return [flag2, `${displayName} ${flag2.values.join("|")}`];
+    if (flag3.kind === "enum" && typeof flag3.placeholder !== "string") {
+      return [flag3, `${displayName} ${flag3.values.join("|")}`];
     }
-    const placeholder = flag2.placeholder ?? "value";
-    return [flag2, `${displayName} ${placeholder}`];
-  }).map(([flag2, usage]) => {
-    if (flag2.kind === "parsed" && flag2.variadic) {
-      if (isOptionalAtRuntime(flag2)) {
+    const placeholder = flag3.placeholder ?? "value";
+    return [flag3, `${displayName} ${placeholder}`];
+  }).map(([flag3, usage]) => {
+    if (flag3.kind === "parsed" && flag3.variadic) {
+      if (isOptionalAtRuntime(flag3)) {
         return wrapVariadicFlag(wrapOptionalFlag(usage));
       }
       return wrapVariadicFlag(wrapRequiredFlag(usage));
     }
-    if (isOptionalAtRuntime(flag2)) {
+    if (isOptionalAtRuntime(flag3)) {
       return wrapOptionalFlag(usage);
     }
     return wrapRequiredFlag(usage);
@@ -10128,76 +10202,76 @@ function buildApplication(root, appConfig, integrations) {
     integrations
   };
 }
-function formatRowForAdditionalFlag(flag2, caseStyle) {
+function formatRowForAdditionalFlag(flag3, caseStyle) {
   return {
-    aliases: flag2.aliases ? flag2.aliases.map((alias) => `-${alias}`).join(" ") : "",
-    flagName: `--${formatForDisplay(flag2.name, caseStyle)}`,
-    brief: flag2.brief,
-    hidden: flag2.hidden
+    aliases: flag3.aliases ? flag3.aliases.map((alias) => `-${alias}`).join(" ") : "",
+    flagName: `--${formatForDisplay(flag3.name, caseStyle)}`,
+    brief: flag3.brief,
+    hidden: flag3.hidden
   };
 }
 function formatDocumentationForFlagParameters(flags, aliases, args) {
   const { keywords } = args.text;
-  const visibleFlags = Object.entries(flags).filter(([, flag2]) => {
-    if (flag2.hidden && !args.includeHidden) {
+  const visibleFlags = Object.entries(flags).filter(([, flag3]) => {
+    if (flag3.hidden && !args.includeHidden) {
       return false;
     }
     return true;
   });
-  const atLeastOneOptional = visibleFlags.some(([, flag2]) => isOptionalAtRuntime(flag2));
-  const rows2 = visibleFlags.map(([name, flag2]) => {
+  const atLeastOneOptional = visibleFlags.some(([, flag3]) => isOptionalAtRuntime(flag3));
+  const rows2 = visibleFlags.map(([name, flag3]) => {
     const aliasStrings = Object.entries(aliases).filter((entry) => entry[1] === name).map(([alias]) => `-${alias}`);
     let flagName = "--" + formatForDisplay(name, args.config.caseStyle);
-    if (flag2.kind === "boolean" && flag2.default !== false && flag2.withNegated !== false) {
+    if (flag3.kind === "boolean" && flag3.default !== false && flag3.withNegated !== false) {
       const negatedFlagName = formatAsNegated(name, args.config.caseStyle);
       flagName = `${flagName}/--${negatedFlagName}`;
     }
-    if (isOptionalAtRuntime(flag2)) {
+    if (isOptionalAtRuntime(flag3)) {
       flagName = `[${flagName}]`;
     } else if (atLeastOneOptional) {
       flagName = ` ${flagName}`;
     }
-    if (flag2.kind === "parsed" && flag2.variadic) {
+    if (flag3.kind === "parsed" && flag3.variadic) {
       flagName = `${flagName}...`;
     }
     const suffixParts = [];
-    if (flag2.kind === "enum") {
-      const choices = flag2.values.join("|");
+    if (flag3.kind === "enum") {
+      const choices = flag3.values.join("|");
       suffixParts.push(choices);
     }
-    if (hasDefault(flag2)) {
+    if (hasDefault(flag3)) {
       const defaultKeyword = args.ansiColor ? `\x1B[2m${keywords.default}\x1B[22m` : keywords.default;
       let defaultValue;
-      if (Array.isArray(flag2.default)) {
-        if (flag2.default.length === 0) {
+      if (Array.isArray(flag3.default)) {
+        if (flag3.default.length === 0) {
           defaultValue = "[]";
         } else {
-          const separator = "variadic" in flag2 && typeof flag2.variadic === "string" ? flag2.variadic : " ";
-          defaultValue = flag2.default.join(separator);
+          const separator = "variadic" in flag3 && typeof flag3.variadic === "string" ? flag3.variadic : " ";
+          defaultValue = flag3.default.join(separator);
         }
       } else {
-        defaultValue = flag2.default === "" ? `""` : String(flag2.default);
+        defaultValue = flag3.default === "" ? `""` : String(flag3.default);
       }
       suffixParts.push(`${defaultKeyword} ${defaultValue}`);
     }
-    if ("variadic" in flag2 && typeof flag2.variadic === "string") {
+    if ("variadic" in flag3 && typeof flag3.variadic === "string") {
       const separatorKeyword = args.ansiColor ? `\x1B[2m${keywords.separator}\x1B[22m` : keywords.separator;
-      suffixParts.push(`${separatorKeyword} ${flag2.variadic}`);
+      suffixParts.push(`${separatorKeyword} ${flag3.variadic}`);
     }
     const suffix = suffixParts.length > 0 ? `[${suffixParts.join(", ")}]` : void 0;
     return {
       aliases: aliasStrings.join(" "),
       flagName,
-      brief: flag2.brief,
+      brief: flag3.brief,
       suffix,
-      hidden: flag2.hidden
+      hidden: flag3.hidden
     };
   });
-  for (const flag2 of args.additionalFlags) {
-    if (flag2.hidden && !args.includeHidden) {
+  for (const flag3 of args.additionalFlags) {
+    if (flag3.hidden && !args.includeHidden) {
       continue;
     }
-    const row = formatRowForAdditionalFlag(flag2, args.config.caseStyle);
+    const row = formatRowForAdditionalFlag(flag3, args.config.caseStyle);
     rows2.push({
       ...row,
       flagName: atLeastOneOptional ? ` ${row.flagName}` : row.flagName
@@ -10226,14 +10300,14 @@ function formatDocumentationForFlagParameters(flags, aliases, args) {
   );
 }
 function* generateUsageLinesForAdditionalFlags(flags, includeHidden, caseStyle, useAliasInUsageLine) {
-  for (const flag2 of flags) {
-    if (flag2.hidden && !includeHidden) {
+  for (const flag3 of flags) {
+    if (flag3.hidden && !includeHidden) {
       continue;
     }
-    if (useAliasInUsageLine && flag2.aliases && flag2.aliases.length > 0) {
-      yield `-${flag2.aliases[0]}`;
+    if (useAliasInUsageLine && flag3.aliases && flag3.aliases.length > 0) {
+      yield `-${flag3.aliases[0]}`;
     } else {
-      yield `--${formatForDisplay(flag2.name, caseStyle)}`;
+      yield `--${formatForDisplay(flag3.name, caseStyle)}`;
     }
   }
 }
@@ -10323,7 +10397,7 @@ function* asNegationFlagNames(flagName) {
   yield `no${flagName[0].toUpperCase()}${flagName.slice(1)}`;
 }
 function checkForNegationCollisions(flags) {
-  const flagsAllowingNegation = Object.entries(flags).filter(([, flag2]) => flag2.kind === "boolean" && !flag2.optional);
+  const flagsAllowingNegation = Object.entries(flags).filter(([, flag3]) => flag3.kind === "boolean" && !flag3.optional);
   for (const [internalFlagName] of flagsAllowingNegation) {
     for (const negatedFlagName of asNegationFlagNames(internalFlagName)) {
       if (negatedFlagName in flags) {
@@ -10335,16 +10409,16 @@ function checkForNegationCollisions(flags) {
   }
 }
 function checkForInvalidVariadicSeparators(flags) {
-  for (const [internalFlagName, flag2] of Object.entries(flags)) {
-    if ("variadic" in flag2 && typeof flag2.variadic === "string") {
-      if (flag2.variadic.length < 1) {
+  for (const [internalFlagName, flag3] of Object.entries(flags)) {
+    if ("variadic" in flag3 && typeof flag3.variadic === "string") {
+      if (flag3.variadic.length < 1) {
         throw new InternalError(
           `Unable to use "" as variadic separator for --${internalFlagName} as it is empty`
         );
       }
-      if (/\s/.test(flag2.variadic)) {
+      if (/\s/.test(flag3.variadic)) {
         throw new InternalError(
-          `Unable to use "${flag2.variadic}" as variadic separator for --${internalFlagName} as it contains whitespace`
+          `Unable to use "${flag3.variadic}" as variadic separator for --${internalFlagName} as it contains whitespace`
         );
       }
     }
@@ -10569,18 +10643,6 @@ async function run2(app2, inputs, context) {
   context.process.exitCode ??= exitCode;
 }
 
-// domain/plan.ts
-var workspaceKey = (workerKey) => `${workerKey}:workspace`;
-var startCommitKey = (workerKey) => `${workerKey}:start`;
-var integrateKey = (feature, ticket) => `integrate:${feature}:${ticket}`;
-var isGitKey = (key) => key.endsWith(":start") || key.startsWith("integrate:");
-var plan = (events, options2 = {}) => ({
-  ...options2,
-  kind: "plan",
-  record: typeof events === "function" ? events : () => events
-});
-var refuse = (message, fix) => ({ kind: "refusal", message, fix });
-
 // domain/state.ts
 var dispatchedType = "task.dispatched";
 var noFacts = (feature, checkRoles2) => ({
@@ -10594,8 +10656,13 @@ var noFacts = (feature, checkRoles2) => ({
   workspaces: {},
   lastTicketIn: {},
   tickets: [],
-  integrations: {},
+  integrations: [],
+  paths: {},
+  links: {},
+  synced: [],
   reports: [],
+  dispatches: {},
+  submissions: [],
   overrides: []
 });
 function taskOf(events, step) {
@@ -10628,7 +10695,9 @@ function apply(facts, event) {
       return { ...facts, runId: event.runId, branch: field(event, "branch"), base: field(event, "base") };
     }
     case "tickets.planned": {
-      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event) };
+      const plan2 = event.data.tickets;
+      const paths = Object.fromEntries(plan2.flatMap(({ no, path }) => path ? [[ticketNo(no), path]] : []));
+      return { ...facts, gates: withoutGate2(facts.gates), tickets: planned(facts.tickets, event), paths: { ...facts.paths, ...paths } };
     }
     case "gate.opened": {
       return { ...facts, gates: { ...facts.gates, [field(event, "gate")]: "open" } };
@@ -10641,16 +10710,28 @@ function apply(facts, event) {
       const no = ticketNo(field(event, "ticket"));
       const workspaces = path ? { ...facts.workspaces, [no]: path } : facts.workspaces;
       const lastTicketIn = path ? { ...facts.lastTicketIn, [path]: no } : facts.lastTicketIn;
-      return { ...facts, workspaces, lastTicketIn, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
+      const task = { ticket: no, role: field(event, "role"), round: event.data.round, seq: event.seq, at: event.at };
+      const dispatches = { ...facts.dispatches, [field(event, "orca_task_id")]: task };
+      return { ...facts, workspaces, lastTicketIn, dispatches, gates: withoutGate2(facts.gates), tickets: dispatched(facts.tickets, event) };
     }
     case "report.submitted": {
-      return withReport(facts, event);
+      return withReport(withSubmission(facts, event), event);
     }
     case "ticket.integrated": {
       const no = field(event, "ticket");
       const commit = field(event, "commit");
-      const integrations = { ...facts.integrations, [no]: (facts.integrations[no] ?? 0) + 1 };
+      const integrations = [...facts.integrations, integrationOf(facts, no, event)];
       return { ...facts, integrations, tickets: facts.tickets.map((ticket) => ticket.no === no ? { ...ticket, integrated: commit } : ticket) };
+    }
+    case "tracker.synced": {
+      const op = field(event, "op");
+      const task = field(event, "task_id");
+      const no = op.slice(op.indexOf(":") + 1);
+      if (!task || facts.links[no] === task) {
+        return { ...facts, synced: [...facts.synced, op] };
+      }
+      const synced = facts.synced.filter((made) => !made.startsWith(`status:${no}:`));
+      return { ...facts, links: { ...facts.links, [no]: task }, synced: [...synced, op] };
     }
     case "policy.overridden": {
       return { ...facts, overrides: [...facts.overrides, field(event, "policy")] };
@@ -10690,6 +10771,24 @@ function dispatched(tickets, event) {
     taskOut: { id: field(event, "orca_task_id"), role: field(event, "role") }
   };
   return inOrder([...tickets.filter((known) => known.no !== no), ticket]);
+}
+function withSubmission(facts, event) {
+  const id = field(event, "orca_task_id");
+  if (!Object.hasOwn(facts.dispatches, id)) {
+    return facts;
+  }
+  const { ticket, role, round, at } = facts.dispatches[id];
+  const ms = Date.parse(event.at) - Date.parse(at);
+  const submission = { ticket, role, round, task: id, ms, seq: event.seq, verdict: field(event, "verdict"), commit: field(event, "commit") };
+  return { ...facts, submissions: [...facts.submissions, submission] };
+}
+function integrationOf({ integrations, submissions, dispatches }, ticket, { seq, at }) {
+  const earlier = integrations.filter((known) => known.ticket === ticket);
+  const since = earlier.at(-1)?.seq ?? 0;
+  const reported2 = new Set(submissions.map(({ task }) => task));
+  const unreported = Object.entries(dispatches).filter(([id, sent]) => sent.ticket === ticket && sent.seq > since && !reported2.has(id)).length;
+  const work = submissions.filter((given) => given.ticket === ticket && given.seq > since);
+  return { ticket, n: earlier.length + 1, seq, at, work, unreported };
 }
 function withReport(facts, event) {
   const ticket = facts.tickets.find(({ taskOut: taskOut2 }) => taskOut2?.id === field(event, "orca_task_id"));
@@ -10766,6 +10865,97 @@ function openWork(tickets, workspaces) {
   return { decide, fix, review, build };
 }
 
+// domain/worker-spec.ts
+var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+var verdicts = {
+  work: ["implemented", "partial", "blocked", "failed"],
+  review: ["pass", changesRequested, "inconclusive"]
+};
+var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
+var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
+var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
+function workerSpec(input) {
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, notes = [], followUp } = input;
+  const report = reportFile(input);
+  const review = work.kind === "review";
+  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
+  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` still applies.
+- Ticket: \`${ticketFile}\`. Read it again: it may have changed since.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.`;
+  return `# Ticket ${ticket}: ${role}, round ${String(round)}
+
+${start}
+- Round: ${String(round)}.
+
+## Work
+
+${workText(work)}
+${notesText(notes)}
+## Report
+
+Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
+\`\`\`
+
+- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
+- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`;
+}
+var notesText = (notes) => notes.length > 0 ? `
+## Orchestrator's decisions
+
+They add to the ticket and win over a review: leave a finding they overrule unfixed, and do not raise it again. A later one wins over an earlier one.
+
+${notes.map((note, index) => `${String(index + 1)}. ${note.trim().replaceAll("\n", "\n   ")}`).join("\n")}
+` : "";
+var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
+function workText(work) {
+  switch (work.kind) {
+    case "ticket": {
+      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
+    }
+    case "fix": {
+      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
+
+${work.poAnswer.replaceAll(/^/gm, "> ")}`;
+      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
+      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
+      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
+      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
+    }
+    case "review": {
+      const to = work.commit ?? "HEAD";
+      return `Review the ${work.of}'s work; change no code.
+
+- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
+- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
+- Range: ${rangeText(work.from, to)}.`;
+    }
+  }
+}
+
+// domain/command.ts
+var teamOf = (feature) => (command) => `team ${command} --feature ${quoted(feature)}`;
+
+// domain/plan.ts
+var workspaceKey = (workerKey) => `${workerKey}:workspace`;
+var startCommitKey = (workerKey) => `${workerKey}:start`;
+var integrateKey = (feature, ticket) => `integrate:${feature}:${ticket}`;
+var isGitKey = (key) => key.endsWith(":start") || key.startsWith("integrate:");
+var plan = (events, options2 = {}) => ({
+  ...options2,
+  kind: "plan",
+  record: typeof events === "function" ? events : () => events
+});
+var refuse = (message, fix) => ({ kind: "refusal", message, fix });
+
 // domain/integrate.ts
 var worktreeOfTicket = ({ workspaces }, delivery, no) => delivery?.worktrees.find(({ path }) => path === workspaces[no]);
 function worktreeAhead(state, delivery, no) {
@@ -10788,7 +10978,7 @@ var dueTickets = (state, delivery) => (state.closed ? [] : state.tickets).filter
   (ticket) => (unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no)) && !ticket.lost && !holderOf(state, ticket.no) && state.tickets.every((other) => state.workspaces[other.no] !== state.workspaces[ticket.no] || passed(other))
 );
 function integratedEvent({ feature, runId, integrations }, no, commit, head) {
-  const idemKey = `integrate:${feature}:${no}:${String(integrations[no] ?? 0)}`;
+  const idemKey = `integrate:${feature}:${no}:${String(integrations.filter(({ ticket }) => ticket === no).length)}`;
   return { type: "ticket.integrated", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { ticket: no, commit, head } };
 }
 function integration(state, delivery, no) {
@@ -10820,13 +11010,70 @@ function integration(state, delivery, no) {
   };
 }
 
+// domain/tracker.ts
+function createOp(ticket, projectId, file) {
+  const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
+  return { id: `create:${ticket}`, ticket, tool: "create_task", args, takes: "task" };
+}
+function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
+  const text4 = `${role} r${String(round)}: ${verdict}${commit && ` \xB7 commit ${commit.slice(0, 7)}`}`;
+  return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
+}
+var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
+function doneCommand(feature, { id, takes, tool }, given = {}) {
+  const command = teamOf(feature)(`tracker done ${id}`);
+  if (takes === "task") {
+    return `${command} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
+  }
+  return takes === "hours" ? `${command} --hours ${given.hours ?? "<the hours the PO chose>"}` : command;
+}
+var hourMs = 36e5;
+function agentTime({ work, unreported }) {
+  const total = (list) => list.reduce((sum, { ms }) => sum + ms, 0) / hourMs;
+  const steps = Object.values(Object.groupBy(work, ({ role, round }) => `${role} ${String(round)}`));
+  const split = steps.map((list) => ({ role: list[0].role, round: list[0].round, hours: Math.round(total(list) * 100) / 100 }));
+  return { hours: Math.ceil(total(work) * 4) / 4, split, skipped: unreported };
+}
+function localDate(at) {
+  const date = new Date(at);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+}
+function worklogOp(taskId, integration2) {
+  const { ticket, n, at } = integration2;
+  const args = { taskId, workDate: localDate(at), hours: "<the hours the PO chose>" };
+  return { id: `worklog:${ticket}:${String(n)}`, ticket, tool: "log_work", args, takes: "hours", agentTime: agentTime(integration2) };
+}
+function syncedEvent({ feature, runId }, events, op, given = {}) {
+  const before = events.filter(({ type, data }) => type === "tracker.synced" && data.op === op).length;
+  const idemKey = `tracker:${feature}:${op}${before > 0 ? `:${String(before)}` : ""}`;
+  return { type: "tracker.synced", v: 1, feature, runId, actor: "orchestrator", idemKey, data: { op, ...given } };
+}
+function trackerOps(state, tracker, mainCheckout) {
+  if (!tracker) {
+    return [];
+  }
+  const comments = state.submissions.filter(({ ticket, role, verdict }) => Object.hasOwn(state.links, ticket) && state.checkRoles.includes(role) && finalVerdicts.has(verdict)).map((submission) => commentOp(state.links[submission.ticket], submission));
+  const planned2 = state.tickets.flatMap(({ no }) => {
+    if (!Object.hasOwn(state.links, no)) {
+      const path = state.paths[no];
+      return tracker.createIn && path ? [createOp(no, tracker.createIn, path.startsWith("/") ? path : `${mainCheckout}/${path}`)] : [];
+    }
+    const taskId = state.links[no];
+    const started = Object.hasOwn(state.workspaces, no) ? "in_progress" : void 0;
+    const status3 = state.integrations.some(({ ticket }) => ticket === no) ? "awaiting_review" : started;
+    return status3 ? [{ id: `status:${no}:${status3}`, ticket: no, tool: "update_task", args: { taskId, status: status3 } }] : [];
+  });
+  const worklogs = state.integrations.filter(({ ticket }) => Object.hasOwn(state.links, ticket)).map((one) => worklogOp(state.links[one.ticket], one));
+  return [...planned2, ...comments, ...worklogs].filter(({ id }) => !state.synced.includes(id));
+}
+
 // usecases/close.ts
 var closeBeforeGate2 = {
   id: "close-before-gate2",
   severity: "deny",
   check: ({ state }) => state.gates.gate2 !== "approved" ? {
     message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
-    fix: "team next lists what comes before it"
+    fix: `${teamOf(state.feature)("next")} lists what comes before it`
   } : void 0
 };
 var workerRunning = {
@@ -10863,20 +11110,29 @@ var ticketNotIntegrated = {
     }
     const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no));
     if (missing) {
-      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
+      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: teamOf(state.feature)(`integrate --ticket ${missing.no}`) };
     }
     const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeAhead(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
     return ahead ? {
       message: `the worktree ${ahead.worktree?.path ?? ""} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
-      fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`
+      fix: `${teamOf(state.feature)(`dispatch builder --ticket ${ahead.no}`)} to have them reviewed and merged`
     } : void 0;
   }
 };
-function removalOf(worktrees) {
+var trackerPending = {
+  id: "tracker-pending",
+  severity: "warn",
+  check: ({ state, config, mainCheckout }) => {
+    const ops = trackerOps(state, config.tracker, mainCheckout);
+    const fix = teamOf(state.feature)("tracker pending");
+    return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(", ")}`, fix } : void 0;
+  }
+};
+function removalOf(team, worktrees) {
   const present = worktrees.filter(({ head }) => head);
   const current = present.find(({ isCurrent }) => isCurrent);
   if (current) {
-    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: "run team close from the main checkout" };
+    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: `run ${team("close")} from the main checkout` };
   }
   const dirty = present.find(({ changes }) => changes.length > 0);
   if (dirty) {
@@ -10896,7 +11152,7 @@ function removalOf(worktrees) {
 }
 var close = {
   name: "close",
-  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated],
+  policies: [closeBeforeGate2, workerRunning, ticketNotIntegrated, trackerPending],
   readsChanges: true,
   decide: ({ state, delivery }, { removeWorktree }) => {
     const { feature, runId, base } = state;
@@ -10905,9 +11161,9 @@ var close = {
     }
     const { branch, head, worktrees } = delivery;
     if (!head) {
-      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
+      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then ${teamOf(feature)("close")} again`);
     }
-    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
+    const removal = removeWorktree ? removalOf(teamOf(feature), worktrees) : { effects: [], notes: [] };
     if ("message" in removal) {
       return refuse(removal.message, removal.fix);
     }
@@ -10929,8 +11185,7 @@ var close = {
 };
 
 // domain/next.ts
-var cli = (feature) => (command) => feature === void 0 ? `team ${command}` : `team ${command} --feature ${feature}`;
-var resolveGate = (gate, team = cli()) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
+var resolveGate = (gate, team) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
 var askPo = (gate, team) => `wait for the PO, then: ${resolveGate(gate, team)}`;
 var openGate1 = (team) => `${team("gate open gate1")} --material <spec>`;
 var startRun = (feature) => `team init ${feature} --objective "<text>"`;
@@ -11048,8 +11303,9 @@ function strayItems(team, state, delivery, { claim }) {
   });
 }
 var sendsOut = /* @__PURE__ */ new Set(["integrate", "conflict", "fix", "review", "build"]);
-function nextSteps(state, maxAgents, delivery, feature) {
-  const team = cli(feature);
+function nextSteps(state, config, delivery) {
+  const { maxAgents, tracker } = config;
+  const team = teamOf(state.feature);
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
   }
@@ -11061,7 +11317,8 @@ function nextSteps(state, maxAgents, delivery, feature) {
   const waiting = ["gate1", "gate2"].filter((gate) => state.gates[gate] === "open").map((gate) => ({ kind: "gate", line: askPo(gate, team) }));
   const rest = actionable(team, state, free, delivery).filter(({ line }) => waiting.every((gate) => gate.line !== line));
   const allowed = rest.filter(({ kind }) => sendsOut.has(kind) || kind === "judgement" || state.tasksOut.length === 0);
-  return [...fromOrca, ...allowed, ...waiting];
+  const owed = trackerOps(state, tracker, "").length > 0 ? [{ kind: "tracker", line: `tracker ops are pending: ${team("tracker pending")}` }] : [];
+  return [...fromOrca, ...owed, ...allowed, ...waiting];
 }
 function actionable(team, state, free, delivery) {
   if (state.gates.gate1 !== "approved") {
@@ -11138,74 +11395,6 @@ function pickAlias(config, role, flags = {}) {
 }
 var names = (list) => list.join(", ") || "(none)";
 
-// domain/worker-spec.ts
-var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
-var verdicts = {
-  work: ["implemented", "partial", "blocked", "failed"],
-  review: ["pass", changesRequested, "inconclusive"]
-};
-var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
-var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
-var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
-function workerSpec(input) {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
-  const report = reportFile(input);
-  const review = work.kind === "review";
-  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
-  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
-- Ticket: \`${ticketFile}\`. Read it in full.`;
-  return `# Ticket ${ticket}: ${role}, round ${String(round)}
-
-${start}
-- Round: ${String(round)}.
-
-## Work
-
-${workText(work)}
-
-## Report
-
-Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
-
-## Finish
-
-Run this from this worktree, once:
-
-\`\`\`sh
-${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
-\`\`\`
-
-- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
-- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
-- It reports to the Orchestrator for you: do not send worker_done yourself.
-`;
-}
-var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
-function workText(work) {
-  switch (work.kind) {
-    case "ticket": {
-      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
-    }
-    case "fix": {
-      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
-
-${work.poAnswer.replaceAll(/^/gm, "> ")}`;
-      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
-      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
-      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
-    }
-    case "review": {
-      const to = work.commit ?? "HEAD";
-      return `Review the ${work.of}'s work; change no code.
-
-- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
-- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
-- Range: ${rangeText(work.from, to)}.`;
-    }
-  }
-}
-
 // usecases/dispatch.ts
 var implemented = "implemented";
 var taskIdField = "orca_task_id";
@@ -11246,7 +11435,7 @@ var ticketBlocked = {
     const waitsFor = ticket.blockedBy.filter((no) => !done.has(no));
     return waitsFor.length > 0 ? {
       message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(", ")}`,
-      fix: "finish those first (team next lists what to do)"
+      fix: `finish those first (${teamOf(state.feature)("next")} lists what to do)`
     } : void 0;
   }
 };
@@ -11268,7 +11457,7 @@ var reviewWithoutBuild = {
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : "nothing was reported";
     return {
       message: `ticket ${ticket.no} has no new ${reviewed} work to review: ${latest}`,
-      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first`
+      fix: `${teamOf(state.feature)(`dispatch ${reviewed} --ticket ${ticket.no}`)} first`
     };
   }
 };
@@ -11282,6 +11471,7 @@ var label = (slug) => {
 };
 var planOf = (events) => events.findLast(({ type }) => type === "tickets.planned")?.data.tickets ?? [];
 var dispatchesOf = (events, no) => events.filter((event) => event.type === dispatchedType && ticketNo(field(event, "ticket")) === no);
+var notesOf = (events, no) => dispatchesOf(events, no).map((event) => field(event, "note"));
 function settledChecks({ reports, checkRoles: checkRoles2 }, no) {
   let build = /* @__PURE__ */ new Map();
   let settled = build;
@@ -11351,6 +11541,13 @@ function pickNote(config, role, { alias, tier, fallback }) {
   return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ""})`;
 }
 var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
+function notPlanned(team, planned2, no) {
+  const known = planned2.map((one) => ticketNo(one.no)).join(", ");
+  return refuse(
+    `ticket ${no} is not in the plan`,
+    known ? `--ticket with one of: ${known}; or re-scope: ${team("gate open gate1")} --material <spec>` : `approve a plan first: ${team("next")} lists what to do`
+  );
+}
 var dispatch2 = {
   name: "dispatch",
   // Whether an earlier ticket's worktree is clean enough to go on in.
@@ -11360,15 +11557,16 @@ var dispatch2 = {
     const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
     const { feature, runId } = state;
     const { role } = input;
+    const team = teamOf(feature);
     const no = ticketNo(input.ticket);
     const planned2 = planOf(events);
     const ticket = planned2.find((known) => ticketNo(known.no) === no);
     if (!ticket) {
-      const known = planned2.map((one) => ticketNo(one.no)).join(", ");
-      return refuse(
-        `ticket ${no} is not in the plan`,
-        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : "approve a plan first: team next lists what to do"
-      );
+      return notPlanned(team, planned2, no);
+    }
+    const { note } = input;
+    if (note !== void 0 && !note.trim()) {
+      return refuse("--note is empty", '--note "<what you decided>"');
     }
     const picked = pickAlias(config, role, input);
     if ("message" in picked) {
@@ -11397,6 +11595,7 @@ var dispatch2 = {
       skillsDir: skillsDir2,
       teamBin: teamBin2,
       work: workOf(snapshot, role, no),
+      notes: [...notesOf(events, no), note ?? ""].filter(Boolean),
       followUp: follow?.sameTicket
     });
     const startEffects = own ? [] : [
@@ -11412,7 +11611,7 @@ var dispatch2 = {
         workspace: follow.workspace,
         subject: title,
         spec,
-        fresh: `team dispatch ${role} --ticket ${no} --fresh`
+        fresh: `${team(`dispatch ${role} --ticket ${no}`)} --fresh`
       }
     ] : [
       { kind: "orca.createTask", key, title, spec },
@@ -11442,6 +11641,7 @@ var dispatch2 = {
             ...fallback && { fallback },
             workspace: made.get(workspaceKey(workerKey)),
             ...made.has(startKey) && { start_commit: made.get(startKey) },
+            ...note && { note },
             ...follow && { follow_up_of: follow.dispatchId }
           }
         }
@@ -11463,7 +11663,7 @@ var gates = /* @__PURE__ */ new Set(["gate1", "gate2"]);
 var notOpenAlready = {
   id: "gate-open-once",
   severity: "warn",
-  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate) } : void 0
+  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate, teamOf(state.feature)) } : void 0
 };
 var gateOpen = {
   name: "gate open",
@@ -11477,88 +11677,7 @@ var gateOpen = {
       actor: "orchestrator",
       data: { gate, material }
     }
-  ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
-};
-
-// usecases/gate-resolve.ts
-var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
-function readTickets(flags) {
-  const tickets = [];
-  for (const flag2 of flags) {
-    const { path, no, slug, blockers } = ticketFlag.exec(flag2)?.groups ?? {};
-    if (!path) {
-      return {
-        message: `--ticket "${flag2}" does not name a NN-slug.md file`,
-        fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
-      };
-    }
-    const same = tickets.find((ticket) => ticket.no === Number(no));
-    if (same) {
-      return { message: `ticket ${no} is given twice: ${same.path} and ${path}`, fix: "give each ticket its own number and one --ticket" };
-    }
-    const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
-    tickets.push({ no: Number(no), slug, path, blocked_by });
-  }
-  const numbers = new Set(tickets.map(({ no }) => no));
-  const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
-  return stray ? {
-    message: `ticket ${ticketNo(stray.no)} is blocked by a ticket that is not in the plan`,
-    fix: `after the colon of ${stray.path}, use numbers from: ${[...numbers].map(ticketNo).join(", ")}; or add the missing --ticket`
-  } : tickets;
-}
-var isProblem = (read) => "message" in read;
-var dropsTicketInFlight = {
-  id: "plan-drops-ticket-in-flight",
-  severity: "warn",
-  check: ({ state }, { gate, approve, tickets }) => {
-    const read = readTickets(tickets);
-    if (gate !== "gate1" || !approve || isProblem(read)) {
-      return;
-    }
-    const kept = new Set(read.map(({ no }) => ticketNo(no)));
-    const removed = new Set(state.tickets.map(({ no }) => no).filter((no) => !kept.has(no)));
-    const dropped = state.tasksOut.filter(({ ticket }) => removed.has(ticket));
-    return dropped.length > 0 ? {
-      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ ticket, role, id }) => `${ticket} (${role} ${id})`).join(", ")}`,
-      fix: "keep it in the plan with its --ticket, or stop its worker"
-    } : void 0;
-  }
-};
-function flagProblem({ gate, approve, reject, tickets }) {
-  if (approve === reject) {
-    return { message: approve ? "--approve and --reject exclude each other" : "the PO's decision is missing", fix: "pass one of --approve or --reject" };
-  }
-  const plans = gate === "gate1" && approve;
-  if (plans && tickets.length === 0) {
-    return { message: "approving gate1 needs the tickets of the plan", fix: "add --ticket <path>/NN-slug.md[:<blocked-by>,...] for each ticket" };
-  }
-  return !plans && tickets.length > 0 ? { message: `--ticket does not go with ${reject ? "a rejection" : gate}`, fix: "leave out --ticket; only gate1 --approve records tickets" } : void 0;
-}
-var gateResolve = {
-  name: "gate resolve",
-  policies: [dropsTicketInFlight],
-  decide: ({ state, events }, input) => {
-    const { gate, approve, answer: answer2 } = input;
-    const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
-    if (state.gates[gate] !== "open" || !opened) {
-      return refuse(`${gate} is not open`, "open it first: team gate open <gate1 or gate2> --material <path>");
-    }
-    const tickets = readTickets(input.tickets);
-    const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : void 0);
-    if (problem) {
-      return refuse(problem.message, problem.fix);
-    }
-    const base = { v: 1, feature: state.feature, runId: state.runId };
-    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer: answer2, approved: approve } };
-    const planned2 = {
-      ...base,
-      type: "tickets.planned",
-      actor: "orchestrator",
-      idemKey: `tickets:${state.feature}:${String(opened.seq)}`,
-      data: { tickets }
-    };
-    return plan(gate === "gate1" && approve ? [resolved, planned2] : [resolved]);
-  }
+  ]) : refuse(`no gate ${gate}`, `${teamOf(state.feature)("gate open <gate1 or gate2>")} --material <path>`)
 };
 
 // domain/slug.ts
@@ -11671,24 +11790,24 @@ function inboxTriage(items, { key, feature, decline, because }) {
 }
 
 // usecases/integrate.ts
-function refusal(no, obstacle) {
+function refusal(team, no, obstacle) {
   switch (obstacle.on) {
     case "conflict": {
-      return refuse(`ticket ${no} conflicts with the feature branch; nothing was merged`, `team dispatch builder --ticket ${no}`);
+      return refuse(`ticket ${no} conflicts with the feature branch; nothing was merged`, team(`dispatch builder --ticket ${no}`));
     }
     case "git": {
-      return refuse(`Git cannot merge ticket ${no}: ${obstacle.error}`, `repair its history, or team dispatch builder --ticket ${no}`);
+      return refuse(`Git cannot merge ticket ${no}: ${obstacle.error}`, `repair its history, or ${team(`dispatch builder --ticket ${no}`)}`);
     }
     case "no-commit": {
-      return refuse(`no report of ticket ${no} names the commit that passed`, `team dispatch reviewer --ticket ${no}`);
+      return refuse(`no report of ticket ${no} names the commit that passed`, team(`dispatch reviewer --ticket ${no}`));
     }
     case "no-branch": {
-      return refuse(`the feature branch ${obstacle.branch} does not exist`, `restore it, then team integrate --ticket ${no}`);
+      return refuse(`the feature branch ${obstacle.branch} does not exist`, `restore it, then ${team(`integrate --ticket ${no}`)}`);
     }
     case "checked-out": {
       return refuse(
         `${obstacle.branch} is checked out at ${obstacle.at}`,
-        `switch that worktree to another branch (git -C '${obstacle.at}' switch --detach), then team integrate --ticket ${no}`
+        `switch that worktree to another branch (git -C '${obstacle.at}' switch --detach), then ${team(`integrate --ticket ${no}`)}`
       );
     }
   }
@@ -11698,15 +11817,16 @@ var integrate2 = {
   policies: [],
   decide: ({ state, delivery }, input) => {
     const no = ticketNo(input.ticket);
+    const team = teamOf(state.feature);
     const ticket = state.tickets.find((known) => known.no === no);
     if (ticket?.integrated !== void 0 && !absent(delivery, no)) {
       return plan([]);
     }
     if (!delivery || !ticket || !dueTickets(state, delivery).includes(ticket)) {
-      return refuse(`ticket ${no} is not waiting to be merged: it has not passed, or a worker is still on it`, "team next lists what to do");
+      return refuse(`ticket ${no} is not waiting to be merged: it has not passed, or a worker is still on it`, `${team("next")} lists what to do`);
     }
     const step = integration(state, delivery, no);
-    return "on" in step ? refusal(no, step) : plan((made) => [step.record(made)], { effects: step.effects });
+    return "on" in step ? refusal(team, no, step) : plan((made) => [step.record(made)], { effects: step.effects });
   }
 };
 
@@ -11783,8 +11903,7 @@ var findingLines = (groups) => groups.length === 0 ? "no findings\n" : groups.ma
 ).join("");
 
 // usecases/next.ts
-var next = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery);
-var nextNamed = ({ state, config, delivery }) => nextSteps(state, config.maxAgents, delivery, state.feature);
+var next = ({ state, config, delivery }) => nextSteps(state, config, delivery);
 
 // usecases/status.ts
 var status2 = ({ state, tasks, config, delivery }) => ({
@@ -11793,191 +11912,172 @@ var status2 = ({ state, tasks, config, delivery }) => ({
   stage: state.stage,
   gates: state.gates,
   tasks: tasks.map(({ id, title, status: taskStatus }) => ({ id, title, status: taskStatus })),
-  next: nextSteps(state, config.maxAgents, delivery)
+  next: nextSteps(state, config, delivery)
 });
 
-// shell/instrument.ts
-import { dirname as dirname4 } from "node:path";
-
-// shell/context.ts
-import { dirname as dirname3, join as join4 } from "node:path";
-async function resolvePlace(deps2) {
-  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
-  const mainCheckout = dirname3(commonDir);
-  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
-}
-function resolveFeature(deps2, store, branch, flag2) {
-  const given = flag2 ?? deps2.featureFromEnv;
-  if (given !== void 0) {
-    return given;
+// usecases/tracker-done.ts
+var loggable = (hours) => hours > 0 && hours <= 24 && Math.round(hours * 100) / 100 === hours;
+function flagError({ id, takes }, { task, hours }) {
+  if (takes === "task" && !task?.trim()) {
+    return `${id} needs the id of the task it made`;
   }
-  const runs = store.runs();
-  const open = runs.filter(({ closed }) => !closed);
-  const here = runs.filter((run3) => run3.branch === branch);
-  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
-  if (found2) {
-    return found2.feature;
+  if (takes !== "task" && task !== void 0) {
+    return `${id} takes no --task`;
   }
-  throw new Error(
-    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
-  fix: --feature <f>` : `no feature has an open Run
-  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
-  );
+  if (takes !== "hours") {
+    return hours === void 0 ? void 0 : `${id} takes no --hours`;
+  }
+  if (hours === void 0) {
+    return `${id} needs the hours to log`;
+  }
+  return loggable(hours) ? void 0 : `--hours ${String(hours)} is not in (0, 24] with at most 2 decimals`;
 }
-var only = (runs) => runs.length === 1 ? runs[0] : void 0;
-
-// shell/instrument.ts
-function spanned(telemetry, prefix, port) {
-  const methods = Object.entries(port).map(
-    ([name, method]) => [name, (...args) => telemetry.effect(`${prefix} ${name}`, () => method(...args))]
-  );
-  return Object.fromEntries(methods);
-}
-async function catchUp(deps2) {
-  try {
-    const { storePath } = await resolvePlace(deps2);
-    if (await deps2.isFile(storePath)) {
-      deps2.openStore(storePath).close();
+var trackerDone = {
+  name: "tracker done",
+  takesClosedRun: true,
+  policies: [],
+  decide: ({ state, events, config, mainCheckout }, input) => {
+    const { op, task, hours } = input;
+    const ops = trackerOps(state, config.tracker, mainCheckout);
+    const found2 = ops.find(({ id }) => id === op);
+    if (!found2) {
+      const pending = ops.map(({ id }) => id).join(", ");
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: ${teamOf(state.feature)("tracker pending")}`);
     }
-  } catch {
+    const wrong = flagError(found2, input);
+    if (wrong) {
+      const kept = { ...task?.trim() && { task }, ...hours !== void 0 && loggable(hours) && { hours: String(hours) } };
+      return refuse(wrong, doneCommand(state.feature, found2, kept));
+    }
+    return plan([syncedEvent(state, events, op, { ...task && { task_id: task }, ...hours !== void 0 && { hours } })]);
   }
-}
-function reviewRolesOf(deps2, project) {
-  try {
-    return checkRoles(deps2.config.load(project));
-  } catch {
-    return void 0;
+};
+
+// usecases/tracker-link.ts
+var trackerLink = {
+  name: "tracker link",
+  takesClosedRun: true,
+  policies: [],
+  decide: ({ state, events }, { ticket, task }) => {
+    const no = ticketNo(ticket);
+    if (!state.tickets.some((known) => known.no === no)) {
+      const planned2 = state.tickets.map((known) => known.no).join(", ");
+      return refuse(`ticket ${no} is not in the plan`, planned2 ? `link one of: ${planned2}` : "approve gate1 with its --ticket flags first");
+    }
+    if (!task.trim()) {
+      return refuse("the task id is empty", teamOf(state.feature)(`tracker link ${no} <taskId>`));
+    }
+    if (state.links[no] === task) {
+      return plan([]);
+    }
+    return plan([syncedEvent(state, events, `link:${no}`, { task_id: task })]);
   }
+};
+
+// usecases/tracker-pending.ts
+var trackerPending2 = ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
+  const { id, ticket, tool, args, agentTime: agentTime2 } = found2;
+  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: doneCommand(state.feature, found2) };
+});
+function timeLine({ hours, split, skipped }) {
+  const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(", ");
+  const left = skipped > 0 ? `; ${String(skipped)} dispatch${skipped > 1 ? "es" : ""} without a report not counted` : "";
+  return `  agent time ${String(hours)} h${steps && `: ${steps}`}${left}
+`;
 }
-function instrumented(deps2) {
-  const { telemetry } = deps2;
-  return {
-    ...deps2,
-    git: spanned(telemetry, "git", deps2.git),
-    orca: spanned(telemetry, "orca", deps2.orca),
-    hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
-    openStore(path) {
-      const store = deps2.openStore(path);
+var pendingLines = (ops) => ops.length > 0 ? ops.map(({ op, tool, args, agentTime: agentTime2, done }) => `${op}
+${agentTime2 ? timeLine(agentTime2) : ""}  ${tool} ${JSON.stringify(args)}
+  then: ${done}
+`).join("") : "no tracker op is pending\n";
+
+// shell/gate-resolve.ts
+import { resolve as resolve2 } from "node:path";
+
+// usecases/gate-resolve.ts
+var ticketFlag = /^(?<path>(?:.*\/)?(?<no>\d{2})-(?<slug>[a-z0-9][a-z0-9-]*)\.md)(?::(?<blockers>.*))?$/;
+function readTickets(flags) {
+  const tickets = [];
+  for (const { flag: flag3, file } of flags) {
+    const { path, no, slug, blockers } = ticketFlag.exec(flag3)?.groups ?? {};
+    if (!path) {
       return {
-        ...store,
-        append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
-        close: () => {
-          const project = dirname4(dirname4(path));
-          telemetry.export(
-            project,
-            (seq) => store.readAfter(seq),
-            () => reviewRolesOf(deps2, project)
-          );
-          store.close();
-        }
+        message: `--ticket "${flag3}" does not name a NN-slug.md file`,
+        fix: "--ticket <path>/02-ui.md, or <path>/02-ui.md:01 when it waits for ticket 01"
       };
     }
-  };
-}
-
-// shell/observe.ts
-var oneLine = (text4) => text4.replaceAll(/\s+/g, " ").trim();
-function complain(deps2, { message, fix, policy, severity = "error" }) {
-  const prefix = severity === "warn" && policy ? `warning [${policy}] ` : "";
-  deps2.io.err(`team: ${prefix}${message}
-${fix === void 0 ? "" : `  fix: ${fix}
-`}`);
-  const [body, ownFix] = message.split("\n  fix: ");
-  const how = fix ?? ownFix;
-  deps2.telemetry.log(severity, oneLine(body), { ...policy && { "team.policy_ids": [policy] }, ...how && { "team.fix": oneLine(how) } });
-}
-function refused(deps2, message, fix, policy) {
-  deps2.telemetry.set({ "team.refusal": message, ...policy && { "team.policy_ids": [policy] } });
-  deps2.telemetry.count("team.refusals", policy ? { "team.policy_ids": [policy] } : {});
-  complain(deps2, { message, fix, policy });
-  return 1;
-}
-function inputFacts(input) {
-  const { ticket, role, round, attempt, verdict } = input;
-  return {
-    ...typeof ticket === "string" && { "team.ticket": ticketNo(ticket) },
-    ...typeof role === "string" && { "team.role": role },
-    ...typeof round === "number" && { "team.round": round },
-    ...typeof attempt === "number" && { "team.attempt": attempt },
-    ...typeof verdict === "string" && { "team.verdict": verdict }
-  };
-}
-function taskFacts(dispatched2) {
-  const { round, attempt } = dispatched2.data;
-  const agent = field(dispatched2, "agent");
-  const model = field(dispatched2, "model");
-  return {
-    "team.ticket": field(dispatched2, "ticket"),
-    "team.role": field(dispatched2, "role"),
-    ...typeof round === "number" && { "team.round": round },
-    ...typeof attempt === "number" && { "team.attempt": attempt },
-    "team.catalog": field(dispatched2, "catalog"),
-    ...agent && { "team.agent": agent },
-    ...model && { "team.model": model },
-    "team.task_id": field(dispatched2, "orca_task_id"),
-    "team.dispatch_id": field(dispatched2, "dispatch_id")
-  };
-}
-var reportType = "report.submitted";
-function sessionFacts(sessions2, agent) {
-  const mine = Object.entries(sessions2).filter(([name]) => !agent || name === agent);
-  return mine.length === 1 ? { "team.agent": mine[0][0], "team.session_id": mine[0][1] } : {};
-}
-function observeWorker(deps2, dispatched2) {
-  if (dispatched2) {
-    deps2.telemetry.set({ ...taskFacts(dispatched2), "team.run_id": dispatched2.runId });
-  }
-  deps2.telemetry.set(sessionFacts(deps2.sessions, dispatched2 ? field(dispatched2, "agent") : ""));
-  if (dispatched2?.traceId) {
-    deps2.telemetry.link(dispatched2.traceId);
-  }
-}
-async function rejected(deps2, { name, diagnostics, code, since }) {
-  const report = () => {
-    if (name === "submit") {
-      observeWorker(deps2, void 0);
+    const same = tickets.find((ticket) => ticket.no === Number(no));
+    if (same) {
+      return { message: `ticket ${no} is given twice: ${same.path} and ${file}`, fix: "give each ticket its own number and one --ticket" };
     }
-    deps2.telemetry.log("error", oneLine(diagnostics));
-    return Promise.resolve(code);
-  };
-  await deps2.telemetry.command(name, report, since);
+    const blocked_by = blockers?.split(",").map((blocker) => /^\d+$/.test(blocker) ? Number(blocker) : Number.NaN) ?? [];
+    tickets.push({ no: Number(no), slug, path: file, blocked_by });
+  }
+  const numbers = new Set(tickets.map(({ no }) => no));
+  const stray = tickets.find(({ blocked_by }) => blocked_by.some((no) => !numbers.has(no)));
+  return stray ? {
+    message: `ticket ${ticketNo(stray.no)} is blocked by a ticket that is not in the plan`,
+    fix: `after the colon of ${stray.path}, use numbers from: ${[...numbers].map(ticketNo).join(", ")}; or add the missing --ticket`
+  } : tickets;
 }
-function countDispatch(deps2, event) {
-  const { role, round, attempt } = event.data;
-  deps2.telemetry.count("team.dispatches");
-  if (Number(attempt) > 1) {
-    deps2.telemetry.count("team.attempts");
-  }
-  if (role === "builder" && Number(round) > 1 && Number(attempt) === 1) {
-    deps2.telemetry.count("team.fix_rounds");
-  }
-}
-function observe(deps2, { recorded, existing, warnings }) {
-  const runId = [...recorded, ...existing].map((event) => event.runId).find((id) => id !== "-");
-  if (runId !== void 0) {
-    deps2.telemetry.set({ "team.run_id": runId });
-  }
-  for (const event of [...recorded, ...existing]) {
-    if (event.type === dispatchedType) {
-      deps2.telemetry.set(taskFacts(event));
+var isProblem = (read) => "message" in read;
+var dropsTicketInFlight = {
+  id: "plan-drops-ticket-in-flight",
+  severity: "warn",
+  check: ({ state }, { gate, approve, tickets }) => {
+    const read = readTickets(tickets);
+    if (gate !== "gate1" || !approve || isProblem(read)) {
+      return;
     }
+    const kept = new Set(read.map(({ no }) => ticketNo(no)));
+    const removed = new Set(state.tickets.map(({ no }) => no).filter((no) => !kept.has(no)));
+    const dropped = state.tasksOut.filter(({ ticket }) => removed.has(ticket));
+    return dropped.length > 0 ? {
+      message: `the new plan drops a ticket a worker still has: ${dropped.map(({ ticket, role, id }) => `${ticket} (${role} ${id})`).join(", ")}`,
+      fix: "keep it in the plan with its --ticket, or stop its worker"
+    } : void 0;
   }
-  for (const event of recorded) {
-    if (event.type === dispatchedType) {
-      countDispatch(deps2, event);
-    } else if (event.type === reportType) {
-      deps2.telemetry.count("team.reports");
-    } else if (event.type === "policy.overridden") {
-      const policy = field(event, "policy");
-      deps2.telemetry.count("team.overrides", { "team.policy_ids": [policy] });
-      const fix = warnings.find((warning) => warning.policy === policy)?.fix;
-      deps2.telemetry.log("warn", `override ${policy}: ${field(event, "because")}`, {
-        "team.policy_ids": [policy],
-        ...fix && { "team.fix": oneLine(fix) }
-      });
-    }
+};
+function flagProblem({ gate, approve, reject, tickets }) {
+  if (approve === reject) {
+    return { message: approve ? "--approve and --reject exclude each other" : "the PO's decision is missing", fix: "pass one of --approve or --reject" };
   }
+  const plans = gate === "gate1" && approve;
+  if (plans && tickets.length === 0) {
+    return { message: "approving gate1 needs the tickets of the plan", fix: "add --ticket <path>/NN-slug.md[:<blocked-by>,...] for each ticket" };
+  }
+  return !plans && tickets.length > 0 ? { message: `--ticket does not go with ${reject ? "a rejection" : gate}`, fix: "leave out --ticket; only gate1 --approve records tickets" } : void 0;
 }
+var stored = (mainCheckout, file) => file.startsWith(`${mainCheckout}/`) ? file.slice(mainCheckout.length + 1) : file;
+var gateResolve = {
+  name: "gate resolve",
+  policies: [dropsTicketInFlight],
+  decide: ({ state, events, mainCheckout }, input) => {
+    const { gate, approve, answer: answer2 } = input;
+    const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
+    if (state.gates[gate] !== "open" || !opened) {
+      return refuse(`${gate} is not open`, `open it first: ${teamOf(state.feature)("gate open <gate1 or gate2>")} --material <path>`);
+    }
+    const tickets = readTickets(input.tickets);
+    const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : void 0);
+    if (problem) {
+      return refuse(problem.message, problem.fix);
+    }
+    const missing = input.tickets.find(({ exists }) => !exists);
+    if (missing) {
+      return refuse(`no ticket file at ${missing.file}`, "correct --ticket; a relative path starts at the current directory");
+    }
+    const base = { v: 1, feature: state.feature, runId: state.runId };
+    const resolved = { ...base, type: "gate.resolved", actor: "po", data: { gate, answer: answer2, approved: approve } };
+    const planned2 = {
+      ...base,
+      type: "tickets.planned",
+      actor: "orchestrator",
+      idemKey: `tickets:${state.feature}:${String(opened.seq)}`,
+      data: { tickets: isProblem(tickets) ? [] : tickets.map((ticket) => ({ ...ticket, path: stored(mainCheckout, ticket.path) })) }
+    };
+    return plan(gate === "gate1" && approve ? [resolved, planned2] : [resolved]);
+  }
+};
 
 // domain/policy.ts
 function evaluate(policies, snapshot, input, overrides) {
@@ -12065,6 +12165,7 @@ var required = {
   },
   "report.submitted": { orca_task_id: "string", verdict: "string", report_path: "string" },
   "ticket.integrated": { ticket: "string", commit: "string", head: "string" },
+  "tracker.synced": { op: "string" },
   "policy.overridden": { policy: "string", because: "string", command: "string" },
   "retro.finding": { scope: "string", key: "string", problem: "string", evidence: "string", proposal: "string" },
   "feedback.received": { key: "string", problem: "string", evidence: "string", proposal: "string", source: "object" },
@@ -12099,6 +12200,33 @@ function assertShape(events) {
   }
 }
 
+// shell/context.ts
+import { dirname as dirname3, join as join4 } from "node:path";
+async function resolvePlace(deps2) {
+  const [worktree, commonDir, branch] = await Promise.all([deps2.git.worktree(deps2.cwd), deps2.git.commonDir(deps2.cwd), deps2.git.branch(deps2.cwd)]);
+  const mainCheckout = dirname3(commonDir);
+  return { worktree, mainCheckout, storePath: join4(mainCheckout, ".team", "team.db"), branch };
+}
+function resolveFeature(deps2, store, branch, flag3) {
+  const given = flag3 ?? deps2.featureFromEnv;
+  if (given !== void 0) {
+    return given;
+  }
+  const runs = store.runs();
+  const open = runs.filter(({ closed }) => !closed);
+  const here = runs.filter((run3) => run3.branch === branch);
+  const found2 = only(here.filter(({ closed }) => !closed)) ?? only(here) ?? only(open);
+  if (found2) {
+    return found2.feature;
+  }
+  throw new Error(
+    open.length > 0 ? `several features have an open Run: ${open.map(({ feature, runId, branch: its }) => `${feature} (${runId}, ${its})`).join(", ")}
+  fix: --feature <f>` : `no feature has an open Run
+  fix: ${startRun("<f>")}${runs.length > 0 ? `, or --feature <f> for a closed one: ${runs.map(({ feature }) => feature).join(", ")}` : ""}`
+  );
+}
+var only = (runs) => runs.length === 1 ? runs[0] : void 0;
+
 // shell/delivery.ts
 import { stat as stat2 } from "node:fs/promises";
 async function deliveryOf(git, context, events, state, changes) {
@@ -12118,10 +12246,10 @@ async function worktreeOf(git, { mainCheckout, worktree }, tip, path, withChange
   try {
     return await readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges);
   } catch (error) {
-    return { path, merged: false, isCurrent: false, changes: [], reports: false, error: oneLine2(error) };
+    return { path, merged: false, isCurrent: false, changes: [], reports: false, error: oneLine(error) };
   }
 }
-var oneLine2 = (error) => error.message.replaceAll(/\s+/g, " ").trim();
+var oneLine = (error) => error.message.replaceAll(/\s+/g, " ").trim();
 async function readWorktree(git, { mainCheckout, worktree }, tip, path, withChanges) {
   if (!await isThere(path)) {
     return { path, merged: false, isCurrent: false, changes: [], reports: false };
@@ -12162,7 +12290,7 @@ async function workOf2(git, cwd, tip, state, ticket, worktrees) {
     const tree = merged2 ? void 0 : await git.mergeTree(cwd, tip, commit);
     return [[ticket.no, { commit, merged: merged2, ...base && { base }, ...tree && { tree } }]];
   } catch (error) {
-    return [[ticket.no, { commit, merged: false, error: oneLine2(error) }]];
+    return [[ticket.no, { commit, merged: false, error: oneLine(error) }]];
   }
 }
 
@@ -12191,6 +12319,110 @@ async function withInboxStore(deps2, work) {
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
     throw new Error(`${path}: ${why}; fix: set AGENT_TEAM_HOME to the team repo and make its .team/ writable`, { cause: error });
+  }
+}
+
+// shell/observe.ts
+var oneLine2 = (text4) => text4.replaceAll(/\s+/g, " ").trim();
+function complain(deps2, { message, fix, policy, severity = "error" }) {
+  const prefix = severity === "warn" && policy ? `warning [${policy}] ` : "";
+  deps2.io.err(`team: ${prefix}${message}
+${fix === void 0 ? "" : `  fix: ${fix}
+`}`);
+  const [body, ownFix] = message.split("\n  fix: ");
+  const how = fix ?? ownFix;
+  deps2.telemetry.log(severity, oneLine2(body), { ...policy && { "team.policy_ids": [policy] }, ...how && { "team.fix": oneLine2(how) } });
+}
+function refused(deps2, message, fix, policy) {
+  deps2.telemetry.set({ "team.refusal": message, ...policy && { "team.policy_ids": [policy] } });
+  deps2.telemetry.count("team.refusals", policy ? { "team.policy_ids": [policy] } : {});
+  complain(deps2, { message, fix, policy });
+  return 1;
+}
+function inputFacts(input) {
+  const { ticket, role, round, attempt, verdict } = input;
+  return {
+    ...typeof ticket === "string" && { "team.ticket": ticketNo(ticket) },
+    ...typeof role === "string" && { "team.role": role },
+    ...typeof round === "number" && { "team.round": round },
+    ...typeof attempt === "number" && { "team.attempt": attempt },
+    ...typeof verdict === "string" && { "team.verdict": verdict }
+  };
+}
+function taskFacts(dispatched2) {
+  const { round, attempt } = dispatched2.data;
+  const agent = field(dispatched2, "agent");
+  const model = field(dispatched2, "model");
+  return {
+    "team.ticket": field(dispatched2, "ticket"),
+    "team.role": field(dispatched2, "role"),
+    ...typeof round === "number" && { "team.round": round },
+    ...typeof attempt === "number" && { "team.attempt": attempt },
+    "team.catalog": field(dispatched2, "catalog"),
+    ...agent && { "team.agent": agent },
+    ...model && { "team.model": model },
+    "team.task_id": field(dispatched2, "orca_task_id"),
+    "team.dispatch_id": field(dispatched2, "dispatch_id")
+  };
+}
+var reportType = "report.submitted";
+function sessionFacts(sessions2, agent) {
+  const mine = Object.entries(sessions2).filter(([name]) => !agent || name === agent);
+  return mine.length === 1 ? { "team.agent": mine[0][0], "team.session_id": mine[0][1] } : {};
+}
+function observeWorker(deps2, dispatched2) {
+  if (dispatched2) {
+    deps2.telemetry.set({ ...taskFacts(dispatched2), "team.run_id": dispatched2.runId });
+  }
+  deps2.telemetry.set(sessionFacts(deps2.sessions, dispatched2 ? field(dispatched2, "agent") : ""));
+  if (dispatched2?.traceId) {
+    deps2.telemetry.link(dispatched2.traceId);
+  }
+}
+async function rejected(deps2, { name, diagnostics, code, since }) {
+  const report = () => {
+    if (name === "submit") {
+      observeWorker(deps2, void 0);
+    }
+    deps2.telemetry.log("error", oneLine2(diagnostics));
+    return Promise.resolve(code);
+  };
+  await deps2.telemetry.command(name, report, since);
+}
+function countDispatch(deps2, event) {
+  const { role, round, attempt } = event.data;
+  deps2.telemetry.count("team.dispatches");
+  if (Number(attempt) > 1) {
+    deps2.telemetry.count("team.attempts");
+  }
+  if (role === "builder" && Number(round) > 1 && Number(attempt) === 1) {
+    deps2.telemetry.count("team.fix_rounds");
+  }
+}
+function observe(deps2, { recorded, existing, warnings }) {
+  const runId = [...recorded, ...existing].map((event) => event.runId).find((id) => id !== "-");
+  if (runId !== void 0) {
+    deps2.telemetry.set({ "team.run_id": runId });
+  }
+  for (const event of [...recorded, ...existing]) {
+    if (event.type === dispatchedType) {
+      deps2.telemetry.set(taskFacts(event));
+    }
+  }
+  for (const event of recorded) {
+    if (event.type === dispatchedType) {
+      countDispatch(deps2, event);
+    } else if (event.type === reportType) {
+      deps2.telemetry.count("team.reports");
+    } else if (event.type === "policy.overridden") {
+      const policy = field(event, "policy");
+      deps2.telemetry.count("team.overrides", { "team.policy_ids": [policy] });
+      const fix = warnings.find((warning) => warning.policy === policy)?.fix;
+      deps2.telemetry.log("warn", `override ${policy}: ${field(event, "because")}`, {
+        "team.policy_ids": [policy],
+        ...fix && { "team.fix": oneLine2(fix) }
+      });
+    }
   }
 }
 
@@ -12313,7 +12545,7 @@ async function notify(deps2, context, config, events) {
   await calls.reduce(async (previous, { hook, event }) => {
     await previous;
     try {
-      await (hook === "tracker.sync" ? deps2.tracker.sync(event) : runner.run(hook, event));
+      await runner.run(hook, event);
     } catch (error) {
       complain(deps2, { message: `hook ${hook} on ${event.type} failed: ${error.message}` });
     }
@@ -12342,7 +12574,7 @@ async function mergeOne(deps2, run3, no, left) {
       return mergeOne(deps2, run3, no, left - 1);
     }
     const why = error.message.replaceAll(/\s+/g, " ");
-    complain(deps2, { message: `ticket ${no} is not merged: ${why}`, fix: `team integrate --ticket ${no}` });
+    complain(deps2, { message: `ticket ${no} is not merged: ${why}`, fix: teamOf(context.feature)(`integrate --ticket ${no}`) });
     return [];
   }
 }
@@ -12486,6 +12718,7 @@ async function runCommand2(deps2, useCase, input, options2) {
     if (decision.kind === "refusal") {
       return refused(deps2, decision.message, decision.fix);
     }
+    const { warnings } = verdict;
     const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
     const toRecord = traced(deps2, [
       ...decision.record(made),
@@ -12496,7 +12729,7 @@ async function runCommand2(deps2, useCase, input, options2) {
     if (appended.closed) {
       return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
     }
-    observe(deps2, { ...appended, warnings: verdict.warnings });
+    observe(deps2, { ...appended, warnings });
     await notify(deps2, context, snapshot.config, appended.recorded);
     const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
     return {
@@ -12506,7 +12739,7 @@ async function runCommand2(deps2, useCase, input, options2) {
       context,
       snapshot,
       made,
-      warnings: verdict.warnings,
+      warnings,
       decision
     };
   });
@@ -12533,11 +12766,12 @@ async function deliver(deps2, run3) {
     const events = store.read(context.feature);
     const after = reconcile(fold(context.feature, events, checkRoles2), events, orcaView);
     const delivery = await deliveryOf(deps2.git, context, events, after, false);
-    return { merged: merged2, items: itemLines(nextSteps(after, config.maxAgents, delivery)) };
+    return { merged: merged2, items: itemLines(nextSteps(after, config, delivery)) };
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
-    complain(deps2, { message: `recorded, but Git could not be read after it: ${why}`, fix: "team next" });
-    return { merged: merged2, items: "next: team next\n" };
+    complain(deps2, { message: `recorded, but Git could not be read after it: ${why}`, fix: teamOf(context.feature)("next") });
+    return { merged: merged2, items: `next: ${teamOf(context.feature)("next")}
+` };
   }
 }
 var overrideEvent = (context, runId, command, policy, because) => ({
@@ -12587,8 +12821,69 @@ function printRecorded(deps2, { warnings, recorded, existing, made, decision }) 
   }
 }
 
+// shell/gate-resolve.ts
+async function runGateResolve(deps2, input, flags, options2) {
+  const tickets = await Promise.all(
+    flags.map(async (flag3) => {
+      const file = resolve2(deps2.cwd, flag3.replace(/(?<=\.md):.*$/, ""));
+      return { flag: flag3, file, exists: await deps2.isFile(file) };
+    })
+  );
+  return runCommand2(deps2, gateResolve, { ...input, tickets }, options2);
+}
+
+// shell/instrument.ts
+import { dirname as dirname4 } from "node:path";
+function spanned(telemetry, prefix, port) {
+  const methods = Object.entries(port).map(
+    ([name, method]) => [name, (...args) => telemetry.effect(`${prefix} ${name}`, () => method(...args))]
+  );
+  return Object.fromEntries(methods);
+}
+async function catchUp(deps2) {
+  try {
+    const { storePath } = await resolvePlace(deps2);
+    if (await deps2.isFile(storePath)) {
+      deps2.openStore(storePath).close();
+    }
+  } catch {
+  }
+}
+function reviewRolesOf(deps2, project) {
+  try {
+    return checkRoles(deps2.config.load(project));
+  } catch {
+    return void 0;
+  }
+}
+function instrumented(deps2) {
+  const { telemetry } = deps2;
+  return {
+    ...deps2,
+    git: spanned(telemetry, "git", deps2.git),
+    orca: spanned(telemetry, "orca", deps2.orca),
+    hooks: (cwd) => spanned(telemetry, "hook", deps2.hooks(cwd)),
+    openStore(path) {
+      const store = deps2.openStore(path);
+      return {
+        ...store,
+        append: (events, openFeature) => telemetry.effect("store append", () => store.append(events, openFeature)),
+        close: () => {
+          const project = dirname4(dirname4(path));
+          telemetry.export(
+            project,
+            (seq) => store.readAfter(seq),
+            () => reviewRolesOf(deps2, project)
+          );
+          store.close();
+        }
+      };
+    }
+  };
+}
+
 // shell/submit.ts
-import { resolve as resolve2 } from "node:path";
+import { resolve as resolve3 } from "node:path";
 
 // usecases/submit.ts
 var submit = {
@@ -12601,7 +12896,7 @@ var submit = {
     if (!task) {
       return refuse(
         `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,
-        `check --feature, --ticket, --role, --round and --attempt against your Task; team log --feature ${feature} lists the Tasks`
+        `check --feature, --ticket, --role, --round and --attempt against your Task; ${teamOf(feature)("log")} lists the Tasks`
       );
     }
     const kind = reviewedRole(config, role) === void 0 ? "work" : "review";
@@ -12617,7 +12912,7 @@ var submit = {
     if (reported2 && ["verdict", "report_path", "commit"].some((name, index) => field(reported2, name) !== same[index])) {
       return refuse(
         `${taskId} (ticket ${no}, ${role}) already has another report: ${field(reported2, "verdict")}, ${field(reported2, "report_path")}`,
-        `a Task takes one report; team log --feature ${feature} shows it`
+        `a Task takes one report; ${teamOf(feature)("log")} shows it`
       );
     }
     return plan(
@@ -12680,7 +12975,7 @@ async function runSubmit(deps2, flags) {
   const { feature, ticket, role, round, attempt, verdict, report, commit: ref } = flags;
   deps2.telemetry.set(inputFacts(flags));
   observeWorker(deps2, await findTask(deps2, flags));
-  const reportPath = resolve2(deps2.cwd, report);
+  const reportPath = resolve3(deps2.cwd, report);
   if (!await deps2.isFile(reportPath)) {
     return refused(deps2, `no report file at ${reportPath}`, "write the report first, or correct --report; a relative path starts at the current directory");
   }
@@ -12737,11 +13032,11 @@ ${itemLines(view.next)}`);
   docs: { brief: "Stage, gates, Tasks and what team next lists" }
 });
 async function nextOfAll(deps2, json) {
-  const runs = await runQueryAll(deps2, nextNamed);
+  const runs = await runQueryAll(deps2, next);
   const listed = runs.flatMap((run3) => "view" in run3 && run3.view.length > 0 ? [run3] : []);
   const failed = runs.flatMap((run3) => "error" in run3 ? [run3] : []);
   for (const { feature, error } of failed) {
-    complain(deps2, { message: `feature "${feature}": ${error}`, fix: `team next --feature ${feature}` });
+    complain(deps2, { message: `feature "${feature}": ${error}`, fix: teamOf(feature)("next") });
   }
   if (json) {
     deps2.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}
@@ -12767,7 +13062,7 @@ var nextCommand = buildCommand({
     });
   },
   parameters: {
-    flags: { ...queryFlags, all: { kind: "boolean", brief: "Every open Run; each command names its --feature", optional: true, withNegated: false } }
+    flags: { ...queryFlags, all: { kind: "boolean", brief: "Every open Run", optional: true, withNegated: false } }
   },
   docs: { brief: "Everything to do now, one command or judgement per line, judgement first" }
 });
@@ -12859,6 +13154,58 @@ var inboxTriageCommand = buildCommand({
     fullDescription: "Record what happens to an inbox item; the latest triage of a key counts. Refused on an unknown key, on both or neither of --feature and --decline, and on --decline without --because."
   }
 });
+var trackerPendingCommand = buildCommand({
+  func(flags) {
+    return reported(this, "tracker pending", async () => {
+      const ops = await runQuery(this.deps, trackerPending2, { feature: flags.feature });
+      this.deps.io.out(flags.json ? `${JSON.stringify(ops)}
+` : pendingLines(ops));
+      return 0;
+    });
+  },
+  parameters: { flags: queryFlags },
+  docs: {
+    brief: "The tracker writes the Run owes, each as the Jizen MCP call to make and the command that records it",
+    fullDescription: "List the tracker writes the Run owes (tracker.type jizen with write: true; none otherwise). Make each Jizen MCP call, then run its done command. A ticket with no task gets a create op when tracker.create is true; its other ops wait until it has one. Of its statuses only the latest is listed: in_progress from its first dispatch, awaiting_review once integrated. Each pass or changes requested of a check role is a comment. Each integration is a work log: the agent time since the one before is shown, and the PO chooses the hours to log."
+  }
+});
+var trackerDoneCommand = buildCommand({
+  func(flags, op) {
+    const { task, hours } = flags;
+    return reported(this, "tracker done", () => runCommand2(this.deps, trackerDone, { op, task, hours }, options(flags)));
+  },
+  parameters: {
+    flags: {
+      ...commandFlags,
+      task: { kind: "parsed", parse: String, brief: "For a create op: the id create_task returned", placeholder: "id", optional: true },
+      hours: { kind: "parsed", parse: Number, brief: "For a work log op: the hours the PO chose", placeholder: "h", optional: true }
+    },
+    positional: { kind: "tuple", parameters: [{ brief: "An op team tracker pending lists", parse: String, placeholder: "op" }] }
+  },
+  docs: {
+    brief: "Record that the call of a pending op was made",
+    fullDescription: "Record (event tracker.synced) that the call of a pending op was made. Refused on an op that is not pending, on a create op without --task, on a work log op without --hours in (0, 24] with at most 2 decimals, and on either flag with any other op."
+  }
+});
+var trackerLinkCommand = buildCommand({
+  func(flags, ticket, task) {
+    return reported(this, "tracker link", () => runCommand2(this.deps, trackerLink, { ticket, task }, options(flags)));
+  },
+  parameters: {
+    flags: commandFlags,
+    positional: {
+      kind: "tuple",
+      parameters: [
+        { brief: "Ticket number in the plan, e.g. 01", parse: String, placeholder: "ticket" },
+        { brief: "The id of its Jizen task", parse: String, placeholder: "taskId" }
+      ]
+    }
+  },
+  docs: {
+    brief: "Tie a ticket to a Jizen task that exists",
+    fullDescription: "Tie a ticket to an existing Jizen task; the latest link counts. Refused for a ticket that is not in the plan, or an empty task id."
+  }
+});
 var gateOpenCommand = buildCommand({
   func(flags, gate) {
     return reported(this, "gate open", () => runCommand2(this.deps, gateOpen, { gate, material: flags.material }, options(flags)));
@@ -12872,7 +13219,7 @@ var gateOpenCommand = buildCommand({
 var gateResolveCommand = buildCommand({
   func(flags, gate) {
     const { approve = false, reject = false, answer: answer2, ticket: tickets = [] } = flags;
-    return reported(this, "gate resolve", () => runCommand2(this.deps, gateResolve, { gate, approve, reject, answer: answer2, tickets }, options(flags)));
+    return reported(this, "gate resolve", () => runGateResolve(this.deps, { gate, approve, reject, answer: answer2 }, tickets, options(flags)));
   },
   parameters: {
     flags: {
@@ -12883,7 +13230,7 @@ var gateResolveCommand = buildCommand({
       ticket: {
         kind: "parsed",
         parse: String,
-        brief: "gate1 --approve: a ticket of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01",
+        brief: "gate1 --approve: a ticket file of the plan and the tickets it waits for, e.g. tickets/02-ui.md:01; refused when the file is missing",
         placeholder: "path[:blocked-by,...]",
         optional: true,
         variadic: true
@@ -12895,8 +13242,8 @@ var gateResolveCommand = buildCommand({
 });
 var dispatchCommand = buildCommand({
   func(flags, role) {
-    const { ticket, catalog, tier, fresh } = flags;
-    return reported(this, "dispatch", () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier, fresh }, options(flags)));
+    const { ticket, catalog, tier, fresh, note } = flags;
+    return reported(this, "dispatch", () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier, fresh, note }, options(flags)));
   },
   parameters: {
     flags: {
@@ -12904,13 +13251,14 @@ var dispatchCommand = buildCommand({
       ticket: { kind: "parsed", parse: String, brief: "Ticket number in the plan, e.g. 01", placeholder: "NN" },
       catalog: { kind: "parsed", parse: String, brief: "Catalog alias to launch on, whatever its tier", optional: true },
       tier: { kind: "parsed", parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+      note: { kind: "parsed", parse: String, brief: "What you decided since gate1: a finding overruled, a missing fact", optional: true },
       fresh: { kind: "boolean", brief: "A new worker, not the session of the last one in this role", optional: true, withNegated: false }
     },
     positional: { kind: "tuple", parameters: [{ brief: "A role of .team/config.yaml, e.g. builder", parse: String, placeholder: "role" }] }
   },
   docs: {
     brief: "Start a worker on a ticket's next step, in the ticket's worktree",
-    fullDescription: "Start a worker on a ticket's next step. A ticket's first dispatch goes on in a worktree whose tickets all passed and merged, with nothing uncommitted and no Task out, moved forward to the feature branch; with none free it creates a worktree from the feature branch. Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches the worker that knows the work; --fresh starts a new worker instead. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
+    fullDescription: "Start a worker on a ticket's next step. A ticket's first dispatch goes on in a worktree whose tickets all passed and merged, with nothing uncommitted and no Task out, moved forward to the feature branch; with none free it creates a worktree from the feature branch. Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches the worker that knows the work; --fresh starts a new worker instead. --note is recorded and goes word for word to this worker and to every later one on the ticket, the reviewer too; it wins over a review, and a later note over an earlier one. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
   }
 });
 var submitCommand = buildCommand({
@@ -12960,7 +13308,7 @@ var closeCommand = buildCommand({
   },
   docs: {
     brief: "Close the Run once every passed ticket is in the feature branch; never merges into the base branch",
-    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
+    fullDescription: "Close the Run; never merges into the base branch. A closed Run takes no write but retro add, tracker done and tracker link. Denied before gate2 is approved (close-before-gate2), while a Task is dispatched (worker-running), and while a passed ticket is not in the feature branch or its worktree has commits that are not there (ticket-not-integrated). Warns while tracker ops are pending (tracker-pending): they stay pending after close. --remove-worktree is refused from inside a ticket worktree or over uncommitted changes."
   }
 });
 var initCommand = buildCommand({
@@ -12975,11 +13323,19 @@ var initCommand = buildCommand({
         brief: "Short title of what the feature delivers, one line, at most 72 characters; Orca shows it as the Run title"
       },
       branch: { kind: "parsed", parse: String, brief: "Feature branch (default: feat/<feature>); reused when it exists", optional: true },
-      base: { kind: "parsed", parse: String, brief: "Branch a new feature branch starts from (default: main)", optional: true }
+      base: {
+        kind: "parsed",
+        parse: String,
+        brief: "Where a new feature branch starts: a branch, or an exact start such as origin/main or a commit (default: branches.base of the config, else main)",
+        optional: true
+      }
     },
     positional: { kind: "tuple", parameters: [{ brief: "Feature slug, e.g. csv-export", parse: String, placeholder: "feature" }] }
   },
-  docs: { brief: "Start a feature: its branch and Orca Run. Again: no change" }
+  docs: {
+    brief: "Start a feature: its branch and Orca Run. Again: no change",
+    fullDescription: "Start a feature: its branch and Orca Run. Again: no change. A new feature branch starts from the base branch as origin has it now, or from the local one when that is ahead or origin lacks it. Refused when origin cannot be reached or the two have diverged: then --base names the exact start."
+  }
 });
 var app = buildApplication(
   buildRouteMap({
@@ -12998,6 +13354,10 @@ var app = buildApplication(
         routes: { list: inboxListCommand, triage: inboxTriageCommand },
         defaultCommand: "list",
         docs: { brief: "Feedback for the team repo" }
+      }),
+      tracker: buildRouteMap({
+        routes: { pending: trackerPendingCommand, done: trackerDoneCommand, link: trackerLinkCommand },
+        docs: { brief: "Jizen writes the Run owes" }
       }),
       gate: buildRouteMap({ routes: { open: gateOpenCommand, resolve: gateResolveCommand }, docs: { brief: "PO gates" } })
     },
@@ -13046,7 +13406,6 @@ var deps = {
   config: configFile,
   telemetry: telemetryPath === void 0 ? noopTelemetry : sqliteTelemetry(telemetryPath, { "service.name": "team-cli" }),
   sessions: sessions(),
-  tracker: noTracker,
   hooks: scriptHooks,
   openStore: openSqliteStore,
   isFile,

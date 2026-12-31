@@ -2,7 +2,7 @@
 import type { ConfigSource } from '../ports/config-source.ts';
 import type { EventStore } from '../ports/event-store.ts';
 import type { Git } from '../ports/git.ts';
-import type { HookRunner, Tracker } from '../ports/integrations.ts';
+import type { HookRunner } from '../ports/integrations.ts';
 import type { Orca } from '../ports/orca.ts';
 import type { Sessions, Telemetry } from '../ports/telemetry.ts';
 
@@ -28,7 +28,6 @@ export type Deps = {
   readonly config: ConfigSource;
   readonly telemetry: Telemetry;
   readonly sessions: Sessions;
-  readonly tracker: Tracker;
   readonly hooks: (cwd: string) => HookRunner;
   readonly openStore: (path: string) => EventStore;
   readonly isFile: (path: string) => Promise<boolean>;
