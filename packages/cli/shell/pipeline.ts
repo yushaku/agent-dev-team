@@ -2,13 +2,13 @@
 // resolve context → load snapshot → policies → decide → apply effects → record events → hooks → merge passed tickets
 // → `after` effects → print the next list.
 // The store is locked only while the events are appended: Orca may take long to start a worker, and other `team` calls go on.
+import { teamOf } from '../domain/command.ts';
 import { checkRoles } from '../domain/config.ts';
 import type { NewEvent, TeamEvent } from '../domain/events.ts';
 import { inboxFeature, type InboxItem, inboxItems } from '../domain/inbox.ts';
 import { itemLines, nextSteps, startRun } from '../domain/next.ts';
 import { type Decision, type Effect, isGitKey, type Made, type Warning } from '../domain/plan.ts';
 import { evaluate } from '../domain/policy.ts';
-import { nameFeature } from '../domain/fix.ts';
 import { endedWorkers, reconcile } from '../domain/reconcile.ts';
 import { assertShape } from '../domain/event-data.ts';
 import type { OrcaView, Snapshot } from '../domain/snapshot.ts';
@@ -31,8 +31,6 @@ export type RunOptions = {
 };
 
 type Loaded = { context: Context; snapshot: Snapshot; orcaView: OrcaView; store: EventStore };
-/** A fix as printed: it names the feature when the same command without `--feature` would pick another Run, or none. */
-type FixFor = (fix: string) => string;
 type Place = Awaited<ReturnType<typeof resolvePlace>>;
 
 async function viewOf(orca: Orca, runId: string): Promise<OrcaView> {
@@ -48,7 +46,7 @@ async function viewOf(orca: Orca, runId: string): Promise<OrcaView> {
 async function withSnapshot<T>(
   deps: Deps,
   { feature, readsChanges = false }: { feature?: string; readsChanges?: boolean },
-  work: (loaded: Loaded & { fixFor: FixFor }) => Promise<T>,
+  work: (loaded: Loaded) => Promise<T>,
 ): Promise<T> {
   const place = await resolvePlace(deps);
   deps.telemetry.set({ 'team.project': place.mainCheckout });
@@ -58,18 +56,9 @@ async function withSnapshot<T>(
     deps.telemetry.set({ 'team.feature': context.feature });
     // Before Orca is asked: a command that fails there is still found by its Run.
     setRun(deps, store.read(context.feature));
-    const fixFor: FixFor = bareFeature(deps, store, place.branch) === context.feature ? (fix) => fix : (fix) => nameFeature(fix, context.feature);
-    return await work({ ...(await load(deps, context, store, readsChanges)), fixFor });
+    return await work(await load(deps, context, store, readsChanges));
   } finally {
     store.close();
-  }
-}
-
-function bareFeature(deps: Deps, store: EventStore, branch: string): string | undefined {
-  try {
-    return resolveFeature(deps, store, branch, undefined);
-  } catch {
-    return undefined;
   }
 }
 
@@ -179,52 +168,48 @@ export async function runInbox(deps: Deps, decide: (items: readonly InboxItem[])
 export async function runCommand<Input>(deps: Deps, useCase: UseCase<Input>, input: Input, options: RunOptions): Promise<number> {
   const overrides = options.overrides ?? new Map<string, string>();
   deps.telemetry.set(inputFacts(input));
-  const outcome = await withSnapshot(
-    deps,
-    { feature: options.feature, readsChanges: useCase.readsChanges },
-    async ({ context, snapshot, orcaView, store, fixFor }) => {
-      if (!useCase.startsRun && snapshot.state.runId === '-') {
-        return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
-      }
-      if (snapshot.state.closed && !useCase.takesClosedRun) {
-        return refused(deps, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun('<new-feature>'));
-      }
-      const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
-      if (verdict.denied) {
-        const { message, fix, policy } = verdict.denied;
-        return refused(deps, message, `${fixFor(fix)}, or --override ${policy} --because "<why>"`, policy);
-      }
-      const decision = useCase.decide(snapshot, input);
-      if (decision.kind === 'refusal') {
-        return refused(deps, decision.message, fixFor(decision.fix));
-      }
-      const warnings = verdict.warnings.map((warning) => ({ ...warning, fix: fixFor(warning.fix) }));
-      const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
-      const toRecord = traced(deps, [
-        ...decision.record(made),
-        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
-      ]);
-      assertShape(toRecord);
-      const appended = store.append(toRecord, useCase.takesClosedRun ? undefined : context.feature);
-      if (appended.closed) {
-        return closedMeanwhile(deps, context.feature, decision.effects ?? [], made);
-      }
-      observe(deps, { ...appended, warnings });
-      // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
-      await notify(deps, context, snapshot.config, appended.recorded);
-      const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
-      return {
-        ...appended,
-        ...delivered,
-        recorded: [...appended.recorded, ...delivered.merged],
-        context,
-        snapshot,
-        made,
-        warnings,
-        decision,
-      };
-    },
-  );
+  const outcome = await withSnapshot(deps, { feature: options.feature, readsChanges: useCase.readsChanges }, async ({ context, snapshot, orcaView, store }) => {
+    if (!useCase.startsRun && snapshot.state.runId === '-') {
+      return refused(deps, `feature "${context.feature}" has no Run`, startRun(context.feature));
+    }
+    if (snapshot.state.closed && !useCase.takesClosedRun) {
+      return refused(deps, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun('<new-feature>'));
+    }
+    const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
+    if (verdict.denied) {
+      const { message, fix, policy } = verdict.denied;
+      return refused(deps, message, `${fix}, or --override ${policy} --because "<why>"`, policy);
+    }
+    const decision = useCase.decide(snapshot, input);
+    if (decision.kind === 'refusal') {
+      return refused(deps, decision.message, decision.fix);
+    }
+    const { warnings } = verdict;
+    const made = await applyEffects(deps, context, snapshot.state.runId, decision.effects ?? []);
+    const toRecord = traced(deps, [
+      ...decision.record(made),
+      ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? '')),
+    ]);
+    assertShape(toRecord);
+    const appended = store.append(toRecord, useCase.takesClosedRun ? undefined : context.feature);
+    if (appended.closed) {
+      return closedMeanwhile(deps, context.feature, decision.effects ?? [], made);
+    }
+    observe(deps, { ...appended, warnings });
+    // Before anything that reads Git: a rerun finds these recorded and runs no hook for them.
+    await notify(deps, context, snapshot.config, appended.recorded);
+    const delivered = await deliver(deps, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
+    return {
+      ...appended,
+      ...delivered,
+      recorded: [...appended.recorded, ...delivered.merged],
+      context,
+      snapshot,
+      made,
+      warnings,
+      decision,
+    };
+  });
   if (typeof outcome === 'number') {
     return outcome;
   }
@@ -255,8 +240,8 @@ async function deliver(deps: Deps, run: Parameters<typeof integrateDue>[1]): Pro
     return { merged, items: itemLines(nextSteps(after, config, delivery)) };
   } catch (error) {
     const why = (error as Error).message.replaceAll(/\s+/g, ' ');
-    complain(deps, { message: `recorded, but Git could not be read after it: ${why}`, fix: 'team next' });
-    return { merged, items: 'next: team next\n' };
+    complain(deps, { message: `recorded, but Git could not be read after it: ${why}`, fix: teamOf(context.feature)('next') });
+    return { merged, items: `next: ${teamOf(context.feature)('next')}\n` };
   }
 }
 

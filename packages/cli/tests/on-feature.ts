@@ -41,6 +41,16 @@ type Options = {
   /** Before `team init`. */ readonly prepare?: (dir: string) => Promise<void>;
 };
 
+/** The commands about one Run, up to what ends a command in a sentence; `team integrate refs/…` is Git's reflog text. */
+const runCommands =
+  /\bteam (?:(?:dispatch|integrate(?! refs)|next|status|log)\b|gate (?:open|resolve)|tracker (?:pending|done|link)|close(?! runs))[^,;()\n]*/g;
+
+/** Whatever `team` prints, a command in it names its feature: run later or elsewhere, a bare one may pick another Run. */
+function assertNamed(printed: string): void {
+  const bare = [...printed.matchAll(runCommands)].map(([command]) => command).filter((command) => !command.includes(' --feature '));
+  assert.deepEqual(bare, [], 'a printed team command does not name its feature');
+}
+
 /** A feature `f` after `team init`. */
 export async function onFeature(
   work: (team: Team) => Promise<void>,
@@ -110,6 +120,7 @@ export async function onFeature(
     await runApp(deps, argv);
     const code = Number(process.exitCode ?? 0);
     process.exitCode = 0;
+    assertNamed(out.join('') + err.join(''));
     return { code, out: out.join(''), err: err.join('') };
   };
   const team: Team['team'] = (...argv) => teamIn(dir, ...argv);

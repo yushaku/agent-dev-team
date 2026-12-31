@@ -4,14 +4,11 @@ import { type AgentTime, doneCommand, type TrackerOp, trackerOps } from '../doma
 
 export type PendingOp = Pick<TrackerOp, 'ticket' | 'tool' | 'args' | 'agentTime'> & { readonly op: string; readonly done: string };
 
-/** `feature`: the caller named it, so the `done` commands do too. */
-export const trackerPending =
-  (feature?: string) =>
-  ({ state, config, mainCheckout }: Snapshot): readonly PendingOp[] =>
-    trackerOps(state, config.tracker, mainCheckout).map((found) => {
-      const { id, ticket, tool, args, agentTime } = found;
-      return { op: id, ticket, tool, args, ...(agentTime && { agentTime }), done: doneCommand(found, {}, feature) };
-    });
+export const trackerPending = ({ state, config, mainCheckout }: Snapshot): readonly PendingOp[] =>
+  trackerOps(state, config.tracker, mainCheckout).map((found) => {
+    const { id, ticket, tool, args, agentTime } = found;
+    return { op: id, ticket, tool, args, ...(agentTime && { agentTime }), done: doneCommand(state.feature, found) };
+  });
 
 function timeLine({ hours, split, skipped }: AgentTime): string {
   const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(', ');

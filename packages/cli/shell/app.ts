@@ -1,6 +1,7 @@
 // The command line: argv → a use case through the pipeline. Flags and help live here, logic does not.
 import { buildApplication, buildCommand, buildRouteMap, type CommandContext, run, type StricliProcess } from '@stricli/core';
 import { close } from '../usecases/close.ts';
+import { teamOf } from '../domain/command.ts';
 import { itemLines } from '../domain/next.ts';
 import { dispatch } from '../usecases/dispatch.ts';
 import { gateOpen } from '../usecases/gate-open.ts';
@@ -11,7 +12,7 @@ import { integrate } from '../usecases/integrate.ts';
 import { log, logLine } from '../usecases/log.ts';
 import { retroAdd, type RetroAddInput } from '../usecases/retro-add.ts';
 import { findingLines, retroList } from '../usecases/retro-list.ts';
-import { next, nextNamed } from '../usecases/next.ts';
+import { next } from '../usecases/next.ts';
 import { status } from '../usecases/status.ts';
 import { trackerDone } from '../usecases/tracker-done.ts';
 import { trackerLink } from '../usecases/tracker-link.ts';
@@ -83,11 +84,11 @@ const statusCommand = buildCommand<QueryFlags, [], AppContext>({
 
 /** Every open Run's items under its own heading; a Run with none is left out. */
 async function nextOfAll(deps: Deps, json: boolean): Promise<number> {
-  const runs = await runQueryAll(deps, nextNamed);
+  const runs = await runQueryAll(deps, next);
   const listed = runs.flatMap((run) => ('view' in run && run.view.length > 0 ? [run] : []));
   const failed = runs.flatMap((run) => ('error' in run ? [run] : []));
   for (const { feature, error } of failed) {
-    complain(deps, { message: `feature "${feature}": ${error}`, fix: `team next --feature ${feature}` });
+    complain(deps, { message: `feature "${feature}": ${error}`, fix: teamOf(feature)('next') });
   }
   if (json) {
     deps.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}\n`);
@@ -113,7 +114,7 @@ const nextCommand = buildCommand<QueryFlags & { readonly all?: boolean }, [], Ap
     });
   },
   parameters: {
-    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every open Run; each command names its --feature', optional: true, withNegated: false } },
+    flags: { ...queryFlags, all: { kind: 'boolean', brief: 'Every open Run', optional: true, withNegated: false } },
   },
   docs: { brief: 'Everything to do now, one command or judgement per line, judgement first' },
 });
@@ -222,7 +223,7 @@ const inboxTriageCommand = buildCommand<TriageFlags, [string], AppContext>({
 const trackerPendingCommand = buildCommand<QueryFlags, [], AppContext>({
   func(flags) {
     return reported(this, 'tracker pending', async () => {
-      const ops = await runQuery(this.deps, trackerPending(flags.feature), { feature: flags.feature });
+      const ops = await runQuery(this.deps, trackerPending, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(ops)}\n` : pendingLines(ops));
       return 0;
     });
@@ -323,12 +324,18 @@ const gateResolveCommand = buildCommand<GateResolveFlags, [string], AppContext>(
   docs: { brief: "Record the PO's answer to an open gate; approving gate1 records its tickets" },
 });
 
-type DispatchFlags = CommandFlags & { readonly ticket: string; readonly catalog?: string; readonly tier?: string; readonly fresh?: boolean };
+type DispatchFlags = CommandFlags & {
+  readonly ticket: string;
+  readonly catalog?: string;
+  readonly tier?: string;
+  readonly fresh?: boolean;
+  readonly note?: string;
+};
 
 const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
   func(flags, role) {
-    const { ticket, catalog, tier, fresh } = flags;
-    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier, fresh }, options(flags)));
+    const { ticket, catalog, tier, fresh, note } = flags;
+    return reported(this, 'dispatch', () => runCommand(this.deps, dispatch, { role, ticket, catalog, tier, fresh, note }, options(flags)));
   },
   parameters: {
     flags: {
@@ -336,6 +343,7 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
       ticket: { kind: 'parsed', parse: String, brief: 'Ticket number in the plan, e.g. 01', placeholder: 'NN' },
       catalog: { kind: 'parsed', parse: String, brief: 'Catalog alias to launch on, whatever its tier', optional: true },
       tier: { kind: 'parsed', parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+      note: { kind: 'parsed', parse: String, brief: 'What you decided since gate1: a finding overruled, a missing fact', optional: true },
       fresh: { kind: 'boolean', brief: 'A new worker, not the session of the last one in this role', optional: true, withNegated: false },
     },
     positional: { kind: 'tuple', parameters: [{ brief: 'A role of .team/config.yaml, e.g. builder', parse: String, placeholder: 'role' }] },
@@ -348,6 +356,7 @@ const dispatchCommand = buildCommand<DispatchFlags, [string], AppContext>({
       'Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, ' +
       "the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches " +
       'the worker that knows the work; --fresh starts a new worker instead. ' +
+      '--note is recorded and goes word for word to this worker and to every later one on the ticket, the reviewer too; it wins over a review, and a later note over an earlier one. ' +
       'Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). ' +
       'Each is overridden on its own with --override <id> --because <why>.',
   },

@@ -19,7 +19,9 @@ export type SpecInput = {
   /** The absolute path of the running CLI. */
   readonly teamBin: string;
   readonly work: Work;
-  /** For the worker that did the ticket's last step in this role: it already read the skill and the ticket. */
+  /** What the Orchestrator decided on this ticket since gate1, oldest first. */
+  readonly notes?: readonly string[];
+  /** For the worker that did the ticket's last step in this role: it already read the skill. */
   readonly followUp?: boolean;
 };
 
@@ -45,12 +47,13 @@ const reportFile = ({ feature, ticket, role, round, attempt }: SpecInput): strin
   `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ''}.md`;
 
 export function workerSpec(input: SpecInput): string {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir, teamBin, work, followUp } = input;
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir, teamBin, work, notes = [], followUp } = input;
   const report = reportFile(input);
   const review = work.kind === 'review';
   const commit = review ? (work.commit ?? '<reviewed sha>') : '<sha>';
   const start = followUp
-    ? `- More work on the same ticket, in the same role. The skill \`${skillsDir}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.`
+    ? `- More work on the same ticket, in the same role. The skill \`${skillsDir}/${skill}/SKILL.md\` still applies.
+- Ticket: \`${ticketFile}\`. Read it again: it may have changed since.`
     : `- Role: ${role}. Load the skill \`${skillsDir}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
 - Ticket: \`${ticketFile}\`. Read it in full.`;
   return `# Ticket ${ticket}: ${role}, round ${String(round)}
@@ -61,7 +64,7 @@ ${start}
 ## Work
 
 ${workText(work)}
-
+${notesText(notes)}
 ## Report
 
 Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
@@ -79,6 +82,17 @@ ${quoted(teamBin)} submit --feature ${feature} --ticket ${ticket} --role ${role}
 - It reports to the Orchestrator for you: do not send worker_done yourself.
 `;
 }
+
+const notesText = (notes: readonly string[]): string =>
+  notes.length > 0
+    ? `
+## Orchestrator's decisions
+
+They add to the ticket and win over a review: leave a finding they overrule unfixed, and do not raise it again. A later one wins over an earlier one.
+
+${notes.map((note, index) => `${String(index + 1)}. ${note.trim().replaceAll('\n', '\n   ')}`).join('\n')}
+`
+    : '';
 
 const rangeText = (from: string | undefined, to: string): string =>
   from

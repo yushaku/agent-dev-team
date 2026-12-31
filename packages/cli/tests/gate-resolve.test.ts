@@ -32,7 +32,11 @@ async function stage({ team }: Team): Promise<string> {
 void test('approving gate1 records the answer and the tickets of the flags', () =>
   onFeature(async (run) => {
     const done = await approvePlan(run, `${ui}:01`, api, '10-docs.md:1,02');
-    assert.deepEqual(done, { code: 0, out: 'recorded gate.resolved #3\nrecorded tickets.planned #4\nteam dispatch builder --ticket 01\n', err: '' });
+    assert.deepEqual(done, {
+      code: 0,
+      out: 'recorded gate.resolved #3\nrecorded tickets.planned #4\nteam dispatch builder --ticket 01 --feature f\n',
+      err: '',
+    });
     const [, opened, resolved, planned] = await run.record();
     assert.deepEqual(resolved.data, { gate: 'gate1', answer: 'ok', approved: true });
     assert.equal(resolved.actor, 'po');
@@ -79,7 +83,10 @@ void test('rejecting gate1 records no tickets and goes back to planning', () =>
   onFeature(async (run) => {
     await open(run, 'gate1');
     const done = await resolve(run, 'gate1', '--reject');
-    assert.equal(done.out, "recorded gate.resolved #3\nrevise the spec for the PO's answer (team log), then: team gate open gate1 --material <spec>\n");
+    assert.equal(
+      done.out,
+      "recorded gate.resolved #3\nrevise the spec for the PO's answer (team log --feature f), then: team gate open gate1 --feature f --material <spec>\n",
+    );
     assert.deepEqual((await run.record()).at(-1)?.data, { gate: 'gate1', answer: 'ok', approved: false });
     assert.equal(await stage(run), 'planning');
   }));
@@ -90,10 +97,10 @@ void test('gate2: approved closes, rejected is for the Orchestrator to decide', 
     await run.record(...pass('01'));
     await open(run, 'gate2');
     const rejected = await resolve(run, 'gate2', '--reject');
-    assert.match(rejected.out, /decide on the PO's answer to gate2 .*team dispatch builder --ticket <no>.*team gate open gate1/);
+    assert.match(rejected.out, /decide on the PO's answer to gate2 .*team dispatch builder --ticket <no> --feature f.*team gate open gate1 --feature f/);
     assert.equal(await stage(run), 'judgement');
     await open(run, 'gate2');
-    assert.match((await resolve(run, 'gate2', '--approve')).out, /team close\n$/);
+    assert.match((await resolve(run, 'gate2', '--approve')).out, /team close --feature f\n$/);
     assert.equal(await stage(run), 'closing');
   }));
 
@@ -133,7 +140,7 @@ void test('refused: a gate that is not open, never opened, answered or unknown',
     const notOpen = (gate: string) => ({
       code: 1,
       out: '',
-      err: `team: ${gate} is not open\n  fix: open it first: team gate open <gate1 or gate2> --material <path>\n`,
+      err: `team: ${gate} is not open\n  fix: open it first: team gate open <gate1 or gate2> --feature f --material <path>\n`,
     });
     assert.deepEqual(await resolve(run, 'gate1', '--reject'), notOpen('gate1'));
     assert.deepEqual(await resolve(run, 'gate3', '--reject'), notOpen('gate3'));
@@ -147,7 +154,7 @@ void test('a reopened gate1 replaces the plan', () =>
     await run.record(...pass('01'));
     const { code, out: printed, err } = await approvePlan(run, api, '03-docs.md:01');
     assert.deepEqual({ code, err }, { code: 0, err: '' });
-    assert.match(printed, /recorded tickets\.planned .*\nteam dispatch builder --ticket 03\n$/);
+    assert.match(printed, /recorded tickets\.planned .*\nteam dispatch builder --ticket 03 --feature f\n$/);
   }));
 
 const dropped = /\[plan-drops-ticket-in-flight\] the new plan drops a ticket a worker still has: 02 \(builder builder-02\)\n {2}fix: keep it/;

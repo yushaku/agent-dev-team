@@ -202,7 +202,7 @@ void test('denied while a passed ticket is not in the feature branch', () =>
     await approveGate2();
     const denied = await team('close');
     assert.equal(denied.code, 1);
-    assert.match(denied.err, /ticket 01 passed but is not in feat\/f\n {2}fix: team integrate --ticket 01, or --override ticket-not-integrated/);
+    assert.match(denied.err, /ticket 01 passed but is not in feat\/f\n {2}fix: team integrate --ticket 01 --feature f, or --override ticket-not-integrated/);
     await git(dir, 'switch', '-q', 'main');
     assert.equal((await team('integrate', '--ticket', '01')).code, 0);
     assert.equal((await team('close')).code, 0);
@@ -215,7 +215,7 @@ void test('denied for commits a ticket worktree got after its merge', () =>
     await commit(worktree('01'), 'late.txt');
     const { code, err } = await team('close');
     assert.equal(code, 1);
-    assert.match(err, /of ticket 01 has commits that are not in feat\/f\n {2}fix: team dispatch builder --ticket 01/);
+    assert.match(err, /of ticket 01 has commits that are not in feat\/f\n {2}fix: team dispatch builder --ticket 01 --feature f/);
     assert.deepEqual(await closed(repo), []);
   }));
 
@@ -224,7 +224,7 @@ void test('--remove-worktree: refused over uncommitted work or from inside a tic
     const { team, teamIn, worktree, removed } = repo;
     await both(repo);
     const inside = await teamIn(worktree('02'), 'close', removeFlag);
-    assert.match(inside.err, /runs inside a worktree it would remove: .*f-02\n {2}fix: run team close from the main checkout\n/);
+    assert.match(inside.err, /runs inside a worktree it would remove: .*f-02\n {2}fix: run team close --feature f from the main checkout\n/);
     await writeFile(join(worktree('02'), 'two.txt'), 'changed');
     await writeFile(join(worktree('02'), 'new.txt'), 'new');
     const dirty = await team('close', removeFlag);

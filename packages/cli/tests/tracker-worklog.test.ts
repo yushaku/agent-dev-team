@@ -58,7 +58,7 @@ void test('an integration owes a work log with the agent time of the ticket; a l
         ],
         skipped: 1,
       },
-      done: `team tracker done ${firstLog} --hours <the hours the PO chose>`,
+      done: `team tracker done ${firstLog} --feature f --hours <the hours the PO chose>`,
     };
     assert.deepEqual(await logs(run), [first]);
     const { out } = await run.team('tracker', 'pending');

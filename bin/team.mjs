@@ -8024,10 +8024,10 @@ function openPrompts(messages) {
   return approvals.filter(({ id, asks }) => asks && !closed.has(id)).map(({ id, dispatchId, title, approvable }) => ({ id, dispatchId, title, approvable }));
 }
 var found = (value, read) => rows(value).map((row) => read(row)).filter((one) => one !== void 0);
-function text2(command2, result, name) {
+function text2(command, result, name) {
   const value = result[name];
   if (typeof value !== "string" || value === "") {
-    throw new TypeError(`orca ${command2}: no ${name} in the reply`);
+    throw new TypeError(`orca ${command}: no ${name} in the reply`);
   }
   return value;
 }
@@ -8050,11 +8050,11 @@ var failure = (error) => {
   return [message.trim(), stdout?.trim()].filter(Boolean).join("\n");
 };
 function orcaCli(bin) {
-  async function request(command2, args, input, group2 = orchestration) {
-    const name = group2 === orchestration ? `orca ${command2}` : `orca ${group2} ${command2}`;
+  async function request(command, args, input, group2 = orchestration) {
+    const name = group2 === orchestration ? `orca ${command}` : `orca ${group2} ${command}`;
     let stdout;
     try {
-      stdout = await exec(bin, [group2, command2, ...args, "--json"], void 0, input);
+      stdout = await exec(bin, [group2, command, ...args, "--json"], void 0, input);
     } catch (error) {
       throw new Error(`${name} failed: ${failure(error)}`, { cause: error });
     }
@@ -8064,7 +8064,7 @@ function orcaCli(bin) {
     }
     return reply.result;
   }
-  const call = (command2, args, input) => request(command2, [...args, "--environment", "local"], input);
+  const call = (command, args, input) => request(command, [...args, "--environment", "local"], input);
   async function workerPages(runId, cursor) {
     const { workers, nextCursor } = await call("worker-list", ["--run", runId, "--limit", "100", ...flag2("--cursor", cursor)]);
     const page = found(workers, toWorker);
@@ -8090,18 +8090,18 @@ function orcaCli(bin) {
       return text2("task-create", await call("task-create", ["--run", runId, "--task-title", title, "--spec-file", "-"], spec), "taskId");
     },
     async startWorker(runId, taskId, { worktree, agent, model, effort }) {
-      const command2 = "worker-start";
+      const command = "worker-start";
       const args = ["--run", runId, "--task", taskId, ...worktreeArgs(worktree), "--agent", agent, ...flag2("--model", model), ...flag2("--effort", effort)];
-      const result = await call(command2, args);
-      return { dispatchId: text2(command2, result, "dispatchId"), workspace: workspacePath(text2(command2, result, "workspace")) };
+      const result = await call(command, args);
+      return { dispatchId: text2(command, result, "dispatchId"), workspace: workspacePath(text2(command, result, "workspace")) };
     },
     async followUp(runId, dispatchId, subject, spec) {
-      const command2 = "send";
-      const result = await call(command2, ["--to", `dispatch:${dispatchId}`, "--run", runId, "--subject", subject, "--body-file", "-"], spec);
+      const command = "send";
+      const result = await call(command, ["--to", `dispatch:${dispatchId}`, "--run", runId, "--subject", subject, "--body-file", "-"], spec);
       if (result.delivery !== "follow_up" && result.delivery !== "reopened") {
         throw new Error(`orca send: ${dispatchId} took it as mail (delivery ${String(result.delivery)}), not as a new Task`);
       }
-      return { taskId: text2(command2, result, "taskId"), dispatchId: text2(command2, result, "dispatchId") };
+      return { taskId: text2(command, result, "taskId"), dispatchId: text2(command, result, "dispatchId") };
     },
     async workerDone({ taskId, dispatchId, outcome, reportPath, subject, body }) {
       const ids = ["--task-id", taskId, "--dispatch-id", dispatchId, "--report-path", reportPath];
@@ -8112,7 +8112,7 @@ function orcaCli(bin) {
       const { removed, removing } = await request("rm", args, void 0, "worktree");
       if (removed !== true) {
         const why = removing === true ? "Orca is still removing it, and that can fail" : "the reply does not confirm the removal";
-        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then team close again`);
+        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then rerun the same command`);
       }
     }
   };
@@ -10643,18 +10643,6 @@ async function run2(app2, inputs, context) {
   context.process.exitCode ??= exitCode;
 }
 
-// domain/plan.ts
-var workspaceKey = (workerKey) => `${workerKey}:workspace`;
-var startCommitKey = (workerKey) => `${workerKey}:start`;
-var integrateKey = (feature, ticket) => `integrate:${feature}:${ticket}`;
-var isGitKey = (key) => key.endsWith(":start") || key.startsWith("integrate:");
-var plan = (events, options2 = {}) => ({
-  ...options2,
-  kind: "plan",
-  record: typeof events === "function" ? events : () => events
-});
-var refuse = (message, fix) => ({ kind: "refusal", message, fix });
-
 // domain/state.ts
 var dispatchedType = "task.dispatched";
 var noFacts = (feature, checkRoles2) => ({
@@ -10877,6 +10865,97 @@ function openWork(tickets, workspaces) {
   return { decide, fix, review, build };
 }
 
+// domain/worker-spec.ts
+var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+var verdicts = {
+  work: ["implemented", "partial", "blocked", "failed"],
+  review: ["pass", changesRequested, "inconclusive"]
+};
+var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
+var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
+var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
+function workerSpec(input) {
+  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, notes = [], followUp } = input;
+  const report = reportFile(input);
+  const review = work.kind === "review";
+  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
+  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` still applies.
+- Ticket: \`${ticketFile}\`. Read it again: it may have changed since.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
+- Ticket: \`${ticketFile}\`. Read it in full.`;
+  return `# Ticket ${ticket}: ${role}, round ${String(round)}
+
+${start}
+- Round: ${String(round)}.
+
+## Work
+
+${workText(work)}
+${notesText(notes)}
+## Report
+
+Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
+
+## Finish
+
+Run this from this worktree, once:
+
+\`\`\`sh
+${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
+\`\`\`
+
+- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
+- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
+- It reports to the Orchestrator for you: do not send worker_done yourself.
+`;
+}
+var notesText = (notes) => notes.length > 0 ? `
+## Orchestrator's decisions
+
+They add to the ticket and win over a review: leave a finding they overrule unfixed, and do not raise it again. A later one wins over an earlier one.
+
+${notes.map((note, index) => `${String(index + 1)}. ${note.trim().replaceAll("\n", "\n   ")}`).join("\n")}
+` : "";
+var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
+function workText(work) {
+  switch (work.kind) {
+    case "ticket": {
+      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
+    }
+    case "fix": {
+      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
+
+${work.poAnswer.replaceAll(/^/gm, "> ")}`;
+      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
+      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
+      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
+      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
+    }
+    case "review": {
+      const to = work.commit ?? "HEAD";
+      return `Review the ${work.of}'s work; change no code.
+
+- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
+- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
+- Range: ${rangeText(work.from, to)}.`;
+    }
+  }
+}
+
+// domain/command.ts
+var teamOf = (feature) => (command) => `team ${command} --feature ${quoted(feature)}`;
+
+// domain/plan.ts
+var workspaceKey = (workerKey) => `${workerKey}:workspace`;
+var startCommitKey = (workerKey) => `${workerKey}:start`;
+var integrateKey = (feature, ticket) => `integrate:${feature}:${ticket}`;
+var isGitKey = (key) => key.endsWith(":start") || key.startsWith("integrate:");
+var plan = (events, options2 = {}) => ({
+  ...options2,
+  kind: "plan",
+  record: typeof events === "function" ? events : () => events
+});
+var refuse = (message, fix) => ({ kind: "refusal", message, fix });
+
 // domain/integrate.ts
 var worktreeOfTicket = ({ workspaces }, delivery, no) => delivery?.worktrees.find(({ path }) => path === workspaces[no]);
 function worktreeAhead(state, delivery, no) {
@@ -10931,74 +11010,6 @@ function integration(state, delivery, no) {
   };
 }
 
-// domain/worker-spec.ts
-var quoted = (word) => /^[\w./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
-var verdicts = {
-  work: ["implemented", "partial", "blocked", "failed"],
-  review: ["pass", changesRequested, "inconclusive"]
-};
-var verdictList = (kind) => verdicts[kind].map(quoted).join(", ");
-var isVerdict = (kind, verdict) => verdicts[kind].includes(verdict);
-var reportFile = ({ feature, ticket, role, round, attempt }) => `.team/${feature}/reports/${ticket}-${role}-r${String(round)}${attempt > 1 ? `-a${String(attempt)}` : ""}.md`;
-function workerSpec(input) {
-  const { feature, ticket, role, skill, round, attempt, ticketFile, skillsDir: skillsDir2, teamBin: teamBin2, work, followUp } = input;
-  const report = reportFile(input);
-  const review = work.kind === "review";
-  const commit = review ? work.commit ?? "<reviewed sha>" : "<sha>";
-  const start = followUp ? `- More work on the same ticket, in the same role. The skill \`${skillsDir2}/${skill}/SKILL.md\` and the ticket \`${ticketFile}\` still apply; read them again only if you need to.` : `- Role: ${role}. Load the skill \`${skillsDir2}/${skill}/SKILL.md\` before you start. Where it differs from this Task, this Task wins.
-- Ticket: \`${ticketFile}\`. Read it in full.`;
-  return `# Ticket ${ticket}: ${role}, round ${String(round)}
-
-${start}
-- Round: ${String(round)}.
-
-## Work
-
-${workText(work)}
-
-## Report
-
-Write \`${report}\` in this worktree: what you did, the evidence, what is left. Do not commit it.
-
-## Finish
-
-Run this from this worktree, once:
-
-\`\`\`sh
-${quoted(teamBin2)} submit --feature ${feature} --ticket ${ticket} --role ${role} --round ${String(round)} --attempt ${String(attempt)} --verdict <verdict> --report ${report} ${review ? `--commit ${commit}` : `[--commit ${commit}]`}
-\`\`\`
-
-- \`<verdict>\` is one of: ${verdictList(review ? "review" : "work")}.
-- \`--commit\` is ${review ? "the commit you reviewed; a `pass` needs it" : "your last commit; leave it out when you made none"}.
-- It reports to the Orchestrator for you: do not send worker_done yourself.
-`;
-}
-var rangeText = (from, to) => from ? `\`${from}..${to}\` (\`git log ${from}..${to}\`, \`git diff ${from}...${to}\`)` : `up to \`${to}\`; where this ticket started was not recorded. Find its first commit in the report and \`git log ${to}\`, and review from there, not the whole branch`;
-function workText(work) {
-  switch (work.kind) {
-    case "ticket": {
-      return "Do your role's part of the ticket. Commit code changes on this worktree's branch.";
-    }
-    case "fix": {
-      const answer2 = work.poAnswer && `The PO rejected gate 2. Fix what the answer asks for in this ticket:
-
-${work.poAnswer.replaceAll(/^/gm, "> ")}`;
-      const reports = work.reports.map((path) => `\`${path}\``).join(", ");
-      const review = reports && `The review asked for changes: ${reports}. Fix what it lists, and answer each finding in your report.`;
-      const merge = work.merge && `This ticket's branch conflicts with the feature branch \`${work.merge}\`. First \`git merge ${work.merge}\` in this worktree, resolve the conflicts so both sides' work stays, and commit the merge. It is reviewed again.`;
-      return [merge, answer2, review, "Commit on this worktree's branch."].filter(Boolean).join("\n\n");
-    }
-    case "review": {
-      const to = work.commit ?? "HEAD";
-      return `Review the ${work.of}'s work; change no code.
-
-- Report: ${work.report ? `\`${work.report}\`` : "none was submitted"}.
-- Commit: ${work.commit ? `\`${work.commit}\`` : "none was reported; review `HEAD`"}.
-- Range: ${rangeText(work.from, to)}.`;
-    }
-  }
-}
-
 // domain/tracker.ts
 function createOp(ticket, projectId, file) {
   const args = { projectId, title: `<the title of ${file}>`, description: `<what ${file} says, as Markdown>` };
@@ -11009,13 +11020,12 @@ function commentOp(taskId, { seq, ticket, role, round, verdict, commit }) {
   return { id: `comment:${String(seq)}`, ticket, tool: "add_task_comment", args: { taskId, text: text4 } };
 }
 var finalVerdicts = /* @__PURE__ */ new Set(["pass", changesRequested]);
-function doneCommand({ id, takes, tool }, given = {}, feature) {
-  const named = feature === void 0 ? "" : ` --feature ${quoted(feature)}`;
-  const command2 = `team tracker done ${id}${named}`;
+function doneCommand(feature, { id, takes, tool }, given = {}) {
+  const command = teamOf(feature)(`tracker done ${id}`);
   if (takes === "task") {
-    return `${command2} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
+    return `${command} --task ${given.task === void 0 ? `<the id ${tool} returned>` : quoted(given.task)}`;
   }
-  return takes === "hours" ? `${command2} --hours ${given.hours ?? "<the hours the PO chose>"}` : command2;
+  return takes === "hours" ? `${command} --hours ${given.hours ?? "<the hours the PO chose>"}` : command;
 }
 var hourMs = 36e5;
 function agentTime({ work, unreported }) {
@@ -11063,7 +11073,7 @@ var closeBeforeGate2 = {
   severity: "deny",
   check: ({ state }) => state.gates.gate2 !== "approved" ? {
     message: `the PO has not approved gate2 (it is ${"gate2" in state.gates ? state.gates.gate2 : "not opened"})`,
-    fix: "team next lists what comes before it"
+    fix: `${teamOf(state.feature)("next")} lists what comes before it`
   } : void 0
 };
 var workerRunning = {
@@ -11100,12 +11110,12 @@ var ticketNotIntegrated = {
     }
     const missing = state.tickets.find((ticket) => unmerged(ticket, state.workspaces) || passed(ticket) && absent(delivery, ticket.no));
     if (missing) {
-      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: `team integrate --ticket ${missing.no}` };
+      return { message: `ticket ${missing.no} passed but is not in ${delivery.branch}`, fix: teamOf(state.feature)(`integrate --ticket ${missing.no}`) };
     }
     const ahead = state.tickets.filter((ticket) => passed(ticket)).map(({ no }) => ({ no, worktree: worktreeAhead(state, delivery, no) })).find(({ worktree }) => worktree?.head && !worktree.merged);
     return ahead ? {
       message: `the worktree ${ahead.worktree?.path ?? ""} of ticket ${ahead.no} has commits that are not in ${delivery.branch}`,
-      fix: `team dispatch builder --ticket ${ahead.no} to have them reviewed and merged`
+      fix: `${teamOf(state.feature)(`dispatch builder --ticket ${ahead.no}`)} to have them reviewed and merged`
     } : void 0;
   }
 };
@@ -11114,15 +11124,15 @@ var trackerPending = {
   severity: "warn",
   check: ({ state, config, mainCheckout }) => {
     const ops = trackerOps(state, config.tracker, mainCheckout);
-    const fix = `team tracker pending --feature ${quoted(state.feature)}`;
+    const fix = teamOf(state.feature)("tracker pending");
     return ops.length > 0 ? { message: `tracker ops are pending: ${ops.map(({ id }) => id).join(", ")}`, fix } : void 0;
   }
 };
-function removalOf(worktrees) {
+function removalOf(team, worktrees) {
   const present = worktrees.filter(({ head }) => head);
   const current = present.find(({ isCurrent }) => isCurrent);
   if (current) {
-    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: "run team close from the main checkout" };
+    return { message: `team close runs inside a worktree it would remove: ${current.path}`, fix: `run ${team("close")} from the main checkout` };
   }
   const dirty = present.find(({ changes }) => changes.length > 0);
   if (dirty) {
@@ -11151,9 +11161,9 @@ var close = {
     }
     const { branch, head, worktrees } = delivery;
     if (!head) {
-      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then team close again`);
+      return refuse(`the feature branch ${branch} does not exist`, `git branch ${branch} ${base}, then ${teamOf(feature)("close")} again`);
     }
-    const removal = removeWorktree ? removalOf(worktrees) : { effects: [], notes: [] };
+    const removal = removeWorktree ? removalOf(teamOf(feature), worktrees) : { effects: [], notes: [] };
     if ("message" in removal) {
       return refuse(removal.message, removal.fix);
     }
@@ -11175,8 +11185,7 @@ var close = {
 };
 
 // domain/next.ts
-var cli = (feature) => (command2) => feature === void 0 ? `team ${command2}` : `team ${command2} --feature ${feature}`;
-var resolveGate = (gate, team = cli()) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
+var resolveGate = (gate, team) => `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === "gate1" ? " --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)" : ""}, or --reject --answer "<answer>"`;
 var askPo = (gate, team) => `wait for the PO, then: ${resolveGate(gate, team)}`;
 var openGate1 = (team) => `${team("gate open gate1")} --material <spec>`;
 var startRun = (feature) => `team init ${feature} --objective "<text>"`;
@@ -11196,7 +11205,7 @@ function answer(waiting, runId) {
   const read = readWorker(dispatchId);
   if (waiting.on === "approval" && waiting.prompt) {
     const { id, title, approvable } = waiting.prompt;
-    const decide = (command2, reason) => `${orcaCommand} ${command2} --dispatch ${dispatchId} --prompt ${id} --reason "<${reason}>"`;
+    const decide = (command, reason) => `${orcaCommand} ${command} --dispatch ${dispatchId} --prompt ${id} --reason "<${reason}>"`;
     const allow = approvable ? `${decide("approve", "why it is safe")}, or ` : "";
     const otherwise = approvable ? "" : `, or ask the PO to allow it in the worker's chat`;
     return `waits for permission ("${title}"); read: ${read}, then: ${allow}${decide("deny", "what to do instead")}${otherwise}`;
@@ -11294,9 +11303,9 @@ function strayItems(team, state, delivery, { claim }) {
   });
 }
 var sendsOut = /* @__PURE__ */ new Set(["integrate", "conflict", "fix", "review", "build"]);
-function nextSteps(state, config, delivery, feature) {
+function nextSteps(state, config, delivery) {
   const { maxAgents, tracker } = config;
-  const team = cli(feature);
+  const team = teamOf(state.feature);
   if (state.runId === "-") {
     return [{ kind: "init", line: startRun(state.feature) }];
   }
@@ -11426,7 +11435,7 @@ var ticketBlocked = {
     const waitsFor = ticket.blockedBy.filter((no) => !done.has(no));
     return waitsFor.length > 0 ? {
       message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(", ")}`,
-      fix: "finish those first (team next lists what to do)"
+      fix: `finish those first (${teamOf(state.feature)("next")} lists what to do)`
     } : void 0;
   }
 };
@@ -11448,7 +11457,7 @@ var reviewWithoutBuild = {
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : "nothing was reported";
     return {
       message: `ticket ${ticket.no} has no new ${reviewed} work to review: ${latest}`,
-      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first`
+      fix: `${teamOf(state.feature)(`dispatch ${reviewed} --ticket ${ticket.no}`)} first`
     };
   }
 };
@@ -11462,6 +11471,7 @@ var label = (slug) => {
 };
 var planOf = (events) => events.findLast(({ type }) => type === "tickets.planned")?.data.tickets ?? [];
 var dispatchesOf = (events, no) => events.filter((event) => event.type === dispatchedType && ticketNo(field(event, "ticket")) === no);
+var notesOf = (events, no) => dispatchesOf(events, no).map((event) => field(event, "note"));
 function settledChecks({ reports, checkRoles: checkRoles2 }, no) {
   let build = /* @__PURE__ */ new Map();
   let settled = build;
@@ -11531,6 +11541,13 @@ function pickNote(config, role, { alias, tier, fallback }) {
   return `${role} on ${alias} (${why}${fallback ? `, fallback from ${config.roles[role].tier}` : ""})`;
 }
 var absolute = (root, path) => path.startsWith("/") ? path : `${root}/${path.replace(/^(?:\.\/)+/, "")}`;
+function notPlanned(team, planned2, no) {
+  const known = planned2.map((one) => ticketNo(one.no)).join(", ");
+  return refuse(
+    `ticket ${no} is not in the plan`,
+    known ? `--ticket with one of: ${known}; or re-scope: ${team("gate open gate1")} --material <spec>` : `approve a plan first: ${team("next")} lists what to do`
+  );
+}
 var dispatch2 = {
   name: "dispatch",
   // Whether an earlier ticket's worktree is clean enough to go on in.
@@ -11540,15 +11557,16 @@ var dispatch2 = {
     const { state, events, config, mainCheckout, skillsDir: skillsDir2, teamBin: teamBin2 } = snapshot;
     const { feature, runId } = state;
     const { role } = input;
+    const team = teamOf(feature);
     const no = ticketNo(input.ticket);
     const planned2 = planOf(events);
     const ticket = planned2.find((known) => ticketNo(known.no) === no);
     if (!ticket) {
-      const known = planned2.map((one) => ticketNo(one.no)).join(", ");
-      return refuse(
-        `ticket ${no} is not in the plan`,
-        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : "approve a plan first: team next lists what to do"
-      );
+      return notPlanned(team, planned2, no);
+    }
+    const { note } = input;
+    if (note !== void 0 && !note.trim()) {
+      return refuse("--note is empty", '--note "<what you decided>"');
     }
     const picked = pickAlias(config, role, input);
     if ("message" in picked) {
@@ -11577,6 +11595,7 @@ var dispatch2 = {
       skillsDir: skillsDir2,
       teamBin: teamBin2,
       work: workOf(snapshot, role, no),
+      notes: [...notesOf(events, no), note ?? ""].filter(Boolean),
       followUp: follow?.sameTicket
     });
     const startEffects = own ? [] : [
@@ -11592,7 +11611,7 @@ var dispatch2 = {
         workspace: follow.workspace,
         subject: title,
         spec,
-        fresh: `team dispatch ${role} --ticket ${no} --fresh`
+        fresh: `${team(`dispatch ${role} --ticket ${no}`)} --fresh`
       }
     ] : [
       { kind: "orca.createTask", key, title, spec },
@@ -11622,6 +11641,7 @@ var dispatch2 = {
             ...fallback && { fallback },
             workspace: made.get(workspaceKey(workerKey)),
             ...made.has(startKey) && { start_commit: made.get(startKey) },
+            ...note && { note },
             ...follow && { follow_up_of: follow.dispatchId }
           }
         }
@@ -11643,7 +11663,7 @@ var gates = /* @__PURE__ */ new Set(["gate1", "gate2"]);
 var notOpenAlready = {
   id: "gate-open-once",
   severity: "warn",
-  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate) } : void 0
+  check: ({ state }, { gate }) => state.gates[gate] === "open" ? { message: `${gate} is already open`, fix: resolveGate(gate, teamOf(state.feature)) } : void 0
 };
 var gateOpen = {
   name: "gate open",
@@ -11657,7 +11677,7 @@ var gateOpen = {
       actor: "orchestrator",
       data: { gate, material }
     }
-  ]) : refuse(`no gate ${gate}`, "team gate open gate1 or gate2")
+  ]) : refuse(`no gate ${gate}`, `${teamOf(state.feature)("gate open <gate1 or gate2>")} --material <path>`)
 };
 
 // domain/slug.ts
@@ -11770,24 +11790,24 @@ function inboxTriage(items, { key, feature, decline, because }) {
 }
 
 // usecases/integrate.ts
-function refusal(no, obstacle) {
+function refusal(team, no, obstacle) {
   switch (obstacle.on) {
     case "conflict": {
-      return refuse(`ticket ${no} conflicts with the feature branch; nothing was merged`, `team dispatch builder --ticket ${no}`);
+      return refuse(`ticket ${no} conflicts with the feature branch; nothing was merged`, team(`dispatch builder --ticket ${no}`));
     }
     case "git": {
-      return refuse(`Git cannot merge ticket ${no}: ${obstacle.error}`, `repair its history, or team dispatch builder --ticket ${no}`);
+      return refuse(`Git cannot merge ticket ${no}: ${obstacle.error}`, `repair its history, or ${team(`dispatch builder --ticket ${no}`)}`);
     }
     case "no-commit": {
-      return refuse(`no report of ticket ${no} names the commit that passed`, `team dispatch reviewer --ticket ${no}`);
+      return refuse(`no report of ticket ${no} names the commit that passed`, team(`dispatch reviewer --ticket ${no}`));
     }
     case "no-branch": {
-      return refuse(`the feature branch ${obstacle.branch} does not exist`, `restore it, then team integrate --ticket ${no}`);
+      return refuse(`the feature branch ${obstacle.branch} does not exist`, `restore it, then ${team(`integrate --ticket ${no}`)}`);
     }
     case "checked-out": {
       return refuse(
         `${obstacle.branch} is checked out at ${obstacle.at}`,
-        `switch that worktree to another branch (git -C '${obstacle.at}' switch --detach), then team integrate --ticket ${no}`
+        `switch that worktree to another branch (git -C '${obstacle.at}' switch --detach), then ${team(`integrate --ticket ${no}`)}`
       );
     }
   }
@@ -11797,15 +11817,16 @@ var integrate2 = {
   policies: [],
   decide: ({ state, delivery }, input) => {
     const no = ticketNo(input.ticket);
+    const team = teamOf(state.feature);
     const ticket = state.tickets.find((known) => known.no === no);
     if (ticket?.integrated !== void 0 && !absent(delivery, no)) {
       return plan([]);
     }
     if (!delivery || !ticket || !dueTickets(state, delivery).includes(ticket)) {
-      return refuse(`ticket ${no} is not waiting to be merged: it has not passed, or a worker is still on it`, "team next lists what to do");
+      return refuse(`ticket ${no} is not waiting to be merged: it has not passed, or a worker is still on it`, `${team("next")} lists what to do`);
     }
     const step = integration(state, delivery, no);
-    return "on" in step ? refusal(no, step) : plan((made) => [step.record(made)], { effects: step.effects });
+    return "on" in step ? refusal(team, no, step) : plan((made) => [step.record(made)], { effects: step.effects });
   }
 };
 
@@ -11883,7 +11904,6 @@ var findingLines = (groups) => groups.length === 0 ? "no findings\n" : groups.ma
 
 // usecases/next.ts
 var next = ({ state, config, delivery }) => nextSteps(state, config, delivery);
-var nextNamed = ({ state, config, delivery }) => nextSteps(state, config, delivery, state.feature);
 
 // usecases/status.ts
 var status2 = ({ state, tasks, config, delivery }) => ({
@@ -11922,12 +11942,12 @@ var trackerDone = {
     const found2 = ops.find(({ id }) => id === op);
     if (!found2) {
       const pending = ops.map(({ id }) => id).join(", ");
-      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: team tracker pending --feature ${state.feature}`);
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: ${teamOf(state.feature)("tracker pending")}`);
     }
     const wrong = flagError(found2, input);
     if (wrong) {
       const kept = { ...task?.trim() && { task }, ...hours !== void 0 && loggable(hours) && { hours: String(hours) } };
-      return refuse(wrong, doneCommand(found2, kept, state.feature));
+      return refuse(wrong, doneCommand(state.feature, found2, kept));
     }
     return plan([syncedEvent(state, events, op, { ...task && { task_id: task }, ...hours !== void 0 && { hours } })]);
   }
@@ -11945,7 +11965,7 @@ var trackerLink = {
       return refuse(`ticket ${no} is not in the plan`, planned2 ? `link one of: ${planned2}` : "approve gate1 with its --ticket flags first");
     }
     if (!task.trim()) {
-      return refuse("the task id is empty", `team tracker link ${no} <taskId>`);
+      return refuse("the task id is empty", teamOf(state.feature)(`tracker link ${no} <taskId>`));
     }
     if (state.links[no] === task) {
       return plan([]);
@@ -11955,9 +11975,9 @@ var trackerLink = {
 };
 
 // usecases/tracker-pending.ts
-var trackerPending2 = (feature) => ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
+var trackerPending2 = ({ state, config, mainCheckout }) => trackerOps(state, config.tracker, mainCheckout).map((found2) => {
   const { id, ticket, tool, args, agentTime: agentTime2 } = found2;
-  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: doneCommand(found2, {}, feature) };
+  return { op: id, ticket, tool, args, ...agentTime2 && { agentTime: agentTime2 }, done: doneCommand(state.feature, found2) };
 });
 function timeLine({ hours, split, skipped }) {
   const steps = split.map((step) => `${step.role} r${String(step.round)} ${String(step.hours)}`).join(", ");
@@ -12035,7 +12055,7 @@ var gateResolve = {
     const { gate, approve, answer: answer2 } = input;
     const opened = events.findLast((event) => event.type === "gate.opened" && field(event, "gate") === gate);
     if (state.gates[gate] !== "open" || !opened) {
-      return refuse(`${gate} is not open`, "open it first: team gate open <gate1 or gate2> --material <path>");
+      return refuse(`${gate} is not open`, `open it first: ${teamOf(state.feature)("gate open <gate1 or gate2>")} --material <path>`);
     }
     const tickets = readTickets(input.tickets);
     const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : void 0);
@@ -12080,29 +12100,6 @@ function evaluate(policies, snapshot, input, overrides) {
   }
   return { warnings, overridden };
 }
-
-// domain/fix.ts
-var takesFeature = /* @__PURE__ */ new Set([
-  "dispatch",
-  "submit",
-  "integrate",
-  "close",
-  "status",
-  "next",
-  "log",
-  "gate open",
-  "gate resolve",
-  "retro add",
-  "retro list",
-  "tracker pending",
-  "tracker done",
-  "tracker link"
-]);
-var command = /\bteam ((?:gate|retro|tracker) [a-z]+|[a-z]+)([^,;]*)/g;
-var nameFeature = (text4, feature) => text4.replaceAll(
-  command,
-  (whole, words, rest) => takesFeature.has(words) && !rest.includes("--feature") ? `team ${words} --feature ${feature}${rest}` : whole
-);
 
 // domain/reconcile.ts
 var endedTasks = /* @__PURE__ */ new Set(["completed", "failed", "blocked"]);
@@ -12577,7 +12574,7 @@ async function mergeOne(deps2, run3, no, left) {
       return mergeOne(deps2, run3, no, left - 1);
     }
     const why = error.message.replaceAll(/\s+/g, " ");
-    complain(deps2, { message: `ticket ${no} is not merged: ${why}`, fix: `team integrate --ticket ${no}` });
+    complain(deps2, { message: `ticket ${no} is not merged: ${why}`, fix: teamOf(context.feature)(`integrate --ticket ${no}`) });
     return [];
   }
 }
@@ -12609,17 +12606,9 @@ async function withSnapshot(deps2, { feature, readsChanges = false }, work) {
     const context = { ...place, feature: resolveFeature(deps2, store, place.branch, feature) };
     deps2.telemetry.set({ "team.feature": context.feature });
     setRun(deps2, store.read(context.feature));
-    const fixFor = bareFeature(deps2, store, place.branch) === context.feature ? (fix) => fix : (fix) => nameFeature(fix, context.feature);
-    return await work({ ...await load(deps2, context, store, readsChanges), fixFor });
+    return await work(await load(deps2, context, store, readsChanges));
   } finally {
     store.close();
-  }
-}
-function bareFeature(deps2, store, branch) {
-  try {
-    return resolveFeature(deps2, store, branch, void 0);
-  } catch {
-    return void 0;
   }
 }
 function setRun(deps2, events) {
@@ -12713,51 +12702,47 @@ async function runInbox(deps2, decide) {
 async function runCommand2(deps2, useCase, input, options2) {
   const overrides = options2.overrides ?? /* @__PURE__ */ new Map();
   deps2.telemetry.set(inputFacts(input));
-  const outcome = await withSnapshot(
-    deps2,
-    { feature: options2.feature, readsChanges: useCase.readsChanges },
-    async ({ context, snapshot, orcaView, store, fixFor }) => {
-      if (!useCase.startsRun && snapshot.state.runId === "-") {
-        return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
-      }
-      if (snapshot.state.closed && !useCase.takesClosedRun) {
-        return refused(deps2, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun("<new-feature>"));
-      }
-      const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
-      if (verdict.denied) {
-        const { message, fix, policy } = verdict.denied;
-        return refused(deps2, message, `${fixFor(fix)}, or --override ${policy} --because "<why>"`, policy);
-      }
-      const decision = useCase.decide(snapshot, input);
-      if (decision.kind === "refusal") {
-        return refused(deps2, decision.message, fixFor(decision.fix));
-      }
-      const warnings = verdict.warnings.map((warning) => ({ ...warning, fix: fixFor(warning.fix) }));
-      const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
-      const toRecord = traced(deps2, [
-        ...decision.record(made),
-        ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
-      ]);
-      assertShape(toRecord);
-      const appended = store.append(toRecord, useCase.takesClosedRun ? void 0 : context.feature);
-      if (appended.closed) {
-        return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
-      }
-      observe(deps2, { ...appended, warnings });
-      await notify(deps2, context, snapshot.config, appended.recorded);
-      const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
-      return {
-        ...appended,
-        ...delivered,
-        recorded: [...appended.recorded, ...delivered.merged],
-        context,
-        snapshot,
-        made,
-        warnings,
-        decision
-      };
+  const outcome = await withSnapshot(deps2, { feature: options2.feature, readsChanges: useCase.readsChanges }, async ({ context, snapshot, orcaView, store }) => {
+    if (!useCase.startsRun && snapshot.state.runId === "-") {
+      return refused(deps2, `feature "${context.feature}" has no Run`, startRun(context.feature));
     }
-  );
+    if (snapshot.state.closed && !useCase.takesClosedRun) {
+      return refused(deps2, `feature "${context.feature}" is closed: its Run takes no more writes`, startRun("<new-feature>"));
+    }
+    const verdict = evaluate(useCase.policies, snapshot, input, new Set(overrides.keys()));
+    if (verdict.denied) {
+      const { message, fix, policy } = verdict.denied;
+      return refused(deps2, message, `${fix}, or --override ${policy} --because "<why>"`, policy);
+    }
+    const decision = useCase.decide(snapshot, input);
+    if (decision.kind === "refusal") {
+      return refused(deps2, decision.message, decision.fix);
+    }
+    const { warnings } = verdict;
+    const made = await applyEffects(deps2, context, snapshot.state.runId, decision.effects ?? []);
+    const toRecord = traced(deps2, [
+      ...decision.record(made),
+      ...verdict.overridden.map((policy) => overrideEvent(context, snapshot.state.runId, useCase.name, policy, overrides.get(policy) ?? ""))
+    ]);
+    assertShape(toRecord);
+    const appended = store.append(toRecord, useCase.takesClosedRun ? void 0 : context.feature);
+    if (appended.closed) {
+      return closedMeanwhile(deps2, context.feature, decision.effects ?? [], made);
+    }
+    observe(deps2, { ...appended, warnings });
+    await notify(deps2, context, snapshot.config, appended.recorded);
+    const delivered = await deliver(deps2, { context, store, config: snapshot.config, checkRoles: snapshot.state.checkRoles, orcaView });
+    return {
+      ...appended,
+      ...delivered,
+      recorded: [...appended.recorded, ...delivered.merged],
+      context,
+      snapshot,
+      made,
+      warnings,
+      decision
+    };
+  });
   if (typeof outcome === "number") {
     return outcome;
   }
@@ -12784,17 +12769,18 @@ async function deliver(deps2, run3) {
     return { merged: merged2, items: itemLines(nextSteps(after, config, delivery)) };
   } catch (error) {
     const why = error.message.replaceAll(/\s+/g, " ");
-    complain(deps2, { message: `recorded, but Git could not be read after it: ${why}`, fix: "team next" });
-    return { merged: merged2, items: "next: team next\n" };
+    complain(deps2, { message: `recorded, but Git could not be read after it: ${why}`, fix: teamOf(context.feature)("next") });
+    return { merged: merged2, items: `next: ${teamOf(context.feature)("next")}
+` };
   }
 }
-var overrideEvent = (context, runId, command2, policy, because) => ({
+var overrideEvent = (context, runId, command, policy, because) => ({
   type: "policy.overridden",
   v: 1,
   feature: context.feature,
   runId,
   actor: "orchestrator",
-  data: { policy, because, command: command2 }
+  data: { policy, because, command }
 });
 function closedMeanwhile(deps2, feature, effects, made) {
   const idsOf = (kind) => effects.flatMap((effect) => effect.kind === kind && "key" in effect ? [made.get(effect.key) ?? ""] : []);
@@ -12910,7 +12896,7 @@ var submit = {
     if (!task) {
       return refuse(
         `feature "${feature}" has no Task for ticket ${no} and role "${role}" in round ${String(round)}, attempt ${String(attempt)}`,
-        `check --feature, --ticket, --role, --round and --attempt against your Task; team log --feature ${feature} lists the Tasks`
+        `check --feature, --ticket, --role, --round and --attempt against your Task; ${teamOf(feature)("log")} lists the Tasks`
       );
     }
     const kind = reviewedRole(config, role) === void 0 ? "work" : "review";
@@ -12926,7 +12912,7 @@ var submit = {
     if (reported2 && ["verdict", "report_path", "commit"].some((name, index) => field(reported2, name) !== same[index])) {
       return refuse(
         `${taskId} (ticket ${no}, ${role}) already has another report: ${field(reported2, "verdict")}, ${field(reported2, "report_path")}`,
-        `a Task takes one report; team log --feature ${feature} shows it`
+        `a Task takes one report; ${teamOf(feature)("log")} shows it`
       );
     }
     return plan(
@@ -13046,11 +13032,11 @@ ${itemLines(view.next)}`);
   docs: { brief: "Stage, gates, Tasks and what team next lists" }
 });
 async function nextOfAll(deps2, json) {
-  const runs = await runQueryAll(deps2, nextNamed);
+  const runs = await runQueryAll(deps2, next);
   const listed = runs.flatMap((run3) => "view" in run3 && run3.view.length > 0 ? [run3] : []);
   const failed = runs.flatMap((run3) => "error" in run3 ? [run3] : []);
   for (const { feature, error } of failed) {
-    complain(deps2, { message: `feature "${feature}": ${error}`, fix: `team next --feature ${feature}` });
+    complain(deps2, { message: `feature "${feature}": ${error}`, fix: teamOf(feature)("next") });
   }
   if (json) {
     deps2.io.out(`${JSON.stringify(listed.flatMap(({ feature, view }) => view.map((item) => ({ feature, ...item }))))}
@@ -13076,7 +13062,7 @@ var nextCommand = buildCommand({
     });
   },
   parameters: {
-    flags: { ...queryFlags, all: { kind: "boolean", brief: "Every open Run; each command names its --feature", optional: true, withNegated: false } }
+    flags: { ...queryFlags, all: { kind: "boolean", brief: "Every open Run", optional: true, withNegated: false } }
   },
   docs: { brief: "Everything to do now, one command or judgement per line, judgement first" }
 });
@@ -13171,7 +13157,7 @@ var inboxTriageCommand = buildCommand({
 var trackerPendingCommand = buildCommand({
   func(flags) {
     return reported(this, "tracker pending", async () => {
-      const ops = await runQuery(this.deps, trackerPending2(flags.feature), { feature: flags.feature });
+      const ops = await runQuery(this.deps, trackerPending2, { feature: flags.feature });
       this.deps.io.out(flags.json ? `${JSON.stringify(ops)}
 ` : pendingLines(ops));
       return 0;
@@ -13256,8 +13242,8 @@ var gateResolveCommand = buildCommand({
 });
 var dispatchCommand = buildCommand({
   func(flags, role) {
-    const { ticket, catalog, tier, fresh } = flags;
-    return reported(this, "dispatch", () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier, fresh }, options(flags)));
+    const { ticket, catalog, tier, fresh, note } = flags;
+    return reported(this, "dispatch", () => runCommand2(this.deps, dispatch2, { role, ticket, catalog, tier, fresh, note }, options(flags)));
   },
   parameters: {
     flags: {
@@ -13265,13 +13251,14 @@ var dispatchCommand = buildCommand({
       ticket: { kind: "parsed", parse: String, brief: "Ticket number in the plan, e.g. 01", placeholder: "NN" },
       catalog: { kind: "parsed", parse: String, brief: "Catalog alias to launch on, whatever its tier", optional: true },
       tier: { kind: "parsed", parse: String, brief: "fast, work or top (default: the role's tier)", optional: true },
+      note: { kind: "parsed", parse: String, brief: "What you decided since gate1: a finding overruled, a missing fact", optional: true },
       fresh: { kind: "boolean", brief: "A new worker, not the session of the last one in this role", optional: true, withNegated: false }
     },
     positional: { kind: "tuple", parameters: [{ brief: "A role of .team/config.yaml, e.g. builder", parse: String, placeholder: "role" }] }
   },
   docs: {
     brief: "Start a worker on a ticket's next step, in the ticket's worktree",
-    fullDescription: "Start a worker on a ticket's next step. A ticket's first dispatch goes on in a worktree whose tickets all passed and merged, with nothing uncommitted and no Task out, moved forward to the feature branch; with none free it creates a worktree from the feature branch. Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches the worker that knows the work; --fresh starts a new worker instead. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
+    fullDescription: "Start a worker on a ticket's next step. A ticket's first dispatch goes on in a worktree whose tickets all passed and merged, with nothing uncommitted and no Task out, moved forward to the feature branch; with none free it creates a worktree from the feature branch. Later dispatches of the ticket use the same worktree. When the last worker in this role there has finished and ran on the alias picked now, the step goes to that worker's own session (reopened if Orca closed it), so a fix round, a rejected gate2 or the next ticket reaches the worker that knows the work; --fresh starts a new worker instead. --note is recorded and goes word for word to this worker and to every later one on the ticket, the reviewer too; it wins over a review, and a later note over an earlier one. Denied while a worker has a Task in that worktree (one-task-per-ticket), or while as many Tasks are out as flow.max_concurrent_agents (max-concurrent-agents). Each is overridden on its own with --override <id> --because <why>."
   }
 });
 var submitCommand = buildCommand({

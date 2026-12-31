@@ -175,7 +175,7 @@ export function orcaCli(bin: string): Orca {
       // `removing` is only the start: it can still fail, or stop this session first.
       if (removed !== true) {
         const why = removing === true ? 'Orca is still removing it, and that can fail' : 'the reply does not confirm the removal';
-        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then team close again`);
+        throw new Error(`orca worktree rm: ${path} is not removed yet: ${why}; nothing was recorded. Check orca worktree list, then rerun the same command`);
       }
     },
   };

@@ -1,4 +1,5 @@
 // The tracker writes a Run owes: what its events call for, minus what is recorded as made. `team` never calls the tracker.
+import { teamOf } from './command.ts';
 import type { TrackerConfig } from './config.ts';
 import type { NewEvent, TeamEvent } from './events.ts';
 import { changesRequested, type Integration, type RunState, type Submission } from './state.ts';
@@ -40,9 +41,8 @@ function commentOp(taskId: string, { seq, ticket, role, round, verdict, commit }
 const finalVerdicts = new Set(['pass', changesRequested]);
 
 /** The `done` command of an op, complete: with what it takes, `given` or the placeholder to fill. */
-export function doneCommand({ id, takes, tool }: TrackerOp, given: { readonly task?: string; readonly hours?: string } = {}, feature?: string): string {
-  const named = feature === undefined ? '' : ` --feature ${quoted(feature)}`;
-  const command = `team tracker done ${id}${named}`;
+export function doneCommand(feature: string, { id, takes, tool }: TrackerOp, given: { readonly task?: string; readonly hours?: string } = {}): string {
+  const command = teamOf(feature)(`tracker done ${id}`);
   if (takes === 'task') {
     return `${command} --task ${given.task === undefined ? `<the id ${tool} returned>` : quoted(given.task)}`;
   }

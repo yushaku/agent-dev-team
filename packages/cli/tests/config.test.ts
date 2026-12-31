@@ -133,7 +133,7 @@ void test('after a build, next names the first check of the file, also before a 
   const events = steps.map(([type, data], index): TeamEvent => ({ type, data, v: 1, feature: 'f', runId: 'r', actor: 'orchestrator', seq: index + 1, at: '' }));
   assert.deepEqual(
     nextSteps(fold('f', events, checkRoles(config)), config).map(({ line }) => line),
-    ['team dispatch qc --ticket 01'],
+    ['team dispatch qc --ticket 01 --feature f'],
   );
 });
 

@@ -43,7 +43,7 @@ void test('an unlinked ticket gets a create op, which names its file; done of it
     assert.ok(
       out.startsWith(
         `create:01\n  create_task {"projectId":"proj_1","title":"<the title of ${file}>","description":"<what ${file} says, as Markdown>"}\n` +
-          '  then: team tracker done create:01 --task <the id create_task returned>\n',
+          '  then: team tracker done create:01 --feature f --task <the id create_task returned>\n',
       ),
       out,
     );
@@ -76,7 +76,7 @@ void test('only the latest wanted status is listed, and not again once recorded'
         ticket: '01',
         tool: 'update_task',
         args: { taskId: 'T1', status: 'in_progress' },
-        done: 'team tracker done status:01:in_progress',
+        done: 'team tracker done status:01:in_progress --feature f',
       },
     ]);
     await integrated(run);
@@ -151,11 +151,11 @@ void test('link: the latest task counts; a ticket outside the plan and an empty 
     assert.match((await run.team('tracker', 'pending')).out, /"taskId":"T1"/);
   }, linking));
 
-void test('next points at the pending ops beside its other items; --feature is carried into the commands', () =>
+void test('next points at the pending ops beside its other items', () =>
   onFeature(async (run) => {
     await plan(run);
     const { out } = await run.team('next');
-    assert.match(out, /^tracker ops are pending: team tracker pending\n.*team gate open gate1/);
+    assert.match(out, /^tracker ops are pending: team tracker pending --feature f\n.*team gate open gate1 --feature f/);
     assert.match((await run.team('tracker', 'pending', '--feature', 'f')).out, /team tracker done create:01 --feature f --task </);
     assert.match((await run.team('next', '--all')).out, /team tracker pending --feature f\n/);
   }, creating));

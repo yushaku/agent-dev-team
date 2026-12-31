@@ -1,25 +1,19 @@
 // Everything the Orchestrator can do now in a Run, so it never works out order itself and no report is missed.
+import { type Team, teamOf } from './command.ts';
 import type { ProjectConfig } from './config.ts';
 import { absent, dueTickets, integration, type Obstacle, worktreeAhead, worktreeOfTicket } from './integrate.ts';
 import type { Delivery } from './snapshot.ts';
 import { builder, holderOf, landed, openWork, passed, type RunState, type TicketState, unmerged, type Waiting } from './state.ts';
 import { trackerOps } from './tracker.ts';
 
-/** Writes a `team` command from its words; with a feature, the command names it. */
-type Cli = (command: string) => string;
-const cli =
-  (feature?: string): Cli =>
-  (command) =>
-    feature === undefined ? `team ${command}` : `team ${command} --feature ${feature}`;
-
 /** The PO's yes, then the PO's no. Approving gate1 lists the tickets of the plan. */
-export const resolveGate = (gate: string, team: Cli = cli()): string =>
+export const resolveGate = (gate: string, team: Team): string =>
   `${team(`gate resolve ${gate}`)} --approve --answer "<answer>"${gate === 'gate1' ? ' --ticket <path/NN-slug.md>[:<blocked-by>,...] (one per ticket)' : ''}, or --reject --answer "<answer>"`;
-const askPo = (gate: string, team: Cli): string => `wait for the PO, then: ${resolveGate(gate, team)}`;
-const openGate1 = (team: Cli): string => `${team('gate open gate1')} --material <spec>`;
+const askPo = (gate: string, team: Team): string => `wait for the PO, then: ${resolveGate(gate, team)}`;
+const openGate1 = (team: Team): string => `${team('gate open gate1')} --material <spec>`;
 /** Every command but this one needs the feature's Run. */
 export const startRun = (feature: string): string => `team init ${feature} --objective "<text>"`;
-const dispatch = (team: Cli, role: string, ticket: string): string => team(`dispatch ${role} --ticket ${ticket}`);
+const dispatch = (team: Team, role: string, ticket: string): string => team(`dispatch ${role} --ticket ${ticket}`);
 
 /** `line` is a literal command, or a sentence for the Orchestrator to judge; the other fields are the same facts as data. */
 export type Item = {
@@ -89,7 +83,7 @@ function slots(state: RunState, maxAgents: number) {
 
 type Slots = ReturnType<typeof slots>;
 
-const endedItems = (team: Cli, tickets: readonly TicketState[], { claim }: Slots): Item[] =>
+const endedItems = (team: Team, tickets: readonly TicketState[], { claim }: Slots): Item[] =>
   tickets
     .flatMap(({ no, lost }) => (lost ? [{ no, ...lost }] : []))
     .map(({ no, role, status, dispatchId }) => {
@@ -99,9 +93,9 @@ const endedItems = (team: Cli, tickets: readonly TicketState[], { claim }: Slots
       return { kind: 'ended', line, ticket: no, role };
     });
 
-const integrate = (team: Cli, ticket: string): string => team(`integrate --ticket ${ticket}`);
+const integrate = (team: Team, ticket: string): string => team(`integrate --ticket ${ticket}`);
 
-function obstacleLine(team: Cli, no: string, obstacle: Exclude<Obstacle, { on: 'conflict' }>): string {
+function obstacleLine(team: Team, no: string, obstacle: Exclude<Obstacle, { on: 'conflict' }>): string {
   switch (obstacle.on) {
     case 'checked-out': {
       return `ticket ${no} passed but ${obstacle.branch} is checked out at ${obstacle.at}; switch that worktree to another branch, then: ${integrate(team, no)}`;
@@ -119,7 +113,7 @@ function obstacleLine(team: Cli, no: string, obstacle: Exclude<Obstacle, { on: '
 }
 
 /** A conflict goes back to the ticket's builder; the rest is the Orchestrator's to do. */
-function mergeItems(team: Cli, state: RunState, delivery: Delivery | undefined, { claim }: Slots): Item[] {
+function mergeItems(team: Team, state: RunState, delivery: Delivery | undefined, { claim }: Slots): Item[] {
   if (!delivery) {
     return [];
   }
@@ -136,7 +130,7 @@ function mergeItems(team: Cli, state: RunState, delivery: Delivery | undefined, 
 }
 
 /** What Git shows that the events do not: a ticket whose history cannot be compared, or commits made after a pass. */
-function strayItems(team: Cli, state: RunState, delivery: Delivery | undefined, { claim }: Slots): Item[] {
+function strayItems(team: Team, state: RunState, delivery: Delivery | undefined, { claim }: Slots): Item[] {
   const merging = new Set(dueTickets(state, delivery).map(({ no }) => no));
   return state.tickets.flatMap((ticket): Item[] => {
     const { no } = ticket;
@@ -170,11 +164,11 @@ const sendsOut = new Set<Item['kind']>(['integrate', 'conflict', 'fix', 'review'
 /**
  * Waiting workers and ended ones first, then pending tracker ops, then integrations and conflicts, judgement, fixes, reviews, new builds, gates and close;
  * tickets in their order. The slots `maxAgents` leaves free go to ended, conflict, fix, review and build in that order;
- * a judgement's send back gets what is left. `feature`: every `team` command names it.
+ * a judgement's send back gets what is left.
  */
-export function nextSteps(state: RunState, config: Pick<ProjectConfig, 'maxAgents' | 'tracker'>, delivery?: Delivery, feature?: string): readonly Item[] {
+export function nextSteps(state: RunState, config: Pick<ProjectConfig, 'maxAgents' | 'tracker'>, delivery?: Delivery): readonly Item[] {
   const { maxAgents, tracker } = config;
-  const team = cli(feature);
+  const team = teamOf(state.feature);
   if (state.runId === '-') {
     return [{ kind: 'init', line: startRun(state.feature) }];
   }
@@ -193,7 +187,7 @@ export function nextSteps(state: RunState, config: Pick<ProjectConfig, 'maxAgent
   return [...fromOrca, ...owed, ...allowed, ...waiting];
 }
 
-function actionable(team: Cli, state: RunState, free: Slots, delivery: Delivery | undefined): readonly Item[] {
+function actionable(team: Team, state: RunState, free: Slots, delivery: Delivery | undefined): readonly Item[] {
   if (state.gates.gate1 !== 'approved') {
     return [gate1Item(team, state)];
   }
@@ -210,7 +204,7 @@ function actionable(team: Cli, state: RunState, free: Slots, delivery: Delivery 
   return dueTickets(state, delivery).length > 0 ? merges : [...merges, gate2Item(team, state)];
 }
 
-function gate1Item(team: Cli, { gates }: RunState): Item {
+function gate1Item(team: Team, { gates }: RunState): Item {
   if (gates.gate1 === 'open') {
     return { kind: 'gate', line: askPo('gate1', team) };
   }
@@ -218,14 +212,14 @@ function gate1Item(team: Cli, { gates }: RunState): Item {
   return { kind: 'gate', line: gates.gate1 === 'rejected' ? `revise the spec for the PO's answer (${team('log')}), then: ${open}` : open };
 }
 
-function gate2Item(team: Cli, { gates }: RunState): Item {
+function gate2Item(team: Team, { gates }: RunState): Item {
   if (gates.gate2 === 'approved') {
     return { kind: 'close', line: team('close') };
   }
   return { kind: 'gate', line: gates.gate2 === 'open' ? askPo('gate2', team) : `${team('gate open gate2')} --material <delivery notes>` };
 }
 
-function ticketItems(team: Cli, { tickets, checkRoles, tasksOut, workspaces }: RunState, { claim }: Slots, delivery: Delivery | undefined): readonly Item[] {
+function ticketItems(team: Team, { tickets, checkRoles, tasksOut, workspaces }: RunState, { claim }: Slots, delivery: Delivery | undefined): readonly Item[] {
   const work = openWork(tickets, workspaces);
   // As `ticket-blocked` sees it: a blocker the branch lost holds back a ticket not yet started.
   const startable = work.build.filter(({ no, blockedBy }) => Object.hasOwn(workspaces, no) || !blockedBy.some((other) => absent(delivery, other)));
@@ -242,7 +236,7 @@ function ticketItems(team: Cli, { tickets, checkRoles, tasksOut, workspaces }: R
   return items.length > 0 || moving ? items : [{ kind: 'judgement', line: stuck }];
 }
 
-function judgement(team: Cli, { no, checks, build, report }: TicketState, busy: string | undefined): Item {
+function judgement(team: Team, { no, checks, build, report }: TicketState, busy: string | undefined): Item {
   // The check that did not pass, else the build: a report of another role may have come after either.
   const [role, verdict] =
     Object.entries(checks).find(([, given]) => given !== 'pass') ?? (build ? [builder, build] : [report?.role ?? builder, report?.verdict ?? '']);

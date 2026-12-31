@@ -1,4 +1,5 @@
 // `team tracker done <op>`: records that the Orchestrator made the call of a pending op, so it is not listed again.
+import { teamOf } from '../domain/command.ts';
 import { plan, refuse } from '../domain/plan.ts';
 import { doneCommand, syncedEvent, type TrackerOp, trackerOps } from '../domain/tracker.ts';
 import type { UseCase } from '../domain/use-case.ts';
@@ -35,13 +36,13 @@ export const trackerDone: UseCase<TrackerDoneInput> = {
     const found = ops.find(({ id }) => id === op);
     if (!found) {
       const pending = ops.map(({ id }) => id).join(', ');
-      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: team tracker pending --feature ${state.feature}`);
+      return refuse(`${op} is not pending`, pending ? `pending: ${pending}` : `nothing is pending: ${teamOf(state.feature)('tracker pending')}`);
     }
     const wrong = flagError(found, input);
     if (wrong) {
       // The fix keeps what was right in the command, and names the Run: the default one may owe the same op id.
       const kept = { ...(task?.trim() && { task }), ...(hours !== undefined && loggable(hours) && { hours: String(hours) }) };
-      return refuse(wrong, doneCommand(found, kept, state.feature));
+      return refuse(wrong, doneCommand(state.feature, found, kept));
     }
     return plan([syncedEvent(state, events, op, { ...(task && { task_id: task }), ...(hours !== undefined && { hours }) })]);
   },

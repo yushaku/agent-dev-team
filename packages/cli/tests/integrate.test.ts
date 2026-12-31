@@ -16,9 +16,9 @@ const nextOf = async ({ team }: Repo) => (await team('next')).out;
 const files = async ({ dir }: Repo) => (await git(dir, 'ls-tree', '--name-only', branch)).split('\n');
 const tip = ({ dir }: Repo) => git(dir, 'rev-parse', branch);
 const integrateFirst = ({ team }: Repo) => team('integrate', '--ticket', '01');
-const integrateOne = 'team integrate --ticket 01\n';
+const integrateOne = 'team integrate --ticket 01 --feature f\n';
 const submitted = 'report.submitted';
-const openGate2 = 'team gate open gate2 --material <delivery notes>\n';
+const openGate2 = 'team gate open gate2 --feature f --material <delivery notes>\n';
 
 /** Git as within one second, or with fixed dates: the same merge is the same commit again. */
 function sameMerges(): { git: Git } {
@@ -60,7 +60,7 @@ void test('a ticket blocked by another starts from the feature branch after it i
     await send(reviewerRole, '01');
     assert.doesNotMatch(await nextOf(repo), /builder --ticket 02/);
     await submit(reviewerRole, '01', 'pass');
-    assert.equal(await nextOf(repo), 'team dispatch builder --ticket 02\n');
+    assert.equal(await nextOf(repo), 'team dispatch builder --ticket 02 --feature f\n');
     await send('builder', '02');
     assert.equal(await git(worktree('02'), 'rev-parse', 'HEAD'), await tip(repo));
   }));
@@ -82,7 +82,7 @@ void test('the next ticket goes on in the worktree and sessions of the one merge
     await commit(lane, 'two.txt');
     await submit('builder', '02', 'implemented');
     // Ticket 02's commits there are not later work of ticket 01.
-    assert.equal(await nextOf(repo), 'team dispatch reviewer --ticket 02\n');
+    assert.equal(await nextOf(repo), 'team dispatch reviewer --ticket 02 --feature f\n');
     await send(reviewerRole, '02');
     assert.equal((await events(dispatchedType)).at(-1)?.data.follow_up_of, 'ctx_of_task_2');
     assert.match(spec(), /Range: `[0-9a-f]+\.\.[0-9a-f]+`/);
@@ -117,9 +117,9 @@ void test('a conflict records nothing: the builder merges the feature branch, th
     const passed = await submit(reviewerRole, '02', 'pass');
     assert.doesNotMatch(passed.out, /integrated/);
     assert.deepEqual([(await events(integratedType)).length, await tip(repo)], [1, feature]);
-    assert.equal(await nextOf(repo), 'team dispatch builder --ticket 02\n');
+    assert.equal(await nextOf(repo), 'team dispatch builder --ticket 02 --feature f\n');
     const refused = await team('integrate', '--ticket', '02');
-    assert.match(refused.err, /ticket 02 conflicts with the feature branch; nothing was merged\n {2}fix: team dispatch builder --ticket 02\n/);
+    assert.match(refused.err, /ticket 02 conflicts with the feature branch; nothing was merged\n {2}fix: team dispatch builder --ticket 02 --feature f\n/);
 
     await send('builder', '02');
     assert.match(spec(), /conflicts with the feature branch `feat\/f`\. First `git merge feat\/f`/);
@@ -142,7 +142,7 @@ void test('a feature branch checked out somewhere is not moved: next says so, an
     const feature = await tip(repo);
     await pass('01', 'one.txt');
     assert.deepEqual([await events(integratedType), await tip(repo)], [[], feature]);
-    assert.match(await nextOf(repo), /^ticket 01 passed but feat\/f is checked out at .*; switch .*, then: team integrate --ticket 01\n$/);
+    assert.match(await nextOf(repo), /^ticket 01 passed but feat\/f is checked out at .*; switch .*, then: team integrate --ticket 01 --feature f\n$/);
     assert.match((await integrateFirst(repo)).err, /feat\/f is checked out at .*\n {2}fix: .*switch --detach/);
     await git(dir, 'switch', '-q', 'main');
     assert.equal(await nextOf(repo), integrateOne);
@@ -164,7 +164,10 @@ void test('a delayed merge takes the commit that passed, and lists what the work
     assert.deepEqual(await files(repo), ['base.txt', 'one.txt']);
     assert.equal((await events(integratedType))[0].data.head, passed);
     const next = await nextOf(repo);
-    assert.match(next, /^ticket 01 has commits after the ones that passed, in .*: have them reviewed \(team dispatch builder --ticket 01\), or drop them\n/);
+    assert.match(
+      next,
+      /^ticket 01 has commits after the ones that passed, in .*: have them reviewed \(team dispatch builder --ticket 01 --feature f\), or drop them\n/,
+    );
     assert.ok(next.endsWith(openGate2), next);
     await approveGate2();
     assert.match((await team('close')).err, /of ticket 01 has commits that are not in feat\/f/);
@@ -183,7 +186,7 @@ void test('a branch moved back past a merge: close refuses, also with the worktr
       await git(dir, 'update-ref', `refs/heads/${branch}`, base);
       const denied = await team('close');
       assert.equal(denied.code, 1);
-      assert.match(denied.err, /ticket 01 passed but is not in feat\/f\n {2}fix: team integrate --ticket 01/);
+      assert.match(denied.err, /ticket 01 passed but is not in feat\/f\n {2}fix: team integrate --ticket 01 --feature f/);
       assert.equal(await nextOf(repo), integrateOne);
       const merged = await integrateFirst(repo);
       assert.match(merged.out, /^recorded ticket\.integrated #\d+\n/);
@@ -269,7 +272,7 @@ void test("one ticket's broken history stops neither its sibling's submit nor ne
     await submit('builder', '01', 'implemented');
     assert.match(
       await nextOf(repo),
-      /^ticket 01: Git cannot compare it with feat\/f \(.*unrelated histories.*\); repair .*\nteam dispatch reviewer --ticket 01\n$/,
+      /^ticket 01: Git cannot compare it with feat\/f \(.*unrelated histories.*\); repair .*\nteam dispatch reviewer --ticket 01 --feature f\n$/,
     );
   }));
 
@@ -309,7 +312,7 @@ void test('team integrate is refused for a ticket that has not passed', () =>
     await repo.send('builder', '01');
     const { code, err } = await integrateFirst(repo);
     assert.equal(code, 1);
-    assert.match(err, /ticket 01 is not waiting to be merged: .*\n {2}fix: team next lists what to do\n/);
+    assert.match(err, /ticket 01 is not waiting to be merged: .*\n {2}fix: team next --feature f lists what to do\n/);
   }));
 
 /** A `reference-transaction` hook that rejects the moves of the feature branch: the first one only, or all of them. */
@@ -331,7 +334,7 @@ void test('a merge that keeps failing is reported, the report stays, and next li
   onRepo(['01'], async (repo) => {
     await rejectMoves(repo, false);
     const passed = await repo.pass('01', 'one.txt');
-    assert.match(passed.err, /ticket 01 is not merged: .*\n {2}fix: team integrate --ticket 01\n/);
+    assert.match(passed.err, /ticket 01 is not merged: .*\n {2}fix: team integrate --ticket 01 --feature f\n/);
     assert.equal((await repo.events(submitted)).length, 2);
     assert.equal(await nextOf(repo), integrateOne);
   }));

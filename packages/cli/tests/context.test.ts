@@ -72,23 +72,21 @@ void test('several open Runs: refused with their list, nothing recorded', () =>
     assert.equal((await run.record()).length, 1);
   }));
 
-void test('a fix names the feature when the bare command would pick another Run', () =>
+const otherRun = 'on the branch of another Run, a printed command still names its own: run as printed, it reaches that Run';
+void test(otherRun, () =>
   onMain(async (run) => {
     await init(run, 'g');
-    assert.deepEqual(await run.team('gate', 'resolve', 'gate1', '--reject', '--answer', 'no', '--feature', 'g'), {
-      code: 1,
-      out: '',
-      err: 'team: gate1 is not open\n  fix: open it first: team gate open --feature g <gate1 or gate2> --material <path>\n',
-    });
+    run.checkout('feat/g');
+    const refused = await run.team('gate', 'resolve', 'gate1', '--reject', '--answer', 'no', '--feature', 'f');
+    assert.equal(refused.err, 'team: gate1 is not open\n  fix: open it first: team gate open <gate1 or gate2> --feature f --material <path>\n');
+    const { out } = await run.team(...openGate1, '--feature', 'f');
+    assert.match(out, /team gate resolve gate1 --feature f --approve/);
+    assert.match((await run.team('next', '--feature', 'f')).out, /team gate resolve gate1 --feature f --approve/);
+    assert.equal((await run.record()).at(-1)?.type, 'gate.opened');
     const { err } = await run.team('close', '--feature', 'g');
     assert.match(err, /not approved gate2[^\n]*\n {2}fix: team next --feature g lists what comes before it, or --override close-before-gate2/);
-  }));
-
-void test('a fix leaves the feature out when the bare command picks the same Run', () =>
-  onMain(async (run) => {
-    const { err } = await run.team('gate', 'resolve', 'gate1', '--reject', '--answer', 'no', '--feature', 'f');
-    assert.equal(err, 'team: gate1 is not open\n  fix: open it first: team gate open <gate1 or gate2> --material <path>\n');
-  }));
+  }),
+);
 
 void test('an objective of several lines or over 72 characters is refused: it is the Run title', () =>
   onMain(async (run) => {

@@ -8,7 +8,8 @@ type Seen = { tasks: OrcaTask[]; workers: OrcaWorker[]; questions: OrcaQuestion[
 
 const nothing = 'nothing to do; end the turn\n';
 const read = 'orca orchestration worker-read --dispatch ctx_1';
-const ended = (status: string): string => `01 builder: worker ended without team submit (${status}); read: ${read}, then: team dispatch builder --ticket 01\n`;
+const ended = (status: string): string =>
+  `01 builder: worker ended without team submit (${status}); read: ${read}, then: team dispatch builder --ticket 01 --feature f\n`;
 // One agent slot, so a second Task out fills it.
 const maxAgents = 1;
 const task = (status: OrcaTask['status']): OrcaTask => ({ id: 'task_1', status, title: '01 builder r1: api' });
@@ -86,7 +87,7 @@ void test('a reported Task is listed once, for its review, also when it reports 
   return onBuild(async (run) => {
     run.seen.tasks = [task('completed')];
     run.seen.workers = [worker('succeeded')];
-    assert.equal(await listed(run), 'team dispatch reviewer --ticket 01\n');
+    assert.equal(await listed(run), 'team dispatch reviewer --ticket 01 --feature f\n');
   }, report);
 });
 
@@ -145,5 +146,5 @@ void test('an ended ticket is offered for dispatch only once an agent slot is fr
     run.seen.tasks = [task('failed'), { id: 'task_2', status: 'dispatched', title: '02' }];
     assert.equal(await listed(run), `01 builder: worker ended without team submit (failed); read: ${read}, no agent slot is left, start it again later\n`);
     await run.record({ type: 'report.submitted', idemKey: 'report:task_2', data: { orca_task_id: 'task_2', verdict: 'partial', report_path: 'r.md' } });
-    assert.match(await listed(run), /, then: team dispatch builder --ticket 01\n/);
+    assert.match(await listed(run), /, then: team dispatch builder --ticket 01 --feature f\n/);
   }));

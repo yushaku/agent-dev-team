@@ -64,7 +64,7 @@ Khi Run còn nợ lệnh ghi tracker (`team tracker pending`), danh sách có th
 | `team status` / `team next` | (đọc) | |
 | `team gate open <gate>` | `gate.opened` | không cần Task trước |
 | `team gate resolve <gate>` | `gate.resolved` (gate1 `--approve`: thêm `tickets.planned`) | ticket PO đã duyệt đến qua `--ticket <path>[:<blocked-by>,...]`; CLI chỉ đọc tên file, từ chối file không tồn tại |
-| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event. Mỗi ticket có một worktree: lần đầu tạo `<feature>-<NN>` từ branch của feature, các lần sau dùng lại; `deny` khi worktree của ticket còn Task đang chạy (`one-task-per-ticket`) hoặc đã đủ số Task (`max-concurrent-agents`) |
+| `team dispatch <role> --ticket` | `task.dispatched` | role lấy từ config; spec của worker do `domain/worker-spec.ts` sinh ra từ event; `--note` là quyết định của Orchestrator sau gate1, được ghi lại và thắng review. Mỗi ticket có một worktree: lần đầu tạo `<feature>-<NN>` từ branch của feature, các lần sau dùng lại; `deny` khi worktree của ticket còn Task đang chạy (`one-task-per-ticket`) hoặc đã đủ số Task (`max-concurrent-agents`) |
 | `team submit` | `report.submitted` | worker gọi, kèm verdict; ghi event rồi gửi `worker_done` để đánh thức Orchestrator. Gửi lỗi thì exit 1, chạy lại cùng lệnh sẽ gửi lại mà không ghi thêm. Trả lời đúng Task của `--round` và `--attempt` trong spec, cả khi Task đó đã bị thay; mỗi Task nhận đúng một report |
 | `team retry <role>` | `task.dispatched` | catalog khác, giữ Task |
 | `team integrate --ticket` | `ticket.integrated` | chỉ cần khi `team next` liệt kê nó; flag và điều kiện từ chối: `team integrate --help` |

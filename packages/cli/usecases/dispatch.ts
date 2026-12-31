@@ -1,4 +1,5 @@
 // `team dispatch <role> --ticket <NN>`: an Orca Task for the ticket's next step and a worker on it, in the ticket's worktree.
+import { type Team, teamOf } from '../domain/command.ts';
 import { type ProjectConfig, reviewedRole } from '../domain/config.ts';
 import { field, type TeamEvent } from '../domain/events.ts';
 import { absent, conflicting } from '../domain/integrate.ts';
@@ -17,6 +18,8 @@ export type DispatchInput = {
   readonly tier?: string;
   /** A new worker even when the last one of this role could take the work. */
   readonly fresh?: boolean;
+  /** The Orchestrator's decision since gate1, for this worker and every later one on the ticket. */
+  readonly note?: string;
 };
 
 const implemented = 'implemented';
@@ -69,7 +72,7 @@ const ticketBlocked: Policy<DispatchInput> = {
     return waitsFor.length > 0
       ? {
           message: `ticket ${ticket.no} is blocked by tickets that have not passed and merged: ${waitsFor.join(', ')}`,
-          fix: 'finish those first (team next lists what to do)',
+          fix: `finish those first (${teamOf(state.feature)('next')} lists what to do)`,
         }
       : undefined;
   },
@@ -94,7 +97,7 @@ const reviewWithoutBuild: Policy<DispatchInput> = {
     const latest = ticket.report ? `the latest report is ${ticket.report.role}: ${ticket.report.verdict}` : 'nothing was reported';
     return {
       message: `ticket ${ticket.no} has no new ${reviewed} work to review: ${latest}`,
-      fix: `team dispatch ${reviewed} --ticket ${ticket.no} first`,
+      fix: `${teamOf(state.feature)(`dispatch ${reviewed} --ticket ${ticket.no}`)} first`,
     };
   },
 };
@@ -116,6 +119,9 @@ const planOf = (events: readonly TeamEvent[]): readonly PlannedTicket[] =>
 
 const dispatchesOf = (events: readonly TeamEvent[], no: string): readonly TeamEvent[] =>
   events.filter((event) => event.type === dispatchedType && ticketNo(field(event, 'ticket')) === no);
+
+/** The Orchestrator's notes of the ticket's dispatches, oldest first. They outlive a new plan: a decision never ends unsaid. */
+const notesOf = (events: readonly TeamEvent[], no: string): readonly string[] => dispatchesOf(events, no).map((event) => field(event, 'note'));
 
 /** What the checks settled (pass or changes requested) on the ticket's latest build that any of them settled. */
 function settledChecks({ reports, checkRoles }: RunState, no: string): readonly Report[] {
@@ -237,6 +243,16 @@ function pickNote(config: ProjectConfig, role: string, { alias, tier, fallback }
 
 const absolute = (root: string, path: string): string => (path.startsWith('/') ? path : `${root}/${path.replace(/^(?:\.\/)+/, '')}`);
 
+function notPlanned(team: Team, planned: readonly PlannedTicket[], no: string) {
+  const known = planned.map((one) => ticketNo(one.no)).join(', ');
+  return refuse(
+    `ticket ${no} is not in the plan`,
+    known
+      ? `--ticket with one of: ${known}; or re-scope: ${team('gate open gate1')} --material <spec>`
+      : `approve a plan first: ${team('next')} lists what to do`,
+  );
+}
+
 export const dispatch: UseCase<DispatchInput> = {
   name: 'dispatch',
   // Whether an earlier ticket's worktree is clean enough to go on in.
@@ -246,15 +262,16 @@ export const dispatch: UseCase<DispatchInput> = {
     const { state, events, config, mainCheckout, skillsDir, teamBin } = snapshot;
     const { feature, runId } = state;
     const { role } = input;
+    const team = teamOf(feature);
     const no = ticketNo(input.ticket);
     const planned = planOf(events);
     const ticket = planned.find((known) => ticketNo(known.no) === no);
     if (!ticket) {
-      const known = planned.map((one) => ticketNo(one.no)).join(', ');
-      return refuse(
-        `ticket ${no} is not in the plan`,
-        known ? `--ticket with one of: ${known}; or re-scope: team gate open gate1 --material <spec>` : 'approve a plan first: team next lists what to do',
-      );
+      return notPlanned(team, planned, no);
+    }
+    const { note } = input;
+    if (note !== undefined && !note.trim()) {
+      return refuse('--note is empty', '--note "<what you decided>"');
     }
     const picked = pickAlias(config, role, input);
     if ('message' in picked) {
@@ -283,6 +300,7 @@ export const dispatch: UseCase<DispatchInput> = {
       skillsDir,
       teamBin,
       work: workOf(snapshot, role, no),
+      notes: [...notesOf(events, no), note ?? ''].filter(Boolean),
       followUp: follow?.sameTicket,
     });
     // First, so that a failed lookup leaves nothing in Orca. The worktree starts at this commit, wherever the branch moves.
@@ -302,7 +320,7 @@ export const dispatch: UseCase<DispatchInput> = {
             workspace: follow.workspace,
             subject: title,
             spec,
-            fresh: `team dispatch ${role} --ticket ${no} --fresh`,
+            fresh: `${team(`dispatch ${role} --ticket ${no}`)} --fresh`,
           },
         ]
       : [
@@ -333,6 +351,7 @@ export const dispatch: UseCase<DispatchInput> = {
             ...(fallback && { fallback }),
             workspace: made.get(workspaceKey(workerKey)),
             ...(made.has(startKey) && { start_commit: made.get(startKey) }),
+            ...(note && { note }),
             ...(follow && { follow_up_of: follow.dispatchId }),
           },
         },

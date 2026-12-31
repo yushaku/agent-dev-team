@@ -112,7 +112,7 @@ void test('a Git failure after the append keeps the hooks and the worker_done', 
       reads = 0;
       const { code, out, err } = await run.submit('builder', 'implemented');
       assert.equal(code, 0, err);
-      assert.match(err, /recorded, but Git could not be read after it: git broke\n {2}fix: team next\n/);
+      assert.match(err, /recorded, but Git could not be read after it: git broke\n {2}fix: team next --feature f\n/);
       assert.match(out, /^recorded report\.submitted #\d+\nnext: done; end your turn\n$/);
       assert.match(await readFile(join(run.dir, 'hooked.json'), 'utf8'), /report\.submitted/);
       assert.equal(run.sent.length, 1);

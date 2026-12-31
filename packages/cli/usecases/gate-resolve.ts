@@ -1,4 +1,5 @@
 // `team gate resolve <gate> (--approve | --reject) --answer <text>`: the PO's answer. Approving gate1 also records the tickets.
+import { teamOf } from '../domain/command.ts';
 import type { NewEvent } from '../domain/events.ts';
 import { field } from '../domain/events.ts';
 import { plan, refuse } from '../domain/plan.ts';
@@ -98,7 +99,7 @@ export const gateResolve: UseCase<GateResolveInput> = {
     const { gate, approve, answer } = input;
     const opened = events.findLast((event) => event.type === 'gate.opened' && field(event, 'gate') === gate);
     if (state.gates[gate] !== 'open' || !opened) {
-      return refuse(`${gate} is not open`, 'open it first: team gate open <gate1 or gate2> --material <path>');
+      return refuse(`${gate} is not open`, `open it first: ${teamOf(state.feature)('gate open <gate1 or gate2>')} --material <path>`);
     }
     const tickets = readTickets(input.tickets);
     const problem = flagProblem(input) ?? (isProblem(tickets) ? tickets : undefined);
